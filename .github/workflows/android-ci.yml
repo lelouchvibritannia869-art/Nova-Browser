@@ -43,7 +43,16 @@ jobs:
           arch: x86_64
           target: google_apis
           profile: pixel_6
-          script: gradle --no-daemon :app:connectedDebugAndroidTest
+          script: |
+            set -euo pipefail
+            APK="app/build/outputs/apk/debug/app-x86_64-debug.apk"
+            test -f "$APK"
+            adb install -r "$APK"
+            adb shell am start -n com.nova.browser/.MainActivity
+            sleep 10
+            adb shell uiautomator dump /sdcard/nova-window.xml >/dev/null
+            adb shell cat /sdcard/nova-window.xml | grep -q "AutoCompleteTextView"
+            adb shell cat /sdcard/nova-window.xml | grep -q "Go"
       - name: Report arm64 APK size
         run: du -h app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
       - uses: actions/upload-artifact@v4

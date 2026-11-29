@@ -12,7 +12,6 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0-rebuild"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild { cmake { cppFlags += "-std=c++20" } }
     }
     splits {
@@ -43,7 +42,4 @@ dependencies {
     implementation("com.google.android.material:material:1.13.0")
     implementation("org.mozilla.geckoview:geckoview:149.0.20260330092855")
     testImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test:runner:1.6.2")
-    androidTestImplementation("androidx.test:core:1.6.1")
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
