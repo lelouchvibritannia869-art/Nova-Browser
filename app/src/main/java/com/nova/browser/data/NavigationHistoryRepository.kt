@@ -30,8 +30,19 @@ class NavigationHistoryRepository(context: Context) {
     @Synchronized
     fun recent(limit: Int = 100): List<NavigationRecord> = readAll().take(limit.coerceAtLeast(0))
 
-    @Synchronized
-    fun clear() { preferences.edit().remove(KEY_HISTORY).apply() }
+    @Synchronized fun search(query: String, limit: Int = 200): List<NavigationRecord> {
+        val needle = query.trim()
+        return readAll().asSequence().filter { needle.isEmpty() || it.title.contains(needle, true) || it.url.contains(needle, true) }
+            .take(limit.coerceAtLeast(0)).toList()
+    }
+    @Synchronized fun remove(url: String) { writeAll(readAll().filterNot { it.url == url }) }
+    @Synchronized fun clear() { preferences.edit().remove(KEY_HISTORY).apply() }
+    private fun writeAll(entries: List<NavigationRecord>) {
+        val json = JSONArray()
+        entries.take(MAX_ITEMS).forEach { e -> json.put(JSONObject().put("url", e.url).put("title", e.title)
+            .put("engine", e.engine.name).put("visitedAt", e.visitedAt)) }
+        preferences.edit().putString(KEY_HISTORY, json.toString()).apply()
+    }
 
     private fun readAll(): List<NavigationRecord> {
         val raw = preferences.getString(KEY_HISTORY, null) ?: return emptyList()

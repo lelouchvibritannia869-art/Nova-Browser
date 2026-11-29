@@ -1,0 +1,40 @@
+package com.nova.browser.engine
+
+class BrowserTabManager(initialTabs: List<BrowserTab> = emptyList(), activeId: String? = null) {
+    private val tabs = initialTabs.distinctBy { it.id }.toMutableList()
+    var activeTabId: String? = activeId?.takeIf { id -> tabs.any { it.id == id } } ?: tabs.firstOrNull()?.id
+        private set
+    fun all(): List<BrowserTab> = tabs.toList()
+    fun active(): BrowserTab? = tabs.firstOrNull { it.id == activeTabId }
+    fun find(id: String): BrowserTab? = tabs.firstOrNull { it.id == id }
+    fun count(): Int = tabs.size
+    fun create(mode: TabMode = TabMode.NORMAL, url: String = "about:home", title: String = "New tab"): BrowserTab {
+        val tab = BrowserTab(url = url, title = title, mode = mode); tabs.add(tab); activeTabId = tab.id; return tab
+    }
+    fun select(id: String): Boolean {
+        val index = tabs.indexOfFirst { it.id == id }; if (index < 0) return false
+        tabs[index] = tabs[index].copy(lastAccessedAt = System.currentTimeMillis()); activeTabId = id; return true
+    }
+    fun update(id: String, transform: (BrowserTab) -> BrowserTab): BrowserTab? {
+        val index = tabs.indexOfFirst { it.id == id }; if (index < 0) return null
+        return transform(tabs[index]).also { tabs[index] = it }
+    }
+    fun rename(id: String, title: String): Boolean {
+        val clean = title.trim().take(160); if (clean.isEmpty()) return false
+        return update(id) { it.copy(title = clean) } != null
+    }
+    fun setGroup(id: String, name: String?): Boolean = update(id) {
+        it.copy(groupName = name?.trim()?.take(80)?.takeIf { value -> value.isNotEmpty() })
+    } != null
+    fun setWorkspace(id: String, name: String): Boolean {
+        val clean = name.trim().take(80); if (clean.isEmpty()) return false
+        return update(id) { it.copy(workspace = clean) } != null
+    }
+    fun close(id: String): BrowserTab? {
+        val index = tabs.indexOfFirst { it.id == id }; if (index < 0) return active()
+        tabs.removeAt(index)
+        if (activeTabId == id) activeTabId = tabs.getOrNull(index.coerceAtMost(tabs.lastIndex))?.id ?: tabs.lastOrNull()?.id
+        return active()
+    }
+    fun normalTabs(): List<BrowserTab> = tabs.filter { it.mode == TabMode.NORMAL }
+}

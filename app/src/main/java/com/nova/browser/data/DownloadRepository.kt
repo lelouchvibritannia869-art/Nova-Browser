@@ -7,6 +7,10 @@ import android.os.Environment
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class DownloadProgress(val status: Int, val downloadedBytes: Long, val totalBytes: Long, val reason: Int = 0) {
+    val percent: Int get() = if (totalBytes <= 0L) 0 else ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
+}
+
 data class DownloadRecord(
     val downloadId: Long,
     val url: String,
@@ -70,6 +74,29 @@ class DownloadRepository(private val context: Context) {
     }
 
     fun query(downloadId: Long) = DownloadManager.Query().setFilterById(downloadId)
+
+    fun progress(record: DownloadRecord): DownloadProgress? {
+        if (record.contentUri != null || record.downloadId < 0L) return DownloadProgress(DownloadManager.STATUS_SUCCESSFUL, 0L, 0L)
+        if (record.downloadId <= 0L) return null
+        return runCatching { manager.query(query(record.downloadId)).use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            fun long(name: String): Long { val i = cursor.getColumnIndex(name); return if (i >= 0) cursor.getLong(i) else 0L }
+            fun int(name: String): Int { val i = cursor.getColumnIndex(name); return if (i >= 0) cursor.getInt(i) else 0 }
+            DownloadProgress(int(DownloadManager.COLUMN_STATUS), long(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR),
+                long(DownloadManager.COLUMN_TOTAL_SIZE_BYTES), int(DownloadManager.COLUMN_REASON))
+        } }.getOrNull()
+    }
+    @Synchronized fun cancel(record: DownloadRecord) {
+        if (record.downloadId > 0L) runCatching { manager.remove(record.downloadId) }
+        persist(all().filterNot { it.downloadId == record.downloadId })
+    }
+    @Synchronized fun removeRecord(record: DownloadRecord) = cancel(record)
+    private fun persist(records: List<DownloadRecord>) {
+        val array = JSONArray()
+        records.takeLast(200).forEach { item -> array.put(JSONObject().put("id", item.downloadId).put("url", item.url)
+            .put("title", item.title).put("createdAt", item.createdAt).put("contentUri", item.contentUri)) }
+        prefs.edit().putString(KEY_ITEMS, array.toString()).apply()
+    }
 
     /** Returns the stored URI or resolves a completed DownloadManager row by its ID. */
     fun resolveContentUri(record: DownloadRecord): Uri? {

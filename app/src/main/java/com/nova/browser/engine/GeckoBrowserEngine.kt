@@ -11,9 +11,10 @@ import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 
-class GeckoBrowserEngine(context: Context) : BrowserEngine {
+class GeckoBrowserEngine(context: Context, privateMode: Boolean = false) : BrowserEngine {
     private val runtime = GeckoRuntime.getDefault(context.applicationContext)
-    private var session = GeckoSession()
+    private val sessionSettings = GeckoSessionSettings.Builder().usePrivateMode(privateMode).build()
+    private var session = GeckoSession(sessionSettings)
     override val view = GeckoView(context)
     override val type = EngineType.GECKO
 
@@ -70,7 +71,7 @@ class GeckoBrowserEngine(context: Context) : BrowserEngine {
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
                 // Tabs are not available in this shell yet. Replace the visible session so
                 // target="_blank" links still open instead of silently doing nothing.
-                val nextSession = GeckoSession()
+                val nextSession = GeckoSession(sessionSettings)
                 configureSession(nextSession)
                 return runCatching {
                     nextSession.open(runtime)
@@ -139,6 +140,10 @@ class GeckoBrowserEngine(context: Context) : BrowserEngine {
         desktopMode = enabled
         applyDesktopMode(session)
         session.reload()
+    }
+
+    fun setActive(active: Boolean) {
+        session.setActive(active)
     }
 
     override fun close() {

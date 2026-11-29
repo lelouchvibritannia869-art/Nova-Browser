@@ -1,26 +1,34 @@
 # Nova architecture
 
-## Boundaries
+## Language choices
 
-- Rust: portable URL resolution and navigation policy primitives. No UI or platform APIs.
-- C++: Android JNI boundary and desktop native shell.
-- Kotlin: Android lifecycle, GeckoView integration, local browser data and settings.
-- Swift: iOS-native shell backed by WKWebView.
-- HTML/CSS/JavaScript: shared browser home/navigation prototype.
+The language list is a recommendation, not a restriction. Use the best-supported language and native API for each component:
+
+- Rust: portable URL resolution, navigation policy and future shared non-UI logic.
+- C++: Android JNI boundary, native integration and Qt desktop shell.
+- Kotlin: Android lifecycle, GeckoView sessions, UI and local browser data.
+- Swift: native iOS shell and WKWebView integration.
+- HTML/CSS/JavaScript: shared browser home/navigation UI where it improves cross-platform reuse.
 - Python: repository validation and development automation only.
 
 ## Android
 
-The Android application uses GeckoView for the current runtime. BrowserEngine is the engine abstraction; Cefrium is not enabled until an implementation is integrated and runtime-tested. The Rust static library is linked by CMake through the JNI bridge. CI builds arm64-v8a, armeabi-v7a, and x86_64, matching the configured Rust targets.
+The Android application uses GeckoView. `BrowserEngine` is the engine abstraction; Cefrium is not enabled until its implementation is integrated and runtime-tested. Rust is linked through CMake and a narrow C ABI/JNI bridge.
+
+Each tab owns a Gecko session. Normal tabs use regular Gecko sessions; Private and Guest modes create sessions with `GeckoSessionSettings.Builder.usePrivateMode(true)`. Private and Guest tab descriptors are not persisted and their URLs are not written to normal browsing history. Inactive sessions are marked inactive; a five-session live-engine budget closes least-recently-used background sessions. Those evicted tabs are recreated at their last committed URL, so their in-page back/forward stack is not retained.
 
 ## Persistence
 
-Normal navigation history, bookmarks, settings, download metadata and normal-tab descriptors use separate local stores. Private and guest tab descriptors are excluded from normal-session persistence. This is local-only persistence; cloud sync is not implemented.
+Normal tabs, their active selection, workspace and group labels are stored locally. Private/Guest tabs are filtered out before persistence. History, bookmarks, settings and download metadata use separate local stores. History is engine-neutral and stores the engine identifier alongside each entry. Cloud sync is not implemented.
+
+## Browser library
+
+Bookmarks support folders, filtering, rename, move and deletion. History supports text search, per-entry removal and clear-all. Downloads use Android DownloadManager for queue/progress/status and MediaStore for streamed response bodies. Download byte progress is read from DownloadManager; it is not estimated.
 
 ## Engine handoff
 
-Only safe top-level GET requests with HTTP(S) URLs and no embedded credentials may be handed to another engine. POST bodies, unsupported schemes and credential-bearing URLs must stay with the current engine or be rejected. A future implementation must preserve navigation state without replaying non-idempotent requests.
+Only safe top-level GET requests with HTTP(S) URLs and no embedded credentials may be handed to another engine. POST bodies, unsupported schemes and credential-bearing URLs must stay with the current engine or be rejected. Cefrium handoff is not yet implemented.
 
 ## Platform limits
 
-Desktop currently uses Qt WebEngine; iOS uses WKWebView; Android uses GeckoView. Their APIs and capabilities differ. Shared policy does not imply identical rendering, extension, media, DRM, or privacy capabilities.
+Desktop currently uses a Qt WebEngine starter; iOS uses a WKWebView starter; Android uses GeckoView. Their APIs and capabilities differ. Shared policy does not imply identical rendering, DRM, privacy, PiP or media capabilities.

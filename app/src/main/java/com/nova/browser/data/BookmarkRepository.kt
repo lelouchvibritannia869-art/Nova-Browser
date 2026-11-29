@@ -33,12 +33,24 @@ class BookmarkRepository(context: Context) {
     fun add(url: String, title: String = url, folder: String = "Bookmarks"): Bookmark? {
         if (!isHttpUrl(url)) return null
         all().firstOrNull { it.url == url }?.let { return it }
-        val bookmark = Bookmark(java.util.UUID.randomUUID().toString(), url, title, folder)
+        val cleanFolder = folder.trim().take(80).ifBlank { "Bookmarks" }
+        val bookmark = Bookmark(java.util.UUID.randomUUID().toString(), url, title.trim().take(160).ifBlank { url }, cleanFolder)
         save(all() + bookmark)
         return bookmark
     }
 
     @Synchronized fun remove(id: String) = save(all().filterNot { it.id == id })
+
+    @Synchronized fun search(query: String, folder: String? = null): List<Bookmark> {
+        val needle = query.trim()
+        return all().filter { b -> (folder.isNullOrBlank() || folder == "All folders" || b.folder == folder) &&
+            (needle.isEmpty() || b.title.contains(needle, true) || b.url.contains(needle, true)) }
+    }
+    @Synchronized fun folders(): List<String> = listOf("All folders") + all().map { it.folder }.distinct().sorted()
+    @Synchronized fun moveToFolder(id: String, folder: String) {
+        val clean = folder.trim().take(80).ifBlank { "Bookmarks" }
+        save(all().map { if (it.id == id) it.copy(folder = clean) else it })
+    }
 
     @Synchronized
     fun updateTitle(id: String, title: String) {

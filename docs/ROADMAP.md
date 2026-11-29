@@ -1,78 +1,81 @@
-# Roadmap
+# Nova Browser roadmap
 
-This roadmap states intent, not promises. Items move only when they are implemented and tested.
+Status changes only after implementation and automated checks. A passing build is not a substitute for runtime verification on a physical device.
 
-**Legend:** `Done` shipped in the codebase, `In progress` actively being built, `Planned` accepted but not started, `Exploring` needs design or feasibility work first.
+## Phase 1 — Build stability and architecture
 
-## Now: Android foundation
+**Status: CI complete; physical-device launch verification pending.**
 
-| Item | Status |
-| --- | --- |
-| Kotlin app shell on GeckoView behind `BrowserEngine` / `BrowserTab` | Done |
-| Local repositories: history, bookmarks, settings, downloads, tabs | Done |
-| Navigation policy and URL suggestions with unit tests | Done |
-| Shared Rust `nova-core` with C ABI and JNI bridge | Done |
-| CI for Android, Rust and web | Done |
-| Runtime testing on real devices | In progress |
+- Android/Kotlin app (`com.nova.browser`), minSdk 29 / targetSdk 36.
+- Rust shared core, C ABI, Android JNI/CMake bridge.
+- Android builds for `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
+- JDK 17, Android SDK 36, NDK 27 and CMake build configuration.
+- GitHub Actions for Android APK, Rust and web tests.
 
-## Next: Phase 2 resilience
+## Phase 2 — Core browsing
 
-| Item | Status |
-| --- | --- |
-| Offline snapshots and resources | Planned |
-| Safe GET-only engine handoff that preserves navigation state without replaying non-idempotent requests | Planned |
-| Measured Data Saver (report measured savings, never estimates) | Planned |
-| Video picture-in-picture and playback recovery | Planned |
+**Status: implementation and CI complete; physical-device behavior pending.**
 
-## Browser essentials
+- Address bar, URL/search resolution, four providers and local history/bookmark suggestions.
+- Back, forward, reload, home and desktop-site mode.
+- File uploads, downloads, share sheet and download notifications.
+- Page-load failure feedback and Gecko content-process recovery.
+- Conservative Rust navigation policy; no claim of a second Android engine.
 
-| Item | Status |
-| --- | --- |
-| Tab UI and tab groups | Planned |
-| Bookmarks and history screens | Planned |
-| Download manager screen | Planned |
-| Homepage customization | Planned |
-| Settings screens | Planned |
+## Phase 3 — Tabs and sessions
 
-## Privacy and security
+**Status: implementation added; CI verification pending.**
 
-| Item | Status |
-| --- | --- |
-| Private browsing mode | Planned |
-| Guest mode | Planned |
-| Ad and tracker blocking, measured against real-world lists | Planned |
-| Tor-routed guest browsing | Exploring |
+- Multiple independently owned Gecko sessions and tab switching.
+- Normal, Private and Guest tab modes; private/guest sessions use GeckoView private mode.
+- Normal-tab persistence and restoration; private/guest descriptors are never persisted.
+- Tab rename, groups and named workspaces with workspace filtering.
+- Inactive-session deactivation and a five-live-session LRU budget for lower-memory devices. Evicted tabs reopen at their last URL; their in-page back/forward stack is not retained.
 
-Nothing in this section is claimed until it is implemented, tested and documented.
+## Phase 4 — Bookmarks, history and downloads
 
-## Engines
+**Status: implementation added; CI verification pending.**
 
-| Item | Status |
-| --- | --- |
-| Engine split: normal browsing on Cefrium, private and guest browsing on GeckoView | Planned |
+- Bookmark search, folders, rename, move and delete.
+- History search, per-entry removal and clear-all.
+- Download list with DownloadManager status, measured byte progress, open and cancel/remove actions.
+- Homepage and search-provider settings editor.
 
-GeckoView is the only integrated engine today. Cefrium stays disabled until an implementation is integrated and runtime-tested.
+## Phase 5 — Password vault and security
 
-## Assistant
+Planned: Android Keystore-backed encrypted local vault, explicit save/autofill UX, lock/unlock and password generation.
 
-| Item | Status |
-| --- | --- |
-| Opt-in AI assistant, with the privacy model defined before any code ships | Exploring |
+## Phase 6 — Account and cloud sync
 
-## Platforms
+Planned: Supabase email OTP, secure token handling, encrypted sync, conflict-aware merge and cross-device restore. No cloud sync is currently shipped.
 
-| Item | Status |
-| --- | --- |
-| Desktop (Qt WebEngine) and iOS (WKWebView) shells: packaging and feature work | Planned |
+## Phase 7 — Nova Shield and privacy controls
 
-## Quality and release
+Planned: request-level tracker/ad blocking, site controls, JavaScript control, cookie/site-data management and protected DNS. UI preferences alone will not count as enforcement.
 
-| Item | Status |
-| --- | --- |
-| First tagged pre-release | Planned |
-| Signed release builds and a documented release process | Planned |
-| Instrumented UI tests | Planned |
+## Phase 8 — Multiple Android engines
 
-## Influence the roadmap
+Planned: integrate and runtime-test Cefrium before enabling it. Normal browsing may prefer Cefrium; Private/Guest remain GeckoView by default. Only safe top-level GET handoff may occur; POST requests and bodies must never be replayed.
 
-Open a [feature request](../issues/new/choose) and describe the problem you want solved.
+## Phase 9 — Offline pages and Data Saver
+
+Planned: complete resource snapshots, offline verification and real transferred-byte measurements. No estimates presented as measured savings.
+
+## Phase 10 — Video and media
+
+Planned: real video PiP, playback lifecycle handling and recovery per engine.
+
+## Phase 11 — Desktop and iOS
+
+Planned: packaged Windows/Linux/macOS Qt WebEngine builds and a packaged iOS WKWebView app, with platform capability differences documented.
+
+## Phase 12 — Release quality
+
+Planned: physical-device and BrowserStack regression tests, 4 GB RAM performance, security and recovery testing, signing, reproducible release builds and release documentation.
+
+## Architecture rules
+
+- Choose languages per component; the proposed language list is guidance, not a constraint.
+- No extensions are planned or to be reintroduced.
+- No VPN/Tor or second-engine claims without real routing/integration and tests.
+- Protect `main`; implement on feature branches and merge only after required checks and review pass.
