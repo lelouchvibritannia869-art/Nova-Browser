@@ -25,7 +25,7 @@ Nova pairs platform-native shells with a small shared core. On Android it render
 - **Nova start page**: local `data:` start page with search form, quick links and a visible provider selector; opening a new tab does not redirect to an external homepage by default.
 - **Low-memory policy**: up to 50 normal tabs are persisted; inactive Gecko sessions are deactivated and only five live engine sessions are retained. An evicted tab reopens at its last URL.
 - **Local browser library**: searchable bookmarks with folders, searchable/removable history, and a download manager view with DownloadManager progress/status and cancel/open actions.
-- **Session privacy**: Private and Guest sessions are created with GeckoView private-mode settings. They are not persisted as normal tabs or written to normal navigation history.
+- **Session privacy**: Private and Guest sessions use GeckoView private mode with separate per-mode storage contexts. A process-wide registry tracks Activity owners and live tabs. Retired context IDs remain in a durable cleanup journal and cleanup is reissued on later launches; GeckoView exposes no completion callback, so Nova does not claim independently verified erasure. Private/Guest tabs are not persisted as normal tabs or written to normal navigation history.
 - **Shared Rust core** (`nova-core`): URL resolution and conservative top-level engine-handoff validation, exposed through a narrow C ABI and an Android JNI bridge.
 - **Navigation policy and suggestions** with unit tests.
 - **Early desktop (Qt) and iOS (SwiftUI) shells** and a shared web home/navigation prototype.
@@ -33,7 +33,7 @@ Nova pairs platform-native shells with a small shared core. On Android it render
 
 Not implemented yet: Cefrium engine, Tor routing, VPN, extensions (intentionally excluded), production-grade content blocking, complete offline snapshots, measured Data Saver, cross-device sync, password vault and AI assistant. See the [roadmap](docs/ROADMAP.md).
 
-The latest Android and shared-core CI runs passed for the Phase 1/2 foundation. Phase 3/4 changes are being validated by CI. Physical-device launch and interaction tests are still required; automated build success is not represented as a device test.
+Phase 1–4 implementation is in the current PR. Automated Rust/web/Android tests and APK assembly are being rerun on the latest changes. Physical-device launch and interaction tests are still required; automated build success is not represented as a device test.
 
 ## Platforms
 

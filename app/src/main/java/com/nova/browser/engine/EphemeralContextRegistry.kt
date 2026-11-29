@@ -103,21 +103,18 @@ object EphemeralContextRegistry {
         val prefs = prefs(context)
         val pending = LinkedHashSet<String>(prefs.getStringSet(KEY_PENDING, emptySet()).orEmpty())
         if (pending.isEmpty()) return
-        val failed = LinkedHashSet<String>()
         val storage = runCatching {
             GeckoRuntime.getDefault(context.applicationContext).getStorageController()
         }.getOrNull() ?: return
         pending.forEach { id ->
-            try {
-                // GeckoView exposes a void API with no completion callback/result.
-                // A normal return records that the request was issued; thrown calls
-                // stay pending and are retried on the next launch.
-                storage.clearDataForSessionContext(id)
-            } catch (_: Exception) {
-                failed.add(id)
-            }
+            // GeckoView 149 exposes no completion callback/result for this void API.
+            // A normal return only means dispatch; it is not proof of deletion.
+            // Keep every retired ID durable and reissue cleanup on later launches.
+            runCatching { storage.clearDataForSessionContext(id) }
         }
-        prefs.edit().putStringSet(KEY_PENDING, failed).commit()
+        // Deliberately do not remove IDs here. Without a completion signal there is
+        // no safe condition under which the app can claim that deletion is confirmed.
+        prefs.edit().putStringSet(KEY_PENDING, pending).commit()
     }
 
     private fun persistActive(context: Context) {
