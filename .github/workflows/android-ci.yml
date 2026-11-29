@@ -36,6 +36,14 @@ jobs:
         run: gradle --no-daemon :app:testDebugUnitTest
       - name: Build ABI-split debug APKs
         run: gradle --no-daemon :app:assembleDebug
+      - name: Run Android emulator smoke test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          script: gradle --no-daemon :app:connectedDebugAndroidTest
       - name: Report arm64 APK size
         run: du -h app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
       - uses: actions/upload-artifact@v4

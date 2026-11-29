@@ -43,4 +43,7 @@ dependencies {
     implementation("com.google.android.material:material:1.13.0")
     implementation("org.mozilla.geckoview:geckoview:149.0.20260330092855")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
