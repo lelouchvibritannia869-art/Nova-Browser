@@ -13,6 +13,7 @@ import android.widget.TextView
 import com.nova.browser.data.NavigationHistoryRepository
 import com.nova.browser.engine.EngineType
 import com.nova.browser.engine.GeckoBrowserEngine
+import com.nova.browser.engine.NovaCore
 import java.net.URLEncoder
 
 class MainActivity : Activity() {
@@ -81,10 +82,12 @@ class MainActivity : Activity() {
     private fun navigate(input: String) {
         val value = input.trim()
         if (value.isEmpty()) return
+        val resolved = NovaCore.resolveNavigation(value)
         val target = when {
-            value.startsWith("https://") || value.startsWith("http://") -> value
-            value.contains('.') && !value.contains(' ') -> "https://$value"
-            else -> "https://www.google.com/search?q=" + URLEncoder.encode(value, "UTF-8")
+            resolved == null -> return
+            resolved.startsWith("SEARCH:") ->
+                "https://www.google.com/search?q=" + URLEncoder.encode(resolved.removePrefix("SEARCH:"), "UTF-8")
+            else -> resolved
         }
         address.setText(target)
         browser.loadUrl(target)
