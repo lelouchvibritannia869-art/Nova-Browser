@@ -2,7 +2,7 @@ package com.nova.browser.engine
 import java.util.UUID
 
 data class BrowserTab(
-    val id: String = UUID.randomUUID().toString(), val url: String = "about:home",
+    val id: String = UUID.randomUUID().toString(), val url: String = "nova://home",
     val title: String = "New tab", val engine: EngineType = EngineType.GECKO,
     val mode: TabMode = TabMode.NORMAL, val isLoading: Boolean = false, val progress: Int = 0,
     val lastAccessedAt: Long = System.currentTimeMillis(), val groupName: String? = null,

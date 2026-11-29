@@ -17,7 +17,7 @@ class TabRepository(context: Context) {
             if (mode != TabMode.NORMAL) continue
             val engine = runCatching { EngineType.valueOf(item.optString("engine", "GECKO")) }.getOrDefault(EngineType.GECKO)
             add(BrowserTab(id = item.optString("id").takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
-                url = item.optString("url", "about:home").ifBlank { "about:home" },
+                url = item.optString("url", "nova://home").ifBlank { "nova://home" },
                 title = item.optString("title", "New tab").ifBlank { "New tab" }, engine = engine,
                 mode = TabMode.NORMAL, lastAccessedAt = item.optLong("lastAccessedAt", System.currentTimeMillis()),
                 groupName = item.optString("groupName").takeIf { it.isNotBlank() },

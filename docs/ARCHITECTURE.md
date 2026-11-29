@@ -17,6 +17,10 @@ The Android application uses GeckoView. `BrowserEngine` is the engine abstractio
 
 Each tab owns a Gecko session. Normal tabs use regular Gecko sessions; Private and Guest modes create sessions with `GeckoSessionSettings.Builder.usePrivateMode(true)` and distinct per-mode storage context IDs. A process-wide registry shares those IDs across Activity instances, counts live tabs/owners, and requests context cleanup after the last tab of a mode closes or the final Activity owner exits. Active IDs are persisted only as cleanup handles; pending IDs are stored before cleanup is requested and retried at the next process launch if the call throws or the process stops before it returns. GeckoView exposes `clearDataForSessionContext` as a void API with no completion callback, so the app can record a successful request but cannot independently verify erasure. Private and Guest tab descriptors are not persisted and their URLs are not written to normal browsing history. Inactive sessions are marked inactive; a five-session live-engine budget closes least-recently-used background sessions. Those evicted tabs are recreated at their last committed URL, so their in-page back/forward stack is not retained.
 
+## Start page and search
+
+Android's default homepage is the internal `nova://home` sentinel. `NovaHomePage` renders a self-contained `data:text/html;base64` document inside the active Gecko session, so opening a new tab does not navigate to an external search engine. The form action is selected from the user's configured provider; the toolbar also exposes a provider selector beside the address field. The native address bar supplies local history/bookmark suggestions. The local start page is excluded from normal navigation history.
+
 ## Persistence
 
 Normal tabs, their active selection, workspace and group labels are stored locally. Private/Guest tabs are filtered out before persistence. History, bookmarks, settings and download metadata use separate local stores. History is engine-neutral and stores the engine identifier alongside each entry. Cloud sync is not implemented.

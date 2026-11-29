@@ -10,7 +10,7 @@ enum class SearchProvider(val label: String, val template: String) {
 }
 
 data class BrowserSettings(
-    val homePage: String = "https://www.google.com",
+    val homePage: String = "nova://home",
     val searchProvider: SearchProvider = SearchProvider.GOOGLE,
     val darkMode: Boolean = true,
     val dataSaver: Boolean = false,
@@ -22,7 +22,7 @@ class BrowserSettingsRepository(context: Context) {
     private val prefs = context.getSharedPreferences("nova_browser_settings", Context.MODE_PRIVATE)
 
     fun read() = BrowserSettings(
-        homePage = prefs.getString("homePage", "https://www.google.com") ?: "https://www.google.com",
+        homePage = prefs.getString("homePage", "nova://home") ?: "nova://home",
         searchProvider = runCatching {
             SearchProvider.valueOf(prefs.getString("searchProvider", SearchProvider.GOOGLE.name)!!)
         }.getOrDefault(SearchProvider.GOOGLE),

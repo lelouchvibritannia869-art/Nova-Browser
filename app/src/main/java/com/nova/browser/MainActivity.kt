@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var currentAddressSuggestions: List<String>
     private lateinit var status: TextView
     private lateinit var tabButton: Button
+    private lateinit var providerButton: Button
     private lateinit var filePicker: ActivityResultLauncher<Array<String>>
     private lateinit var folderPicker: ActivityResultLauncher<Uri?>
     private var pendingFilePrompt: FilePrompt? = null
@@ -77,7 +78,7 @@ class MainActivity : ComponentActivity() {
     private val downloadExecutor = Executors.newSingleThreadExecutor()
     private var desktopMode = false
     private var activeWorkspace = "Default"
-    private var currentUrl = "https://www.google.com"
+    private var currentUrl = NOVA_HOME_URL
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -138,6 +139,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         toolbar.addView(address, LinearLayout.LayoutParams(0, dp(44), 4f).apply { setMargins(dp(3), 0, dp(3), 0) })
+        providerButton = action(settings.read().searchProvider.label.take(3).uppercase(), 0.85f) { chooseSearchProvider() }
         action("Go") { navigateInput(address.text.toString()) }
         tabButton = action("0 tabs", 1.2f) { showTabs() }
         action("⋮") { showMenu(toolbar.getChildAt(toolbar.childCount - 1)) }
@@ -173,12 +175,16 @@ class MainActivity : ComponentActivity() {
         engine.onExternalResponse = { response -> saveExternalResponse(response) }
         engine.onPageStarted = { url -> runOnUiThread {
             val tabState = tabManager.find(tab.id) ?: return@runOnUiThread
-            tabManager.update(tab.id) { it.copy(url = url, title = url, isLoading = false, progress = 100) }
+            val isNovaHome = url.startsWith("data:text/html;base64,")
+            val storedUrl = if (isNovaHome) NOVA_HOME_URL else url
+            val pageTitle = if (isNovaHome) "Nova" else url
+            tabManager.update(tab.id) { it.copy(url = storedUrl, title = pageTitle, isLoading = false, progress = 100) }
             if (tab.id == tabManager.activeTabId) {
-                currentUrl = url; address.setText(url); status.text = "Nova · ${tab.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · Gecko"
+                currentUrl = storedUrl; address.setText(if (isNovaHome) "" else url)
+                status.text = "Nova · ${tab.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · Gecko"
             }
-            if (tabState.mode == TabMode.NORMAL && (url.startsWith("http://") || url.startsWith("https://"))) {
-                history.record(url, url, EngineType.GECKO)
+            if (!isNovaHome && tabState.mode == TabMode.NORMAL && (url.startsWith("http://") || url.startsWith("https://"))) {
+                history.record(url, pageTitle, EngineType.GECKO)
             }
             persistTabs(); updateTabCount()
         } }
@@ -190,7 +196,7 @@ class MainActivity : ComponentActivity() {
             if (tab.id == tabManager.activeTabId) status.text = "Nova · Page restored after engine recovery"
             Toast.makeText(this, "The page process restarted. Reload if needed.", Toast.LENGTH_LONG).show()
         } }
-        if (load && tab.url.isNotBlank() && tab.url != "about:home") engine.loadUrl(tab.url)
+        if (load && tab.url.isNotBlank() && tab.url != "about:home" && tab.url != NOVA_HOME_URL) engine.loadUrl(tab.url)
         return engine
     }
 
@@ -204,12 +210,13 @@ class MainActivity : ComponentActivity() {
         browser = engine
         if (engine.view.parent is ViewGroup) (engine.view.parent as ViewGroup).removeView(engine.view)
         browserContainer.addView(engine.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        currentUrl = selected.url
+        val isHomeTab = selected.url == "about:home" || selected.url == NOVA_HOME_URL
+        currentUrl = if (isHomeTab) NOVA_HOME_URL else selected.url
         activeWorkspace = selected.workspace
-        address.setText(selected.url.takeUnless { it == "about:home" } ?: "")
+        address.setText(if (isHomeTab) "" else selected.url)
         status.text = "Nova · ${selected.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · Gecko"
         updateTabCount(); persistTabs(); enforceLiveEngineBudget(id)
-        if (selected.url == "about:home") navigate(settings.read().homePage)
+        if (isHomeTab) navigate(settings.read().homePage)
     }
 
     private fun createTab(mode: TabMode = TabMode.NORMAL, url: String = settings.read().homePage) {
@@ -221,7 +228,6 @@ class MainActivity : ComponentActivity() {
         EphemeralContextRegistry.registerTab(mode)
         tabManager.setWorkspace(tab.id, activeWorkspace)
         selectTab(tab.id)
-        navigate(url)
     }
 
     /** Keep at most five live Gecko sessions; older background tabs reopen at their last URL. */
@@ -287,12 +293,19 @@ class MainActivity : ComponentActivity() {
     private fun navigate(url: String) {
         if (!::browser.isInitialized) return
         val active = tabManager.active() ?: return
-        currentUrl = url; address.setText(url)
-        val load = runCatching { browser.loadUrl(url) }
+        val requested = if (url == "about:home") settings.read().homePage else url
+        val isNovaHome = requested == NOVA_HOME_URL
+        val engineUrl = if (isNovaHome) NovaHomePage.dataUri(settings.read().searchProvider) else requested
+        val storedUrl = if (isNovaHome) NOVA_HOME_URL else requested
+        currentUrl = storedUrl
+        address.setText(if (isNovaHome) "" else requested)
+        val load = runCatching { browser.loadUrl(engineUrl) }
         if (load.isFailure) { status.text = "Page could not be opened"; Toast.makeText(this, "Could not open this page", Toast.LENGTH_SHORT).show(); return }
-        tabManager.update(active.id) { it.copy(url = url, title = url, isLoading = true, progress = 0) }
-        if (active.mode == TabMode.NORMAL) history.record(url, url, EngineType.GECKO)
-        persistTabs(); status.text = "Nova · Loading · Gecko"
+        tabManager.update(active.id) { it.copy(url = storedUrl, title = if (isNovaHome) "Nova" else requested, isLoading = true, progress = 0) }
+        if (active.mode == TabMode.NORMAL && !isNovaHome && (requested.startsWith("http://") || requested.startsWith("https://"))) {
+            history.record(requested, requested, EngineType.GECKO)
+        }
+        persistTabs(); status.text = "Nova · ${if (isNovaHome) "Home" else "Loading"} · Gecko"
     }
 
     private fun completeFilePrompt(uris: List<Uri>) {
@@ -547,17 +560,31 @@ class MainActivity : ComponentActivity() {
         val current = settings.read()
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
         val home = EditText(this).apply { hint = "Homepage URL"; setText(current.homePage) }
-        val provider = Spinner(this).apply { adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, SearchProvider.values().map { it.label }); setSelection(SearchProvider.values().indexOf(current.searchProvider)) }
-        box.addView(TextView(this).apply { text = "Homepage"; setTextColor(Color.WHITE) }); box.addView(home)
-        box.addView(TextView(this).apply { text = "Search provider"; setTextColor(Color.WHITE) }); box.addView(provider)
+        box.addView(TextView(this).apply { text = "Homepage (use nova://home for Nova start page)"; setTextColor(Color.WHITE) }); box.addView(home)
         AlertDialog.Builder(this).setTitle("Nova settings").setView(box).setPositiveButton("Save") { _, _ ->
             val value = home.text.toString().trim()
-            val valid = runCatching { URI(value).let { it.scheme in listOf("http", "https") && !it.host.isNullOrBlank() } }.getOrDefault(false)
-            if (!valid) Toast.makeText(this, "Homepage must be a valid HTTP(S) address", Toast.LENGTH_LONG).show()
-            else settings.update { it.copy(homePage = value, searchProvider = SearchProvider.values()[provider.selectedItemPosition]) }
+            val valid = value == NOVA_HOME_URL || runCatching { URI(value).let { it.scheme in listOf("http", "https") && !it.host.isNullOrBlank() } }.getOrDefault(false)
+            if (!valid) Toast.makeText(this, "Homepage must be nova://home or a valid HTTP(S) address", Toast.LENGTH_LONG).show()
+            else {
+                settings.update { it.copy(homePage = value) }
+                if (currentUrl == NOVA_HOME_URL) navigate(value)
+            }
         }.setNegativeButton("Cancel", null).show()
     }
-    private fun chooseSearchProvider() = showSettings()
+    private fun chooseSearchProvider() {
+        val providers = SearchProvider.values()
+        val spinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, providers.map { it.label })
+            setSelection(providers.indexOf(settings.read().searchProvider))
+        }
+        AlertDialog.Builder(this).setTitle("Search provider").setView(spinner)
+            .setPositiveButton("Save") { _, _ ->
+                val selected = providers[spinner.selectedItemPosition]
+                settings.update { it.copy(searchProvider = selected) }
+                providerButton.text = selected.label.take(3).uppercase()
+                if (currentUrl == NOVA_HOME_URL) navigate(NOVA_HOME_URL)
+            }.setNegativeButton("Cancel", null).show()
+    }
 
     private fun shareCurrentPage() {
         val share = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, currentUrl) }
@@ -565,6 +592,10 @@ class MainActivity : ComponentActivity() {
             .onFailure { Toast.makeText(this, "No app is available to share this page", Toast.LENGTH_SHORT).show() }
     }
     private fun downloadCurrentPage() {
+        if (currentUrl == NOVA_HOME_URL) {
+            Toast.makeText(this, "Open a webpage before downloading", Toast.LENGTH_SHORT).show()
+            return
+        }
         val id = downloads.enqueue(currentUrl, currentUrl)
         Toast.makeText(this, if (id == null) "This page cannot be downloaded" else "Download started", Toast.LENGTH_SHORT).show()
     }
@@ -601,6 +632,6 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val MAX_LIVE_ENGINES = 5
-        const val KEY_CONTEXT_IDS = "context_ids"
+        const val NOVA_HOME_URL = "nova://home"
     }
 }

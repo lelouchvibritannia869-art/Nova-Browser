@@ -16,7 +16,7 @@ Status changes only after implementation and automated checks. A passing build i
 
 **Status: implementation and CI complete; physical-device behavior pending.**
 
-- Address bar, URL/search resolution, four providers and local history/bookmark suggestions.
+- Local Nova start page with quick links, address bar, visible search-provider selector, URL/search resolution, four providers and local history/bookmark suggestions.
 - Back, forward, reload, home and desktop-site mode.
 - File uploads, downloads, share sheet and download notifications.
 - Page-load failure feedback and Gecko content-process recovery.
