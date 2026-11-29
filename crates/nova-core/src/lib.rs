@@ -10,9 +10,41 @@ pub enum NavigationTarget { Web(Url), Search(String) }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandoffDecision { Allowed { url: Url }, Blocked(&'static str) }
 
+fn is_search_operator_query(value: &str) -> bool {
+    const OPERATORS: [&str; 9] = [
+        "site:", "filetype:", "inurl:", "intitle:", "allintitle:",
+        "intext:", "allintext:", "before:", "after:",
+    ];
+    let lower = value.to_ascii_lowercase();
+    OPERATORS.iter().any(|operator| lower.starts_with(operator))
+}
+
+fn looks_like_host_port(value: &str) -> bool {
+    let Some((host, remainder)) = value.split_once(':') else { return false; };
+    if host.is_empty() || !(host.contains('.') || host.eq_ignore_ascii_case("localhost")) {
+        return false;
+    }
+    let port = remainder.split(['/', '?', '#']).next().unwrap_or(remainder);
+    !port.is_empty() && port.chars().all(|character| character.is_ascii_digit())
+}
+
 pub fn resolve_navigation(input: &str, _search_base: &str) -> Result<NavigationTarget, &'static str> {
     let value = input.trim();
     if value.is_empty() { return Err("empty input"); }
+
+    // Search operators such as `site:example.com` are queries, not URL schemes.
+    if is_search_operator_query(value) {
+        return Ok(NavigationTarget::Search(value.to_owned()));
+    }
+
+    // `url::Url` interprets `example.com:8443/path` as a custom scheme unless
+    // the HTTPS scheme is supplied explicitly.
+    if looks_like_host_port(value) {
+        let url = Url::parse(&format!("https://{value}")).map_err(|_| "invalid address")?;
+        if url.host_str().is_none() { return Err("missing host"); }
+        return Ok(NavigationTarget::Web(url));
+    }
+
     if let Ok(url) = Url::parse(value) {
         return match url.scheme() {
             "http" | "https" => Ok(NavigationTarget::Web(url)),
@@ -80,6 +112,14 @@ mod tests {
     #[test] fn plain_terms_become_searches() {
         assert_eq!(resolve_navigation("nova browser", "").unwrap(),
             NavigationTarget::Search("nova browser".into()));
+    }
+    #[test] fn host_with_port_is_a_web_address() {
+        assert_eq!(resolve_navigation("example.com:8443/path", "").unwrap(),
+            NavigationTarget::Web(Url::parse("https://example.com:8443/path").unwrap()));
+    }
+    #[test] fn site_operator_is_a_search_query() {
+        assert_eq!(resolve_navigation("site:example.com", "").unwrap(),
+            NavigationTarget::Search("site:example.com".into()));
     }
     #[test] fn rejects_javascript_scheme() {
         assert_eq!(resolve_navigation("javascript:alert(1)", ""), Err("unsupported URL scheme"));

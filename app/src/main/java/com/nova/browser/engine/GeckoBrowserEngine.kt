@@ -13,11 +13,12 @@ import org.mozilla.geckoview.WebResponse
 
 class GeckoBrowserEngine(context: Context) : BrowserEngine {
     private val runtime = GeckoRuntime.getDefault(context.applicationContext)
-    private val session = GeckoSession()
+    private var session = GeckoSession()
     override val view = GeckoView(context)
     override val type = EngineType.GECKO
 
     private var lastUrl: String? = null
+    private var desktopMode = false
     var onExternalResponse: ((WebResponse) -> Unit)? = null
     var onPageError: ((String?) -> Unit)? = null
     var onPageStarted: ((String) -> Unit)? = null
@@ -25,30 +26,38 @@ class GeckoBrowserEngine(context: Context) : BrowserEngine {
     var onCrashRecovered: (() -> Unit)? = null
 
     init {
+        configureSession(session)
         session.open(runtime)
         view.setSession(session)
-        session.contentDelegate = object : GeckoSession.ContentDelegate {
+    }
+
+    private fun configureSession(target: GeckoSession) {
+        target.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
                 val handler = onExternalResponse
                 if (handler != null) handler(response) else response.body?.close()
             }
 
-            override fun onCrash(session: GeckoSession) {
-                runCatching {
-                    session.open(runtime)
-                    view.setSession(session)
-                    lastUrl?.let { session.loadUri(it) }
-                    onCrashRecovered?.invoke()
-                }.onFailure { onPageError?.invoke(lastUrl) }
-            }
+            override fun onCrash(session: GeckoSession) = recoverSession(session)
+
+            override fun onKill(session: GeckoSession) = recoverSession(session)
         }
-        session.progressDelegate = object : GeckoSession.ProgressDelegate {
+        target.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
-                lastUrl = url
-                onPageStarted?.invoke(url)
+                publishCurrentUrl(url)
+            }
+
+            override fun onSessionStateChange(
+                session: GeckoSession,
+                sessionState: GeckoSession.SessionState
+            ) {
+                val index = sessionState.currentIndex
+                if (index !in 0 until sessionState.size) return
+                val url = sessionState[index].uri
+                if (url.isNotBlank()) publishCurrentUrl(url)
             }
         }
-        session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+        target.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onLoadError(
                 session: GeckoSession,
                 uri: String?,
@@ -57,8 +66,28 @@ class GeckoBrowserEngine(context: Context) : BrowserEngine {
                 onPageError?.invoke(uri)
                 return GeckoResult.fromValue("about:blank")
             }
+
+            override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
+                // Tabs are not available in this shell yet. Replace the visible session so
+                // target="_blank" links still open instead of silently doing nothing.
+                val nextSession = GeckoSession()
+                configureSession(nextSession)
+                return runCatching {
+                    nextSession.open(runtime)
+                    lastUrl = uri
+                    view.releaseSession()
+                    session.close()
+                    this@GeckoBrowserEngine.session = nextSession
+                    view.setSession(nextSession)
+                    GeckoResult.fromValue(nextSession)
+                }.onFailure {
+                    nextSession.close()
+                    onPageError?.invoke(uri)
+                }.getOrNull()
+            }
         }
-        session.promptDelegate = object : GeckoSession.PromptDelegate {
+        applyDesktopMode(target)
+        target.promptDelegate = object : GeckoSession.PromptDelegate {
             override fun onFilePrompt(
                 session: GeckoSession,
                 prompt: FilePrompt
@@ -67,6 +96,23 @@ class GeckoBrowserEngine(context: Context) : BrowserEngine {
                     ?: GeckoResult.fromValue(prompt.dismiss())
             }
         }
+    }
+
+    private fun publishCurrentUrl(url: String) {
+        if (url.isBlank() || url == "about:blank") return
+        lastUrl = url
+        onPageStarted?.invoke(url)
+    }
+
+    private fun recoverSession(target: GeckoSession) {
+        runCatching {
+            // GeckoView closes a session after a content-process crash/kill. Reopen it
+            // and reload the last committed URL because the dead process state is lost.
+            target.open(runtime)
+            if (target === session) view.setSession(target)
+            lastUrl?.let { target.loadUri(it) }
+            onCrashRecovered?.invoke()
+        }.onFailure { onPageError?.invoke(lastUrl) }
     }
 
     override fun loadUrl(url: String) {
@@ -78,15 +124,20 @@ class GeckoBrowserEngine(context: Context) : BrowserEngine {
     override fun goForward() = session.goForward()
     override fun reload() = session.reload()
 
-    fun setDesktopMode(enabled: Boolean) {
-        session.settings.setUserAgentMode(
-            if (enabled) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+    private fun applyDesktopMode(target: GeckoSession) {
+        target.settings.setUserAgentMode(
+            if (desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
             else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
         )
-        session.settings.setViewportMode(
-            if (enabled) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+        target.settings.setViewportMode(
+            if (desktopMode) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
             else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
         )
+    }
+
+    fun setDesktopMode(enabled: Boolean) {
+        desktopMode = enabled
+        applyDesktopMode(session)
         session.reload()
     }
 

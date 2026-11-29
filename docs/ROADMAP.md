@@ -75,4 +75,4 @@ GeckoView is the only integrated engine today. Cefrium stays disabled until an i
 
 ## Influence the roadmap
 
-Open a [feature request](../../issues/new/choose) and describe the problem you want solved.
+Open a [feature request](../issues/new/choose) and describe the problem you want solved.

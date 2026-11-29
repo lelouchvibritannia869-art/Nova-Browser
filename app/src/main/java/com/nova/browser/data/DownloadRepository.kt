@@ -71,6 +71,22 @@ class DownloadRepository(private val context: Context) {
 
     fun query(downloadId: Long) = DownloadManager.Query().setFilterById(downloadId)
 
+    /** Returns the stored URI or resolves a completed DownloadManager row by its ID. */
+    fun resolveContentUri(record: DownloadRecord): Uri? {
+        record.contentUri?.takeIf { it.isNotBlank() }?.let { stored ->
+            return runCatching { Uri.parse(stored) }.getOrNull()
+        }
+        if (record.downloadId <= 0L) return null
+        val status = runCatching {
+            manager.query(query(record.downloadId)).use { cursor ->
+                if (!cursor.moveToFirst()) null
+                else cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+            }
+        }.getOrNull() ?: return null
+        if (status != DownloadManager.STATUS_SUCCESSFUL) return null
+        return runCatching { manager.getUriForDownloadedFile(record.downloadId) }.getOrNull()
+    }
+
     private fun safeFileName(value: String) =
         value.replace(Regex("[^A-Za-z0-9._-]"), "_").take(100).ifBlank { "nova-download" }
 

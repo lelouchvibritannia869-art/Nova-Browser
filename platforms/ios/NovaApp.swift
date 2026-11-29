@@ -50,8 +50,10 @@ struct BrowserView: View {
                   let url = URL(string: "https://" + input) {
             load(url.absoluteString)
         } else {
-            let query = input.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? input
-            load("https://www.google.com/search?q=" + query)
+            var components = URLComponents(string: "https://www.google.com/search")
+            components?.queryItems = [URLQueryItem(name: "q", value: input)]
+            guard let searchURL = components?.url else { return }
+            load(searchURL.absoluteString)
         }
     }
 

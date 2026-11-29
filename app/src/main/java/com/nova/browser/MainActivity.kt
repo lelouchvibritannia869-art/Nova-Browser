@@ -13,6 +13,8 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.inputmethod.EditorInfo
 import android.widget.ArrayAdapter
+import android.widget.Filter
+import android.widget.Filter.FilterResults
 import android.widget.AutoCompleteTextView
 import android.widget.Button
 import android.widget.LinearLayout
@@ -49,6 +51,9 @@ class MainActivity : ComponentActivity() {
     private val downloadExecutor = Executors.newSingleThreadExecutor()
     private var desktopMode = false
     private lateinit var address: AutoCompleteTextView
+    private lateinit var browserRoot: LinearLayout
+    private lateinit var suggestionsAdapter: ArrayAdapter<String>
+    @Volatile private var currentAddressSuggestions: List<String> = emptyList()
     private lateinit var status: TextView
     private var currentUrl = "https://www.google.com"
     private var lastRecordedUrl: String? = null
@@ -108,18 +113,18 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, "The page process restarted. Reload if needed.", Toast.LENGTH_LONG).show()
             }
         }
-        val root = findViewById<LinearLayout>(android.R.id.content).getChildAt(0) as LinearLayout
-        root.addView(browser.view, LinearLayout.LayoutParams(
+        browserRoot.addView(browser.view, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
         ))
         navigate(settings.read().homePage)
     }
 
     private fun buildBrowserUi() {
-        val root = LinearLayout(this).apply {
+        browserRoot = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(16, 16, 16))
         }
+        val root = browserRoot
         val toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -143,7 +148,27 @@ class MainActivity : ComponentActivity() {
             hint = "Search or enter address"
             isSingleLine = true
             threshold = 2
-            setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, mutableListOf<String>()))
+            suggestionsAdapter = object : ArrayAdapter<String>(
+                this@MainActivity,
+                android.R.layout.simple_dropdown_item_1line,
+                mutableListOf()
+            ) {
+                private val localSuggestionsFilter = object : Filter() {
+                    override fun performFiltering(constraint: CharSequence?): FilterResults =
+                        FilterResults().apply { values = emptyList<String>(); count = 0 }
+
+                    override fun publishResults(constraint: CharSequence?, results: FilterResults?) {
+                        val current = currentAddressSuggestions
+                        clear()
+                        addAll(current)
+                        results?.count = current.size
+                        notifyDataSetChanged()
+                    }
+                }
+
+                override fun getFilter(): Filter = localSuggestionsFilter
+            }
+            setAdapter(suggestionsAdapter)
             setOnItemClickListener { parent, _, position, _ ->
                 navigateInput(parent.getItemAtPosition(position).toString())
             }
@@ -318,15 +343,15 @@ class MainActivity : ComponentActivity() {
 
     private fun updateAddressSuggestions(query: String) {
         if (!::history.isInitialized || !::bookmarks.isInitialized || !::address.isInitialized) return
-        val adapter = address.adapter as? ArrayAdapter<String> ?: return
         val matches = NavigationSuggestions.suggest(
             query,
             history.recent(80).map { it.url } + bookmarks.all().map { it.url },
             8
         )
-        adapter.clear()
-        adapter.addAll(matches)
-        adapter.notifyDataSetChanged()
+        currentAddressSuggestions = matches
+        suggestionsAdapter.clear()
+        suggestionsAdapter.addAll(matches)
+        suggestionsAdapter.notifyDataSetChanged()
         if (matches.isNotEmpty() && address.hasFocus()) address.showDropDown() else address.dismissDropDown()
     }
 
@@ -369,13 +394,17 @@ class MainActivity : ComponentActivity() {
         }
         AlertDialog.Builder(this).setTitle("Downloads")
             .setItems(items.map { "${it.title}\n${it.url}" }.toTypedArray()) { _, which ->
-                val contentUri = items[which].contentUri?.let(Uri::parse)
+                val record = items[which]
+                val contentUri = downloads.resolveContentUri(record)
                 if (contentUri != null) {
                     val open = Intent(Intent.ACTION_VIEW)
                         .setDataAndType(contentUri, contentResolver.getType(contentUri) ?: "*/*")
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     runCatching { startActivity(open) }
                         .onFailure { Toast.makeText(this, "No app can open this download", Toast.LENGTH_SHORT).show() }
+                } else {
+                    val message = if (record.downloadId > 0L) "Download is not complete yet" else "Download file is unavailable"
+                    Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
                 }
             }
             .setPositiveButton("Close", null).show()
