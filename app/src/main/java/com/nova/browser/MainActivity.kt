@@ -90,7 +90,7 @@ class MainActivity : Activity() {
         })
         action("Go") { navigateInput(address.text.toString()) }
         action("☆") { addCurrentBookmark() }
-        action("⋮") { showMenu(it) }
+        action("⋮") { showMenu(toolbar.getChildAt(toolbar.childCount - 1)) }
 
         status = TextView(this).apply {
             text = "Nova · Gecko engine"
