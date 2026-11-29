@@ -11,7 +11,8 @@ data class DownloadRecord(
     val downloadId: Long,
     val url: String,
     val title: String,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val contentUri: String? = null
 )
 
 class DownloadRepository(private val context: Context) {
@@ -35,7 +36,8 @@ class DownloadRepository(private val context: Context) {
             val array = JSONArray()
             (all() + DownloadRecord(id, uri.toString(), title)).forEach {
                 array.put(JSONObject().put("id", it.downloadId).put("url", it.url)
-                    .put("title", it.title).put("createdAt", it.createdAt))
+                    .put("title", it.title).put("createdAt", it.createdAt)
+                    .put("contentUri", it.contentUri))
             }
             prefs.edit().putString(KEY_ITEMS, array.toString()).apply()
             id
@@ -48,10 +50,24 @@ class DownloadRepository(private val context: Context) {
             for (i in 0 until array.length()) {
                 val item = array.optJSONObject(i) ?: continue
                 add(DownloadRecord(item.optLong("id"), item.optString("url"),
-                    item.optString("title"), item.optLong("createdAt")))
+                    item.optString("title"), item.optLong("createdAt"),
+                    item.optString("contentUri").takeIf { value -> value.isNotBlank() })))
             }
         }
     }.getOrDefault(emptyList())
+
+    @Synchronized
+    fun recordCompleted(url: String, title: String, contentUri: String) {
+        val record = DownloadRecord(-System.currentTimeMillis(), url, title,
+            System.currentTimeMillis(), contentUri)
+        val array = JSONArray()
+        (all() + record).takeLast(200).forEach {
+            array.put(JSONObject().put("id", it.downloadId).put("url", it.url)
+                .put("title", it.title).put("createdAt", it.createdAt)
+                .put("contentUri", it.contentUri))
+        }
+        prefs.edit().putString(KEY_ITEMS, array.toString()).apply()
+    }
 
     fun query(downloadId: Long) = DownloadManager.Query().setFilterById(downloadId)
 

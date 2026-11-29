@@ -1,6 +1,9 @@
 package com.nova.browser
 
-import android.app.Activity
+import android.content.ContentValues
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
 import android.content.Intent
 import android.app.AlertDialog
 import android.graphics.Color
@@ -15,6 +18,9 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.widget.PopupMenu
 import com.nova.browser.data.BookmarkRepository
 import com.nova.browser.data.DownloadRepository
@@ -22,21 +28,39 @@ import com.nova.browser.data.BrowserSettingsRepository
 import com.nova.browser.data.NavigationHistoryRepository
 import com.nova.browser.data.SearchProvider
 import com.nova.browser.engine.EngineType
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoSession.PromptDelegate.FilePrompt
+import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
+import org.mozilla.geckoview.WebResponse
+import java.util.concurrent.Executors
 import com.nova.browser.engine.GeckoBrowserEngine
 import java.net.URLEncoder
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
     private lateinit var browser: GeckoBrowserEngine
     private lateinit var history: NavigationHistoryRepository
     private lateinit var bookmarks: BookmarkRepository
     private lateinit var settings: BrowserSettingsRepository
     private lateinit var downloads: DownloadRepository
+    private lateinit var filePicker: ActivityResultLauncher<Array<String>>
+    private lateinit var folderPicker: ActivityResultLauncher<Uri?>
+    private var pendingFilePrompt: FilePrompt? = null
+    private var pendingFileResult: GeckoResult<PromptResponse>? = null
+    private val downloadExecutor = Executors.newSingleThreadExecutor()
+    private var desktopMode = false
     private lateinit var address: AutoCompleteTextView
     private lateinit var status: TextView
     private var currentUrl = "https://www.google.com"
+    private var lastRecordedUrl: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        filePicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            completeFilePrompt(uris)
+        }
+        folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            completeFolderPrompt(uri)
+        }
         history = NavigationHistoryRepository(this)
         bookmarks = BookmarkRepository(this)
         settings = BrowserSettingsRepository(this)
@@ -45,6 +69,44 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.BLACK
         buildBrowserUi()
         browser = GeckoBrowserEngine(this)
+        browser.onFilePrompt = { prompt ->
+            pendingFilePrompt?.let { oldPrompt -> pendingFileResult?.complete(oldPrompt.dismiss()) }
+            val result = GeckoResult<PromptResponse>()
+            pendingFilePrompt = prompt
+            pendingFileResult = result
+            if (prompt.type == FilePrompt.Type.FOLDER) {
+                folderPicker.launch(null)
+            } else {
+                filePicker.launch(prompt.mimeTypes?.takeIf { it.isNotEmpty() } ?: arrayOf("*/*"))
+            }
+            result
+        }
+        browser.onExternalResponse = { response -> saveExternalResponse(response) }
+        browser.onPageStarted = { url ->
+            runOnUiThread {
+                currentUrl = url
+                address.setText(url)
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    if (lastRecordedUrl != url) {
+                        history.record(url, url, EngineType.GECKO)
+                        lastRecordedUrl = url
+                    }
+                }
+                status.text = "Nova · Gecko engine"
+            }
+        }
+        browser.onPageError = { failedUrl ->
+            runOnUiThread {
+                status.text = "Couldn't load ${failedUrl ?: currentUrl}"
+                Toast.makeText(this, "Page failed to load. Check your connection or retry.", Toast.LENGTH_LONG).show()
+            }
+        }
+        browser.onCrashRecovered = {
+            runOnUiThread {
+                status.text = "Nova · Page restored after engine recovery"
+                Toast.makeText(this, "The page process restarted. Reload if needed.", Toast.LENGTH_LONG).show()
+            }
+        }
         val root = findViewById<LinearLayout>(android.R.id.content).getChildAt(0) as LinearLayout
         root.addView(browser.view, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
@@ -126,6 +188,12 @@ class MainActivity : Activity() {
             menu.add("Bookmarks").setOnMenuItemClickListener { showBookmarks(); true }
             menu.add("History").setOnMenuItemClickListener { showHistory(); true }
             menu.add("Search engine").setOnMenuItemClickListener { chooseSearchProvider(); true }
+            menu.add(if (desktopMode) "Mobile site" else "Desktop site").setOnMenuItemClickListener {
+                desktopMode = !desktopMode
+                browser.setDesktopMode(desktopMode)
+                Toast.makeText(this@MainActivity, if (desktopMode) "Desktop site enabled" else "Mobile site enabled", Toast.LENGTH_SHORT).show()
+                true
+            }
             menu.add("Share page").setOnMenuItemClickListener { shareCurrentPage(); true }
             menu.add("Download page").setOnMenuItemClickListener { downloadCurrentPage(); true }
             menu.add("Downloads").setOnMenuItemClickListener { showDownloads(); true }
@@ -176,7 +244,75 @@ class MainActivity : Activity() {
             return
         }
         history.record(url, url, EngineType.GECKO)
+        lastRecordedUrl = url
         status.text = "Nova · Gecko engine"
+    }
+
+    private fun completeFilePrompt(uris: List<Uri>) {
+        val prompt = pendingFilePrompt
+        val result = pendingFileResult
+        if (prompt != null && result != null) {
+            val response = if (uris.isEmpty()) prompt.dismiss()
+                else if (prompt.type == FilePrompt.Type.SINGLE) prompt.confirm(this, uris.first())
+                else prompt.confirm(this, uris.toTypedArray())
+            result.complete(response)
+        }
+        pendingFilePrompt = null
+        pendingFileResult = null
+    }
+
+    private fun completeFolderPrompt(uri: Uri?) {
+        val prompt = pendingFilePrompt
+        val result = pendingFileResult
+        if (prompt != null && result != null) {
+            result.complete(if (uri == null) prompt.dismiss() else prompt.confirm(this, uri))
+        }
+        pendingFilePrompt = null
+        pendingFileResult = null
+    }
+
+    private fun saveExternalResponse(response: WebResponse) {
+        val body = response.body
+        val sourceUrl = response.uri
+        val headers = response.headers
+        val disposition = headers.entries.firstOrNull { it.key.equals("Content-Disposition", true) }?.value.orEmpty()
+        val suggestedName = disposition.substringAfter("filename=", "")
+            .substringBefore(';').trim().trim('"')
+            .ifBlank { sourceUrl.substringAfterLast('/').substringBefore('?').ifBlank { "nova-download" } }
+        val fileName = suggestedName.replace(Regex("[\\/:*?\"<>|]"), "_").take(120)
+            .ifBlank { "nova-download" }
+        val mimeType = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value
+            ?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+        if (body == null) {
+            val id = downloads.enqueue(sourceUrl, fileName)
+            Toast.makeText(this, if (id == null) "Download could not start" else "Download started", Toast.LENGTH_SHORT).show()
+            return
+        }
+        downloadExecutor.execute {
+            var destination: Uri? = null
+            try {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Nova")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                destination = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: error("Unable to create Downloads entry")
+                val output = contentResolver.openOutputStream(destination!!)
+                    ?: error("Unable to open Downloads entry")
+                body.use { input -> output.use { input.copyTo(it) } }
+                contentResolver.update(destination!!, ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }, null, null)
+                downloads.recordCompleted(sourceUrl, fileName, destination.toString())
+                runOnUiThread { Toast.makeText(this, "Saved to Downloads/Nova", Toast.LENGTH_LONG).show() }
+            } catch (error: Exception) {
+                runCatching { body.close() }
+                destination?.let { runCatching { contentResolver.delete(it, null, null) } }
+                runOnUiThread { Toast.makeText(this, "Download failed: ${error.message ?: "storage error"}", Toast.LENGTH_LONG).show() }
+            }
+        }
     }
 
     private fun updateAddressSuggestions(query: String) {
@@ -231,7 +367,16 @@ class MainActivity : Activity() {
             return
         }
         AlertDialog.Builder(this).setTitle("Downloads")
-            .setItems(items.map { "${it.title}\n${it.url}" }.toTypedArray(), null)
+            .setItems(items.map { "${it.title}\n${it.url}" }.toTypedArray()) { _, which ->
+                val contentUri = items[which].contentUri?.let(Uri::parse)
+                if (contentUri != null) {
+                    val open = Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(contentUri, contentResolver.getType(contentUri) ?: "*/*")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    runCatching { startActivity(open) }
+                        .onFailure { Toast.makeText(this, "No app can open this download", Toast.LENGTH_SHORT).show() }
+                }
+            }
             .setPositiveButton("Close", null).show()
     }
 
@@ -271,7 +416,11 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        pendingFilePrompt?.let { prompt -> pendingFileResult?.complete(prompt.dismiss()) }
+        pendingFilePrompt = null
+        pendingFileResult = null
         if (::browser.isInitialized) browser.close()
+        downloadExecutor.shutdown()
         super.onDestroy()
     }
 
