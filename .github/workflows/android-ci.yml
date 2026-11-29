@@ -14,8 +14,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ''
       - name: Install Android NDK and CMake
         run: sdkmanager --install "ndk;27.2.12479018" "cmake;3.22.1"
       - uses: dtolnay/rust-toolchain@stable
