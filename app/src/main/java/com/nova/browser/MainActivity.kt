@@ -48,7 +48,7 @@ class MainActivity : Activity() {
         controls.addView(button("›") { browser.goForward() })
         address = EditText(this).apply {
             hint = "Search or enter address"
-            singleLine = true
+            setSingleLine(true)
             setTextColor(Color.WHITE)
             setHintTextColor(Color.LTGRAY)
             setBackgroundColor(Color.rgb(42, 42, 42))
@@ -65,7 +65,6 @@ class MainActivity : Activity() {
         controls.addView(button("Go") { navigate(address.text.toString()) })
         controls.addView(button("↻") { browser.reload() })
         root.addView(controls)
-
         root.addView(TextView(this).apply {
             text = "Nova • Gecko engine"
             setTextColor(Color.LTGRAY)
@@ -92,6 +91,7 @@ class MainActivity : Activity() {
         history.record(target, target, EngineType.GECKO)
     }
 
+    @Deprecated("Use the browser toolbar navigation controls")
     override fun onBackPressed() {
         if (::browser.isInitialized) browser.goBack() else super.onBackPressed()
     }
