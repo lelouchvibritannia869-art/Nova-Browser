@@ -42,6 +42,15 @@ class BrowserTabManagerTest {
         assertFalse(manager.setWorkspace(tab.id, "  "))
     }
 
+    @Test fun normalTabLimitIsExplicitAndPrivateModesRemainAvailable() {
+        val manager = BrowserTabManager()
+        repeat(BrowserTabManager.MAX_NORMAL_TABS) { manager.create() }
+        assertFalse(manager.canCreate(TabMode.NORMAL))
+        assertTrue(manager.canCreate(TabMode.PRIVATE))
+        assertTrue(manager.canCreate(TabMode.GUEST))
+        assertTrue(runCatching { manager.create(TabMode.NORMAL) }.isFailure)
+    }
+
     @Test fun restoredActiveIdFallsBackWhenMissing() {
         val tab = BrowserTab(url = "https://restore.example")
         val manager = BrowserTabManager(listOf(tab), "missing")

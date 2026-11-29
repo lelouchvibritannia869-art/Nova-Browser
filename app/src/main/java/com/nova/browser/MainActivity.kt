@@ -258,6 +258,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun createTab(mode: TabMode = TabMode.NORMAL, url: String = settings.read().homePage) {
+        if (!tabManager.canCreate(mode)) {
+            Toast.makeText(this, "You can keep up to ${BrowserTabManager.MAX_NORMAL_TABS} normal tabs. Close one before creating another.", Toast.LENGTH_LONG).show()
+            return
+        }
         val tab = tabManager.create(mode, url)
         tabManager.setWorkspace(tab.id, activeWorkspace)
         selectTab(tab.id)
@@ -283,7 +287,6 @@ class MainActivity : ComponentActivity() {
         clearModeContextIfUnused(closingMode)
         if (next == null) {
             val fresh = tabManager.create(TabMode.NORMAL, settings.read().homePage)
-            createEngine(fresh, load = false)
             selectTab(fresh.id)
         } else selectTab(next.id)
         persistTabs(); updateTabCount()
@@ -425,12 +428,18 @@ class MainActivity : ComponentActivity() {
             0 -> selectTab(tab.id)
             1 -> promptText("Rename tab", tab.title) { value -> tabManager.rename(tab.id, value); persistTabs() }
             2 -> promptText("Group name (blank removes group)", tab.groupName.orEmpty()) { value -> tabManager.setGroup(tab.id, value); persistTabs() }
-            3 -> promptText("Workspace name", tab.workspace) { value -> tabManager.setWorkspace(tab.id, value); persistTabs() }
+            3 -> promptText("Workspace name", tab.workspace) { value ->
+                if (tabManager.setWorkspace(tab.id, value) && tab.id == tabManager.activeTabId) activeWorkspace = value.trim().take(80)
+                persistTabs()
+            }
             4 -> closeTab(tab.id)
         } }.show()
     }
     private fun promptGroupCurrent() { tabManager.active()?.let { tab -> promptText("Group name (blank removes group)", tab.groupName.orEmpty()) { tabManager.setGroup(tab.id, it); persistTabs() } } }
-    private fun promptWorkspaceCurrent() { tabManager.active()?.let { tab -> promptText("Workspace name", tab.workspace) { tabManager.setWorkspace(tab.id, it); persistTabs() } } }
+    private fun promptWorkspaceCurrent() { tabManager.active()?.let { tab -> promptText("Workspace name", tab.workspace) { value ->
+        if (tabManager.setWorkspace(tab.id, value)) activeWorkspace = value.trim().take(80)
+        persistTabs()
+    } } }
     private fun promptText(title: String, initial: String, onSave: (String) -> Unit) {
         val input = EditText(this).apply { setText(initial); setSelection(text.length); setPadding(dp(16), dp(10), dp(16), dp(10)) }
         AlertDialog.Builder(this).setTitle(title).setView(input).setPositiveButton("Save") { _, _ -> onSave(input.text.toString()) }
@@ -534,8 +543,16 @@ class MainActivity : ComponentActivity() {
                 }
                 val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 val open = Button(this).apply { text = "Open"; isAllCaps = false; setOnClickListener { openDownload(record) } }
-                val cancel = Button(this).apply { text = if (progress?.status == DownloadManager.STATUS_RUNNING || progress?.status == DownloadManager.STATUS_PENDING) "Cancel" else "Remove"; isAllCaps = false
-                    setOnClickListener { downloads.removeRecord(record); refresh() } }
+                val activeTransfer = progress?.status == DownloadManager.STATUS_RUNNING ||
+                    progress?.status == DownloadManager.STATUS_PENDING || progress?.status == DownloadManager.STATUS_PAUSED
+                val cancel = Button(this).apply {
+                    text = if (activeTransfer) "Cancel" else "Remove from list"
+                    isAllCaps = false
+                    setOnClickListener {
+                        if (activeTransfer) downloads.cancel(record) else downloads.removeRecord(record)
+                        refresh()
+                    }
+                }
                 actions.addView(open, LinearLayout.LayoutParams(0, dp(42), 1f)); actions.addView(cancel, LinearLayout.LayoutParams(0, dp(42), 1f))
                 row.addView(actions); column.addView(row)
                 val divider = View(this).apply { setBackgroundColor(Color.DKGRAY) }

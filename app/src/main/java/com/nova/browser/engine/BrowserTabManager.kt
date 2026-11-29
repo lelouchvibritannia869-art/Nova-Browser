@@ -8,9 +8,14 @@ class BrowserTabManager(initialTabs: List<BrowserTab> = emptyList(), activeId: S
     fun active(): BrowserTab? = tabs.firstOrNull { it.id == activeTabId }
     fun find(id: String): BrowserTab? = tabs.firstOrNull { it.id == id }
     fun count(): Int = tabs.size
+    fun canCreate(mode: TabMode = TabMode.NORMAL): Boolean =
+        mode != TabMode.NORMAL || normalTabs().size < MAX_NORMAL_TABS
     fun create(mode: TabMode = TabMode.NORMAL, url: String = "about:home", title: String = "New tab"): BrowserTab {
+        require(canCreate(mode)) { "Maximum of $MAX_NORMAL_TABS normal tabs reached" }
         val tab = BrowserTab(url = url, title = title, mode = mode); tabs.add(tab); activeTabId = tab.id; return tab
     }
+
+    companion object { const val MAX_NORMAL_TABS = 50 }
     fun select(id: String): Boolean {
         val index = tabs.indexOfFirst { it.id == id }; if (index < 0) return false
         tabs[index] = tabs[index].copy(lastAccessedAt = System.currentTimeMillis()); activeTabId = id; return true

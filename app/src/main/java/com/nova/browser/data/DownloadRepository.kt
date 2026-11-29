@@ -90,7 +90,10 @@ class DownloadRepository(private val context: Context) {
         if (record.downloadId > 0L) runCatching { manager.remove(record.downloadId) }
         persist(all().filterNot { it.downloadId == record.downloadId })
     }
-    @Synchronized fun removeRecord(record: DownloadRecord) = cancel(record)
+    /** Remove only the in-app list entry; the completed file remains in Downloads. */
+    @Synchronized fun removeRecord(record: DownloadRecord) {
+        persist(all().filterNot { it.downloadId == record.downloadId })
+    }
     private fun persist(records: List<DownloadRecord>) {
         val array = JSONArray()
         records.takeLast(200).forEach { item -> array.put(JSONObject().put("id", item.downloadId).put("url", item.url)

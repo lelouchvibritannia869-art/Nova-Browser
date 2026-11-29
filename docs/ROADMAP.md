@@ -28,8 +28,9 @@ Status changes only after implementation and automated checks. A passing build i
 
 - Multiple independently owned Gecko sessions and tab switching.
 - Normal, Private and Guest tab modes; private/guest sessions use GeckoView private mode.
-- Normal-tab persistence and restoration; private/guest descriptors are never persisted.
+- Normal-tab persistence and restoration (up to 50 normal tabs); private/guest descriptors are never persisted.
 - Tab rename, groups and named workspaces with workspace filtering.
+- Separate ephemeral Private and Guest Gecko storage contexts, cleared on last-tab close, app exit and next launch after a process death.
 - Inactive-session deactivation and a five-live-session LRU budget for lower-memory devices. Evicted tabs reopen at their last URL; their in-page back/forward stack is not retained.
 
 ## Phase 4 — Bookmarks, history and downloads

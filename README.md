@@ -22,7 +22,7 @@ Nova pairs platform-native shells with a small shared core. On Android it render
 
 - **Android shell** (Kotlin) browsing through GeckoView behind an engine-neutral `BrowserEngine` / `BrowserTab` contract.
 - **Tabs and sessions**: normal, Private and Guest tab modes; tab switching, rename, groups, workspaces, normal-tab restore and private/guest exclusion from persisted tab descriptors.
-- **Low-memory policy**: inactive Gecko sessions are deactivated and only five live engine sessions are retained; an evicted tab reopens at its last URL.
+- **Low-memory policy**: up to 50 normal tabs are persisted; inactive Gecko sessions are deactivated and only five live engine sessions are retained. An evicted tab reopens at its last URL.
 - **Local browser library**: searchable bookmarks with folders, searchable/removable history, and a download manager view with DownloadManager progress/status and cancel/open actions.
 - **Session privacy**: Private and Guest sessions are created with GeckoView private-mode settings. They are not persisted as normal tabs or written to normal navigation history.
 - **Shared Rust core** (`nova-core`): URL resolution and conservative top-level engine-handoff validation, exposed through a narrow C ABI and an Android JNI bridge.

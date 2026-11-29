@@ -27,7 +27,7 @@ class TabRepository(context: Context) {
     @Synchronized fun restoreActiveId(): String? = prefs.getString(KEY_ACTIVE, null)
     @Synchronized fun save(tabs: List<BrowserTab>, activeId: String?) {
         val array = JSONArray()
-        tabs.filter { it.mode == TabMode.NORMAL }.take(MAX_TABS).forEach { tab ->
+        tabs.filter { it.mode == TabMode.NORMAL }.forEach { tab ->
             array.put(JSONObject().put("id", tab.id).put("url", tab.url).put("title", tab.title)
                 .put("engine", tab.engine.name).put("mode", TabMode.NORMAL.name)
                 .put("lastAccessedAt", tab.lastAccessedAt).put("groupName", tab.groupName).put("workspace", tab.workspace))
@@ -38,5 +38,5 @@ class TabRepository(context: Context) {
             ?: tabs.firstOrNull { it.mode == TabMode.NORMAL }?.id
         prefs.edit().putString(KEY_TABS, array.toString()).putString(KEY_ACTIVE, activeNormal).apply()
     }
-    private companion object { const val KEY_TABS = "normal_tabs"; const val KEY_ACTIVE = "active_normal_tab"; const val MAX_TABS = 50 }
+    private companion object { const val KEY_TABS = "normal_tabs"; const val KEY_ACTIVE = "active_normal_tab" }
 }
