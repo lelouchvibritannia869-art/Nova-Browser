@@ -47,12 +47,14 @@ import com.nova.browser.engine.EngineType
 import com.nova.browser.engine.GeckoBrowserEngine
 import com.nova.browser.engine.TabMode
 import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.FilePrompt
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
 import org.mozilla.geckoview.WebResponse
 import java.net.URI
 import java.net.URLEncoder
 import java.util.concurrent.Executors
+import java.util.UUID
 
 class MainActivity : ComponentActivity() {
     private lateinit var browser: GeckoBrowserEngine
@@ -76,6 +78,8 @@ class MainActivity : ComponentActivity() {
     private val downloadExecutor = Executors.newSingleThreadExecutor()
     private var desktopMode = false
     private var activeWorkspace = "Default"
+    private lateinit var privateContextId: String
+    private lateinit var guestContextId: String
     private var currentUrl = "https://www.google.com"
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -88,6 +92,7 @@ class MainActivity : ComponentActivity() {
         settings = BrowserSettingsRepository(this)
         downloads = DownloadRepository(this)
         tabRepository = TabRepository(this)
+        prepareEphemeralContexts()
         window.statusBarColor = Color.rgb(16, 16, 16)
         window.navigationBarColor = Color.BLACK
         buildBrowserUi()
@@ -146,6 +151,50 @@ class MainActivity : ComponentActivity() {
         setContentView(root)
     }
 
+    private fun ephemeralContextPrefs() = getSharedPreferences("nova_ephemeral_contexts", MODE_PRIVATE)
+
+    /** Old IDs survive abrupt process death only so their storage can be purged on next launch. */
+    private fun prepareEphemeralContexts() {
+        val prefs = ephemeralContextPrefs()
+        val runtime = GeckoRuntime.getDefault(applicationContext)
+        prefs.getStringSet(KEY_CONTEXT_IDS, emptySet()).orEmpty().toList().forEach { stale ->
+            runCatching { runtime.getStorageController().clearDataForSessionContext(stale) }
+        }
+        privateContextId = newContextId("private")
+        guestContextId = newContextId("guest")
+        persistEphemeralContextIds()
+    }
+
+    private fun newContextId(mode: String) = "nova-$mode-${UUID.randomUUID()}"
+
+    private fun contextIdFor(mode: TabMode): String? = when (mode) {
+        TabMode.NORMAL -> null
+        TabMode.PRIVATE -> privateContextId
+        TabMode.GUEST -> guestContextId
+    }
+
+    private fun persistEphemeralContextIds() {
+        ephemeralContextPrefs().edit().putStringSet(KEY_CONTEXT_IDS, setOf(privateContextId, guestContextId)).commit()
+    }
+
+    private fun clearModeContextIfUnused(mode: TabMode) {
+        if (mode == TabMode.NORMAL || tabManager.all().any { it.mode == mode }) return
+        val oldId = contextIdFor(mode) ?: return
+        runCatching { GeckoRuntime.getDefault(applicationContext).getStorageController().clearDataForSessionContext(oldId) }
+        if (mode == TabMode.PRIVATE) privateContextId = newContextId("private")
+        else guestContextId = newContextId("guest")
+        persistEphemeralContextIds()
+    }
+
+    private fun clearAllEphemeralContexts() {
+        if (!::privateContextId.isInitialized || !::guestContextId.isInitialized) return
+        val runtime = GeckoRuntime.getDefault(applicationContext)
+        listOf(privateContextId, guestContextId).forEach { id ->
+            runCatching { runtime.getStorageController().clearDataForSessionContext(id) }
+        }
+        ephemeralContextPrefs().edit().remove(KEY_CONTEXT_IDS).commit()
+    }
+
     private fun restoreOrCreateTabs() {
         val restored = tabRepository.restore()
         tabManager = BrowserTabManager(restored, tabRepository.restoreActiveId())
@@ -155,7 +204,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun createEngine(tab: BrowserTab, load: Boolean): GeckoBrowserEngine {
-        val engine = GeckoBrowserEngine(this, privateMode = tab.mode != TabMode.NORMAL)
+        val engine = GeckoBrowserEngine(this, privateMode = tab.mode != TabMode.NORMAL,
+            contextId = contextIdFor(tab.mode))
         engines[tab.id] = engine
         engine.onFilePrompt = { prompt ->
             pendingFilePrompt?.let { old -> pendingFileResult?.complete(old.dismiss()) }
@@ -227,8 +277,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun closeTab(id: String) {
+        val closingMode = tabManager.find(id)?.mode ?: TabMode.NORMAL
         engines.remove(id)?.close()
         val next = tabManager.close(id)
+        clearModeContextIfUnused(closingMode)
         if (next == null) {
             val fresh = tabManager.create(TabMode.NORMAL, settings.read().homePage)
             createEngine(fresh, load = false)
@@ -566,10 +618,14 @@ class MainActivity : ComponentActivity() {
         pendingFilePrompt?.let { prompt -> pendingFileResult?.complete(prompt.dismiss()) }
         pendingFilePrompt = null; pendingFileResult = null
         engines.values.toList().forEach { runCatching { it.close() } }; engines.clear()
+        clearAllEphemeralContexts()
         downloadExecutor.shutdown()
         super.onDestroy()
     }
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private companion object { const val MAX_LIVE_ENGINES = 5 }
+    private companion object {
+        const val MAX_LIVE_ENGINES = 5
+        const val KEY_CONTEXT_IDS = "context_ids"
+    }
 }

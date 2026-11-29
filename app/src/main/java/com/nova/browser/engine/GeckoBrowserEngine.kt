@@ -11,9 +11,12 @@ import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 
-class GeckoBrowserEngine(context: Context, privateMode: Boolean = false) : BrowserEngine {
+class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, contextId: String? = null) : BrowserEngine {
     private val runtime = GeckoRuntime.getDefault(context.applicationContext)
-    private val sessionSettings = GeckoSessionSettings.Builder().usePrivateMode(privateMode).build()
+    private val sessionSettings = GeckoSessionSettings.Builder().apply {
+        usePrivateMode(privateMode)
+        contextId?.let { contextId(it) }
+    }.build()
     private var session = GeckoSession(sessionSettings)
     override val view = GeckoView(context)
     override val type = EngineType.GECKO

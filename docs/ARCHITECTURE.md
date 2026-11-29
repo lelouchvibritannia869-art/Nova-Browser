@@ -15,7 +15,7 @@ The language list is a recommendation, not a restriction. Use the best-supported
 
 The Android application uses GeckoView. `BrowserEngine` is the engine abstraction; Cefrium is not enabled until its implementation is integrated and runtime-tested. Rust is linked through CMake and a narrow C ABI/JNI bridge.
 
-Each tab owns a Gecko session. Normal tabs use regular Gecko sessions; Private and Guest modes create sessions with `GeckoSessionSettings.Builder.usePrivateMode(true)`. Private and Guest tab descriptors are not persisted and their URLs are not written to normal browsing history. Inactive sessions are marked inactive; a five-session live-engine budget closes least-recently-used background sessions. Those evicted tabs are recreated at their last committed URL, so their in-page back/forward stack is not retained.
+Each tab owns a Gecko session. Normal tabs use regular Gecko sessions; Private and Guest modes create sessions with `GeckoSessionSettings.Builder.usePrivateMode(true)` and distinct per-mode storage context IDs. The IDs are tracked without storing URLs; each context is cleared when its last tab closes, on app exit, and on next launch to recover from abrupt process death. Private and Guest tab descriptors are not persisted and their URLs are not written to normal browsing history. Inactive sessions are marked inactive; a five-session live-engine budget closes least-recently-used background sessions. Those evicted tabs are recreated at their last committed URL, so their in-page back/forward stack is not retained.
 
 ## Persistence
 
