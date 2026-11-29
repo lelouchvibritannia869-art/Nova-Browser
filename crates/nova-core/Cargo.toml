@@ -1,0 +1,12 @@
+[package]
+name = "nova-core"
+version = "0.1.0"
+edition = "2021"
+license = "MPL-2.0"
+description = "Shared policy and navigation core for Nova Browser"
+
+[lib]
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[dependencies]
+url = "2.5"

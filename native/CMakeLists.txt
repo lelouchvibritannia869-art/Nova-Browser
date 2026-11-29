@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(nova_native LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_library(nova_native INTERFACE)
+target_include_directories(nova_native INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/../crates/nova-core/include)

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101010"><title>Nova</title><link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<main class="browser-shell">
+<header class="toolbar">
+<button id="back" aria-label="Back">‹</button><button id="forward" aria-label="Forward">›</button>
+<form id="navigate-form"><input id="address" autocomplete="off" spellcheck="false" placeholder="Search or enter address" aria-label="Search or enter address"><button type="submit">Go</button></form>
+<button id="reload" aria-label="Reload">↻</button>
+</header>
+<section class="home" id="home"><div class="wordmark">NOVA</div><p>One browser. Every device.</p>
+<form id="home-form"><input id="home-search" placeholder="Search or enter address" aria-label="Search or enter address"><button>Search</button></form></section>
+<section id="engine-surface" aria-label="Browser content"></section>
+</main><script type="module" src="./src/app.js"></script>
+</body></html>

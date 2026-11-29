@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22)
+project(NovaDesktop LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets WebEngineWidgets)
+qt_standard_project_setup()
+qt_add_executable(nova-desktop main.cpp)
+target_link_libraries(nova-desktop PRIVATE Qt6::Widgets Qt6::WebEngineWidgets)
