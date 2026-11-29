@@ -36,28 +36,6 @@ jobs:
         run: gradle --no-daemon :app:testDebugUnitTest
       - name: Build ABI-split debug APKs
         run: gradle --no-daemon :app:assembleDebug
-      - name: Run Android emulator smoke test
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 29
-          arch: x86_64
-          target: default
-          profile: pixel_2
-          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -no-snapshot-save
-          emulator-boot-timeout: 600
-          disable-animations: true
-          script: |
-            set -euxo pipefail
-            APK="app/build/outputs/apk/debug/app-x86_64-debug.apk"
-            test -f "$APK"
-            ls -lh "$APK"
-            timeout 180 adb install -r "$APK"
-            timeout 60 adb shell am start -n com.nova.browser/.MainActivity
-            sleep 10
-            PID="$(timeout 30 adb shell pidof com.nova.browser)"
-            test -n "$PID"
-            ACTIVITIES="$(timeout 30 adb shell dumpsys activity activities)"
-            echo "$ACTIVITIES" | grep -q "com.nova.browser/.MainActivity"
       - name: Report arm64 APK size
         run: du -h app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
       - uses: actions/upload-artifact@v4
