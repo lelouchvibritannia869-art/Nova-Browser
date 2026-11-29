@@ -51,7 +51,7 @@ class DownloadRepository(private val context: Context) {
                 val item = array.optJSONObject(i) ?: continue
                 add(DownloadRecord(item.optLong("id"), item.optString("url"),
                     item.optString("title"), item.optLong("createdAt"),
-                    item.optString("contentUri").takeIf { value -> value.isNotBlank() })))
+                    item.optString("contentUri").takeIf { value -> value.isNotBlank() }))
             }
         }
     }.getOrDefault(emptyList())

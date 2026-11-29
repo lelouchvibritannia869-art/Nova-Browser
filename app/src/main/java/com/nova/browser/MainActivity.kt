@@ -84,6 +84,7 @@ class MainActivity : ComponentActivity() {
         browser.onExternalResponse = { response -> saveExternalResponse(response) }
         browser.onPageStarted = { url ->
             runOnUiThread {
+                if (url == "about:blank") return@runOnUiThread
                 currentUrl = url
                 address.setText(url)
                 if (url.startsWith("http://") || url.startsWith("https://")) {
