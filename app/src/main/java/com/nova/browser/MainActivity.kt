@@ -1,20 +1,26 @@
 package com.nova.browser
 
 import android.app.Activity
+import android.content.Intent
 import android.app.AlertDialog
 import android.graphics.Color
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.inputmethod.EditorInfo
+import android.widget.ArrayAdapter
+import android.widget.AutoCompleteTextView
 import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.widget.PopupMenu
 import com.nova.browser.data.BookmarkRepository
+import com.nova.browser.data.DownloadRepository
 import com.nova.browser.data.BrowserSettingsRepository
 import com.nova.browser.data.NavigationHistoryRepository
+import com.nova.browser.data.SearchProvider
 import com.nova.browser.engine.EngineType
 import com.nova.browser.engine.GeckoBrowserEngine
 import java.net.URLEncoder
@@ -24,7 +30,8 @@ class MainActivity : Activity() {
     private lateinit var history: NavigationHistoryRepository
     private lateinit var bookmarks: BookmarkRepository
     private lateinit var settings: BrowserSettingsRepository
-    private lateinit var address: EditText
+    private lateinit var downloads: DownloadRepository
+    private lateinit var address: AutoCompleteTextView
     private lateinit var status: TextView
     private var currentUrl = "https://www.google.com"
 
@@ -33,6 +40,7 @@ class MainActivity : Activity() {
         history = NavigationHistoryRepository(this)
         bookmarks = BookmarkRepository(this)
         settings = BrowserSettingsRepository(this)
+        downloads = DownloadRepository(this)
         window.statusBarColor = Color.rgb(16, 16, 16)
         window.navigationBarColor = Color.BLACK
         buildBrowserUi()
@@ -68,9 +76,19 @@ class MainActivity : Activity() {
         action("›") { if (::browser.isInitialized) browser.goForward() }
         action("⌂") { navigate(settings.read().homePage) }
 
-        address = EditText(this).apply {
+        address = AutoCompleteTextView(this).apply {
             hint = "Search or enter address"
-            singleLine = true
+            isSingleLine = true
+            threshold = 2
+            setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, mutableListOf<String>()))
+            setOnItemClickListener { parent, _, position, _ ->
+                navigateInput(parent.getItemAtPosition(position).toString())
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) { updateAddressSuggestions(s?.toString().orEmpty()) }
+            })
             imeOptions = EditorInfo.IME_ACTION_GO
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
                 android.text.InputType.TYPE_TEXT_VARIATION_URI
@@ -107,6 +125,10 @@ class MainActivity : Activity() {
         PopupMenu(this, anchor).apply {
             menu.add("Bookmarks").setOnMenuItemClickListener { showBookmarks(); true }
             menu.add("History").setOnMenuItemClickListener { showHistory(); true }
+            menu.add("Search engine").setOnMenuItemClickListener { chooseSearchProvider(); true }
+            menu.add("Share page").setOnMenuItemClickListener { shareCurrentPage(); true }
+            menu.add("Download page").setOnMenuItemClickListener { downloadCurrentPage(); true }
+            menu.add("Downloads").setOnMenuItemClickListener { showDownloads(); true }
             menu.add("Settings info").setOnMenuItemClickListener {
                 val value = settings.read()
                 AlertDialog.Builder(this@MainActivity)
@@ -147,9 +169,70 @@ class MainActivity : Activity() {
         if (!::browser.isInitialized) return
         currentUrl = url
         address.setText(url)
-        browser.loadUrl(url)
+        val load = runCatching { browser.loadUrl(url) }
+        if (load.isFailure) {
+            status.text = "Page could not be opened"
+            Toast.makeText(this, "Could not open this page", Toast.LENGTH_SHORT).show()
+            return
+        }
         history.record(url, url, EngineType.GECKO)
         status.text = "Nova · Gecko engine"
+    }
+
+    private fun updateAddressSuggestions(query: String) {
+        if (!::history.isInitialized || !::bookmarks.isInitialized || !::address.isInitialized) return
+        val adapter = address.adapter as? ArrayAdapter<String> ?: return
+        val matches = NavigationSuggestions.suggest(
+            query,
+            history.recent(80).map { it.url } + bookmarks.all().map { it.url },
+            8
+        )
+        adapter.clear()
+        adapter.addAll(matches)
+        adapter.notifyDataSetChanged()
+        if (matches.isNotEmpty() && address.hasFocus()) address.showDropDown() else address.dismissDropDown()
+    }
+
+    private fun chooseSearchProvider() {
+        val providers = SearchProvider.values()
+        AlertDialog.Builder(this)
+            .setTitle("Search engine")
+            .setItems(providers.map { it.label }.toTypedArray()) { _, which ->
+                settings.update { it.copy(searchProvider = providers[which]) }
+                Toast.makeText(this, "Search engine: ${providers[which].label}", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun shareCurrentPage() {
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, currentUrl)
+        }
+        runCatching { startActivity(Intent.createChooser(share, "Share page")) }
+            .onFailure { Toast.makeText(this, "No app is available to share this page", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun downloadCurrentPage() {
+        val id = downloads.enqueue(currentUrl, currentUrl)
+        Toast.makeText(
+            this,
+            if (id == null) "This page cannot be downloaded" else "Download started",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun showDownloads() {
+        val items = downloads.all()
+        if (items.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("Downloads").setMessage("No downloads yet.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Downloads")
+            .setItems(items.map { "${it.title}\n${it.url}" }.toTypedArray(), null)
+            .setPositiveButton("Close", null).show()
     }
 
     private fun addCurrentBookmark() {
