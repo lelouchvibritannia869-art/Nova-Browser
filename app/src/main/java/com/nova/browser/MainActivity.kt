@@ -2,7 +2,10 @@ package com.nova.browser
 
 import android.app.AlertDialog
 import android.app.DownloadManager
+import android.app.KeyguardManager
 import android.content.ContentValues
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -39,6 +42,9 @@ import com.nova.browser.data.BrowserSettingsRepository
 import com.nova.browser.data.DownloadRecord
 import com.nova.browser.data.DownloadRepository
 import com.nova.browser.data.NavigationHistoryRepository
+import com.nova.browser.data.PasswordGenerator
+import com.nova.browser.data.PasswordVaultRepository
+import com.nova.browser.data.VaultCredential
 import com.nova.browser.data.SearchProvider
 import com.nova.browser.data.TabRepository
 import com.nova.browser.engine.BrowserTab
@@ -61,6 +67,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var bookmarks: BookmarkRepository
     private lateinit var settings: BrowserSettingsRepository
     private lateinit var downloads: DownloadRepository
+    private lateinit var passwordVault: PasswordVaultRepository
+    private var vaultDialog: AlertDialog? = null
+    private lateinit var vaultAuthLauncher: ActivityResultLauncher<Intent>
     private lateinit var tabRepository: TabRepository
     private lateinit var tabManager: BrowserTabManager
     private val engines = linkedMapOf<String, GeckoBrowserEngine>()
@@ -85,10 +94,15 @@ class MainActivity : ComponentActivity() {
         currentAddressSuggestions = emptyList()
         filePicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { completeFilePrompt(it) }
         folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { completeFolderPrompt(it) }
+        vaultAuthLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == android.app.Activity.RESULT_OK) showPasswordVaultContents()
+            else passwordVault.lock()
+        }
         history = NavigationHistoryRepository(this)
         bookmarks = BookmarkRepository(this)
         settings = BrowserSettingsRepository(this)
         downloads = DownloadRepository(this)
+        passwordVault = PasswordVaultRepository(this)
         tabRepository = TabRepository(this)
         EphemeralContextRegistry.acquire(this)
         window.statusBarColor = Color.rgb(16, 16, 16)
@@ -172,7 +186,12 @@ class MainActivity : ComponentActivity() {
             else filePicker.launch(prompt.mimeTypes?.takeIf { it.isNotEmpty() } ?: arrayOf("*/*"))
             result
         }
-        engine.onExternalResponse = { response -> saveExternalResponse(response) }
+        engine.onExternalResponse = { response ->
+            // Private and Guest downloads must never enter Android's shared Downloads
+            // collection or Nova's persistent, cross-mode download history.
+            if (tab.mode == TabMode.NORMAL) saveExternalResponse(response)
+            else response.body?.close()
+        }
         engine.onPageStarted = { url -> runOnUiThread {
             val tabState = tabManager.find(tab.id) ?: return@runOnUiThread
             val isNovaHome = url.startsWith("data:text/html;base64,")
@@ -266,6 +285,7 @@ class MainActivity : ComponentActivity() {
             menu.add("Bookmarks").setOnMenuItemClickListener { showBookmarks(); true }
             menu.add("History").setOnMenuItemClickListener { showHistory(); true }
             menu.add("Downloads").setOnMenuItemClickListener { showDownloads(); true }
+            menu.add("Password vault").setOnMenuItemClickListener { openPasswordVault(); true }
             menu.add("Add bookmark").setOnMenuItemClickListener { addCurrentBookmark(); true }
             menu.add("Group current tab").setOnMenuItemClickListener { promptGroupCurrent(); true }
             menu.add("Move to workspace").setOnMenuItemClickListener { promptWorkspaceCurrent(); true }
@@ -556,6 +576,136 @@ class MainActivity : ComponentActivity() {
             .onFailure { Toast.makeText(this, "No app can open this download", Toast.LENGTH_SHORT).show() }
     }
 
+
+    private fun openPasswordVault() {
+        val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+        if (!keyguard.isDeviceSecure) {
+            AlertDialog.Builder(this)
+                .setTitle("Secure your password vault")
+                .setMessage("Set a screen lock on this device before storing passwords in Nova.")
+                .setPositiveButton("Open security settings") { _, _ ->
+                    runCatching { startActivity(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)) }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+        val confirmation = runCatching {
+            keyguard.createConfirmDeviceCredentialIntent("Unlock Nova password vault", "Confirm your device screen lock")
+        }.getOrNull()
+        if (confirmation == null) {
+            Toast.makeText(this, "Device authentication is unavailable", Toast.LENGTH_LONG).show()
+            return
+        }
+        vaultAuthLauncher.launch(confirmation)
+    }
+
+    private fun showPasswordVaultContents() {
+        passwordVault.unlock()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(4))
+        }
+        val list = ListView(this)
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val add = Button(this).apply {
+            text = "Save login"
+            isAllCaps = false
+        }
+        val autofill = Button(this).apply {
+            text = "Enable autofill"
+            isAllCaps = false
+            setOnClickListener {
+                runCatching {
+                    startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE,
+                        Uri.parse("package:$packageName")))
+                }.onFailure {
+                    Toast.makeText(this@MainActivity, "Autofill settings are unavailable", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        actions.addView(add, LinearLayout.LayoutParams(0, dp(44), 1f))
+        actions.addView(autofill, LinearLayout.LayoutParams(0, dp(44), 1f))
+        box.addView(actions)
+        box.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(340)))
+        var rows = emptyList<VaultCredential>()
+        fun refresh() {
+            rows = runCatching { passwordVault.all() }.getOrElse {
+                Toast.makeText(this, "Vault could not be opened: ${it.message}", Toast.LENGTH_LONG).show()
+                emptyList()
+            }
+            list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_2, android.R.id.text1,
+                rows.map { "${it.origin}\n${it.username}" })
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Password vault")
+            .setView(box).setPositiveButton("Lock now", null).create()
+        vaultDialog = dialog
+        add.setOnClickListener { showSaveCredentialDialog(::refresh) }
+        list.setOnItemClickListener { _, _, position, _ -> showVaultCredentialActions(rows[position], ::refresh) }
+        dialog.setOnDismissListener { if (vaultDialog === dialog) vaultDialog = null }
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            passwordVault.lock()
+            dialog.dismiss()
+        }
+        refresh()
+    }
+
+    private fun showSaveCredentialDialog(onSaved: () -> Unit) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val currentOrigin = runCatching {
+            URI(currentUrl).let { if (it.scheme in listOf("http", "https") && !it.host.isNullOrBlank()) "${it.scheme}://${it.host}" else "" }
+        }.getOrDefault("")
+        val origin = EditText(this).apply { hint = "Website (https://example.com)"; setText(currentOrigin); isSingleLine = true }
+        val username = EditText(this).apply { hint = "Username or email"; isSingleLine = true }
+        val password = EditText(this).apply {
+            hint = "Password"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSingleLine = true
+        }
+        val generate = Button(this).apply {
+            text = "Generate strong password"
+            isAllCaps = false
+            setOnClickListener {
+                password.setText(PasswordGenerator.generate())
+                password.setSelection(password.text.length)
+            }
+        }
+        box.addView(origin); box.addView(username); box.addView(password); box.addView(generate)
+        AlertDialog.Builder(this).setTitle("Save login").setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                runCatching { passwordVault.save(origin.text.toString(), username.text.toString(), password.text.toString()) }
+                    .onSuccess { Toast.makeText(this, "Login saved in encrypted vault", Toast.LENGTH_SHORT).show(); onSaved() }
+                    .onFailure { Toast.makeText(this, it.message ?: "Could not save login", Toast.LENGTH_LONG).show() }
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun showVaultCredentialActions(credential: VaultCredential, onChanged: () -> Unit) {
+        AlertDialog.Builder(this).setTitle(credential.origin)
+            .setItems(arrayOf("Copy username", "Copy password", "Delete login")) { _, which ->
+                when (which) {
+                    0 -> copyVaultValue("Nova username", credential.username)
+                    1 -> copyVaultValue("Nova password", credential.password)
+                    2 -> AlertDialog.Builder(this).setMessage("Delete this saved login?")
+                        .setPositiveButton("Delete") { _, _ ->
+                            runCatching { passwordVault.remove(credential.id) }
+                                .onSuccess { onChanged() }
+                                .onFailure { Toast.makeText(this, "Could not delete login", Toast.LENGTH_LONG).show() }
+                        }.setNegativeButton("Cancel", null).show()
+                }
+            }.show()
+    }
+
+    private fun copyVaultValue(label: String, value: String) {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
+        Toast.makeText(this, "$label copied. Clear your clipboard when finished.", Toast.LENGTH_LONG).show()
+    }
+
     private fun showSettings() {
         val current = settings.read()
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
@@ -592,6 +742,10 @@ class MainActivity : ComponentActivity() {
             .onFailure { Toast.makeText(this, "No app is available to share this page", Toast.LENGTH_SHORT).show() }
     }
     private fun downloadCurrentPage() {
+        if (tabManager.active()?.mode != TabMode.NORMAL) {
+            Toast.makeText(this, "Downloads are disabled in Private and Guest tabs", Toast.LENGTH_LONG).show()
+            return
+        }
         if (currentUrl == NOVA_HOME_URL) {
             Toast.makeText(this, "Open a webpage before downloading", Toast.LENGTH_SHORT).show()
             return
@@ -618,6 +772,7 @@ class MainActivity : ComponentActivity() {
         if (::browser.isInitialized) browser.setActive(true)
     }
     override fun onDestroy() {
+        if (::passwordVault.isInitialized) passwordVault.lock()
         persistTabs()
         pendingFilePrompt?.let { prompt -> pendingFileResult?.complete(prompt.dismiss()) }
         pendingFilePrompt = null; pendingFileResult = null

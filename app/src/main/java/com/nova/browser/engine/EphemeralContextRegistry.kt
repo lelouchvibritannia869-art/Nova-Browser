@@ -94,27 +94,33 @@ object EphemeralContextRegistry {
         // Store the old ID before asking GeckoView to clear it. If the call throws or
         // the process stops before it returns, the next launch retries the pending ID.
         prefs(context).edit().putStringSet(KEY_PENDING, pending).commit()
-        attemptPendingCleanup(context)
+        // A tab close retires exactly one context. Replaying the entire historical
+        // journal for every close made cleanup cost grow with the number of old IDs.
+        // The complete journal is still retried once at the next process launch.
+        attemptCleanup(context, oldId)
         if (mode == TabMode.PRIVATE) privateId = newId("private") else guestId = newId("guest")
         persistActive(context)
     }
 
     private fun attemptPendingCleanup(context: Context) {
-        val prefs = prefs(context)
-        val pending = LinkedHashSet<String>(prefs.getStringSet(KEY_PENDING, emptySet()).orEmpty())
-        if (pending.isEmpty()) return
+        val pending = LinkedHashSet<String>(prefs(context).getStringSet(KEY_PENDING, emptySet()).orEmpty())
+        attemptCleanup(context, pending)
+    }
+
+    private fun attemptCleanup(context: Context, contextId: String) =
+        attemptCleanup(context, setOf(contextId))
+
+    private fun attemptCleanup(context: Context, contextIds: Set<String>) {
+        if (contextIds.isEmpty()) return
         val storage = runCatching {
             GeckoRuntime.getDefault(context.applicationContext).getStorageController()
         }.getOrNull() ?: return
-        pending.forEach { id ->
+        contextIds.forEach { id ->
             // GeckoView 149 exposes no completion callback/result for this void API.
             // A normal return only means dispatch; it is not proof of deletion.
             // Keep every retired ID durable and reissue cleanup on later launches.
             runCatching { storage.clearDataForSessionContext(id) }
         }
-        // Deliberately do not remove IDs here. Without a completion signal there is
-        // no safe condition under which the app can claim that deletion is confirmed.
-        prefs.edit().putStringSet(KEY_PENDING, pending).commit()
     }
 
     private fun persistActive(context: Context) {
