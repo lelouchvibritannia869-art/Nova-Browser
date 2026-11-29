@@ -1,33 +1,44 @@
 # Nova Browser
 
-Nova is a cross-platform browser project targeting Android, iOS, Windows, Linux and macOS.
+Nova is a cross-platform browser project built from shared policy/core components and platform-native shells.
 
-## Shared technology architecture
-- Rust: shared browser policy/core, URL validation and portable logic.
-- C++: native engine/OS bridges and desktop application integration.
-- HTML + JavaScript: shared browser interface.
-- Kotlin: Android application and native integrations.
-- Swift: iOS application shell using Apple's required WebKit APIs.
-- Qt/C++: desktop shell for Windows, Linux and macOS.
-- Python: build, packaging and test orchestration; not required at runtime.
+## Current rebuild status
 
-## Current implementation status
-- Android: initial GeckoView browsing shell in app/.
-- Rust: shared core crate with URL resolution and GET-only handoff policy tests.
-- Web: responsive UI starter and input validation tests.
-- Desktop: Qt WebEngine shell starter.
-- iOS: SwiftUI/WebKit shell starter.
+This repository is an active foundation, not yet a feature-complete browser.
 
-These are foundation slices, not a feature-complete browser. Native engine adapters,
-secure storage, full tab/session management, offline snapshots, Data Saver, PiP, sync
-and platform release packaging remain to be implemented and tested. iOS uses WebKit;
-engine parity across platforms is not assumed.
+| Platform | Current shell | Engine |
+| --- | --- | --- |
+| Android | Kotlin app, C++ JNI bridge, shared Rust core | GeckoView |
+| Windows / Linux / macOS | Qt Widgets desktop shell | Qt WebEngine |
+| iOS | SwiftUI shell | WKWebView |
 
-## Build checks
-Rust: cargo test --workspace
-Web: npm --prefix web test
-Android: JDK 17, Android SDK 36, Gradle 8.13; gradle :app:assembleDebug
-Desktop: Qt 6 WebEngine and CMake
-iOS: Xcode and an iOS app target
+Engine implementations are platform-specific. The project does not claim identical rendering engines or feature parity across platforms.
 
-See docs/ARCHITECTURE.md for architecture boundaries and constraints.
+## Shared core
+
+The Rust nova-core crate provides URL resolution and conservative top-level engine-handoff validation. Android builds it as a native library through the C ABI/JNI bridge. Python scripts are development tooling only and are not shipped in the app.
+
+## Android build requirements
+
+JDK 17, Android SDK 36, NDK 27.2.12479018, CMake 3.22.1, Rust stable, and cargo-ndk.
+
+Build Rust for arm64-v8a, armeabi-v7a, and x86_64, then run the Gradle task :app:assembleDebug. The Android Gradle configuration is restricted to those same three ABIs.
+
+## Desktop build
+
+Install Qt 6 with Widgets and WebEngineWidgets, configure platforms/desktop with CMake, then build the generated project.
+
+## iOS build
+
+Open platforms/ios/NovaApp.swift in an Xcode iOS App target. iOS uses WKWebView in accordance with Apple's platform requirements.
+
+## Security and product claims
+
+- Engine handoff is limited to top-level HTTP(S) GET navigation and rejects URLs containing embedded credentials.
+- Private/guest tab descriptors are excluded from normal-session persistence.
+- No VPN, Tor routing, extension support, or production Cefrium engine is claimed by this foundation.
+- Complete offline snapshots, cross-device sync, production-grade content blocking, and complete desktop/iOS packaging still require implementation and tests.
+
+## Validation
+
+Run the Python repository validator, web npm tests, and cargo workspace tests in their respective directories.

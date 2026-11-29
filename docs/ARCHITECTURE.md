@@ -1,25 +1,26 @@
 # Nova architecture
 
-## Principles
-1. Shared policy, platform-native rendering.
-2. Only safe top-level HTTP(S) GET requests may be handed between engines.
-3. Engine capability checks gate features; unsupported operations fail visibly.
-4. UI code does not own engine lifecycle or security policy.
-5. Python coordinates builds and tests; it is not a shipped runtime dependency.
+## Boundaries
 
-## Layers
-- Rust nova-core: URL parsing, navigation policy and handoff validation.
-- C ABI: narrow boundary for Kotlin/JNI, Swift/C FFI and C++ adapters.
-- C++: native engine adapters and desktop/platform integration.
-- Web UI: common address bar, home surface and controls.
-- Platform shells: Android/Kotlin, iOS/Swift + WKWebView, desktop Qt/C++.
+- Rust: portable URL resolution and navigation policy primitives. No UI or platform APIs.
+- C++: Android JNI boundary and desktop native shell.
+- Kotlin: Android lifecycle, GeckoView integration, local browser data and settings.
+- Swift: iOS-native shell backed by WKWebView.
+- HTML/CSS/JavaScript: shared browser home/navigation prototype.
+- Python: repository validation and development automation only.
 
-## Platform constraints
-Android can host GeckoView or another verified embeddable engine. iOS uses WKWebView
-under Apple's applicable platform rules. Desktop Qt WebEngine is the initial shell.
-Identical engine behavior across platforms is not assumed.
+## Android
 
-## Privacy and profiles
-Private and Guest profiles require isolated engine contexts, storage partitions and
-history stores. A UI label alone is not privacy isolation. VPN claims require verified
-traffic routing and leak tests on each platform.
+The Android application uses GeckoView for the current runtime. BrowserEngine is the engine abstraction; Cefrium is not enabled until an implementation is integrated and runtime-tested. The Rust static library is linked by CMake through the JNI bridge. CI builds arm64-v8a, armeabi-v7a, and x86_64, matching the configured Rust targets.
+
+## Persistence
+
+Normal navigation history, bookmarks, settings, download metadata and normal-tab descriptors use separate local stores. Private and guest tab descriptors are excluded from normal-session persistence. This is local-only persistence; cloud sync is not implemented.
+
+## Engine handoff
+
+Only safe top-level GET requests with HTTP(S) URLs and no embedded credentials may be handed to another engine. POST bodies, unsupported schemes and credential-bearing URLs must stay with the current engine or be rejected. A future implementation must preserve navigation state without replaying non-idempotent requests.
+
+## Platform limits
+
+Desktop currently uses Qt WebEngine; iOS uses WKWebView; Android uses GeckoView. Their APIs and capabilities differ. Shared policy does not imply identical rendering, extension, media, DRM, or privacy capabilities.

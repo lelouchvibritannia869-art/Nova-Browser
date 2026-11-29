@@ -1,0 +1,11 @@
+.gradle/
+**/build/
+target/
+.idea/
+.vscode/
+.DS_Store
+*.iml
+*.apk
+*.aab
+DerivedData/
+*.xcuserstate
