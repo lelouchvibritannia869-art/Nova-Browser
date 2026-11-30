@@ -6,7 +6,6 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URI
 import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -41,10 +40,8 @@ class PasswordVaultRepository(context: Context) {
             for (index in 0 until items.length()) {
                 val item = items.optJSONObject(index) ?: continue
                 add(VaultCredential(
-                    id = item.optString("id"),
-                    origin = item.optString("origin"),
-                    username = item.optString("username"),
-                    password = item.optString("password"),
+                    id = item.optString("id"), origin = item.optString("origin"),
+                    username = item.optString("username"), password = item.optString("password"),
                     createdAt = item.optLong("createdAt")
                 ))
             }
@@ -54,7 +51,8 @@ class PasswordVaultRepository(context: Context) {
     @Synchronized
     fun save(origin: String, username: String, password: String): VaultCredential {
         requireUnlocked()
-        val normalizedOrigin = normalizeOrigin(origin) ?: throw IllegalArgumentException("Enter a valid HTTP or HTTPS site")
+        val normalizedOrigin = VaultOrigin.normalize(origin)
+            ?: throw IllegalArgumentException("Enter a valid HTTP or HTTPS site without embedded credentials")
         val cleanUser = username.trim().take(320)
         require(cleanUser.isNotEmpty()) { "Username is required" }
         require(password.isNotEmpty() && password.length <= 4096) { "Password is required" }
@@ -86,8 +84,7 @@ class PasswordVaultRepository(context: Context) {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         val iv = cipher.iv
-        val encrypted = cipher.doFinal(plainText)
-        return byteArrayOf(iv.size.toByte()) + iv + encrypted
+        return byteArrayOf(iv.size.toByte()) + iv + cipher.doFinal(plainText)
     }
 
     private fun decrypt(envelope: ByteArray): ByteArray {
@@ -116,12 +113,6 @@ class PasswordVaultRepository(context: Context) {
     }
 
     private fun requireUnlocked() { check(isUnlocked()) { "Unlock the password vault first" } }
-
-    private fun normalizeOrigin(value: String): String? = runCatching {
-        val uri = URI(value.trim())
-        if (uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) null
-        else "${uri.scheme.lowercase()}://${uri.host.lowercase()}${if (uri.port == -1) "" else ":${uri.port}"}"
-    }.getOrNull()
 
     private companion object {
         const val PREFERENCES = "nova_password_vault"

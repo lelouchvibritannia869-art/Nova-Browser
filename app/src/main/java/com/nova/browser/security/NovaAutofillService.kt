@@ -14,7 +14,7 @@ import android.view.autofill.AutofillId
 import android.view.autofill.AutofillValue
 import android.widget.RemoteViews
 import com.nova.browser.data.PasswordVaultRepository
-import java.net.URI
+import com.nova.browser.data.VaultOrigin
 
 /** Offers matching vault entries only during the short, explicitly unlocked vault window. */
 class NovaAutofillService : AutofillService() {
@@ -22,7 +22,7 @@ class NovaAutofillService : AutofillService() {
         if (cancellationSignal.isCanceled) { callback.onSuccess(null); return }
         val structure = request.fillContexts.lastOrNull()?.structure
         val domain = structure?.let { if (it.windowNodeCount > 0) it.getWindowNodeAt(0).rootViewNode.webDomain else null }
-        val origin = domain?.let(::normalizeOrigin)
+        val origin = domain?.let(VaultOrigin::normalize)
         if (structure == null || origin == null) { callback.onSuccess(null); return }
         val vault = PasswordVaultRepository(this)
         if (!vault.isUnlocked()) { callback.onSuccess(null); return }
@@ -32,7 +32,9 @@ class NovaAutofillService : AutofillService() {
         if (fields.usernameId == null && fields.passwordId == null) { callback.onSuccess(null); return }
         val response = FillResponse.Builder()
         credentials.take(10).forEach { credential ->
-            val presentation = RemoteViews(packageName, android.R.layout.simple_list_item_1).apply { setTextViewText(android.R.id.text1, "Nova · ${credential.username}") }
+            val presentation = RemoteViews(packageName, android.R.layout.simple_list_item_1).apply {
+                setTextViewText(android.R.id.text1, "Nova · ${credential.username}")
+            }
             val dataset = Dataset.Builder(presentation)
             fields.usernameId?.let { dataset.setValue(it, AutofillValue.forText(credential.username), presentation) }
             fields.passwordId?.let { dataset.setValue(it, AutofillValue.forText(credential.password), presentation) }
@@ -40,7 +42,9 @@ class NovaAutofillService : AutofillService() {
         }
         callback.onSuccess(response.build())
     }
+
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) { callback.onSuccess() }
+
     private data class CredentialFields(val usernameId: AutofillId?, val passwordId: AutofillId?)
     private fun findCredentialFields(structure: AssistStructure): CredentialFields {
         var username: AutofillId? = null
@@ -54,9 +58,4 @@ class NovaAutofillService : AutofillService() {
         for (window in 0 until structure.windowNodeCount) visit(structure.getWindowNodeAt(window).rootViewNode)
         return CredentialFields(username, password)
     }
-    private fun normalizeOrigin(domain: String): String? = runCatching {
-        val uri = URI(if (domain.contains("://")) domain else "https://$domain")
-        if (uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) null
-        else "${uri.scheme.lowercase()}://${uri.host.lowercase()}${if (uri.port == -1) "" else ":${uri.port}"}"
-    }.getOrNull()
 }
