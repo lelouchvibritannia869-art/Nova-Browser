@@ -1,0 +1,188 @@
+name: Six-hour Nova source backup email
+
+on:
+  schedule:
+    - cron: "30 22,4,10,16 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nova-six-hour-email-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+    steps:
+      - name: Check out latest Nova source
+        uses: actions/checkout@v4
+        with:
+          ref: rebuild/android-foundation
+          fetch-depth: 1
+
+      - name: Create sanitized source ZIP
+        id: archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHA="$(git rev-parse HEAD)"
+          SHORT_SHA="${SHA:0:12}"
+          STAMP="$(date -u +'%Y%m%dT%H%M%SZ')"
+          BASE="Nova-Browser-${SHORT_SHA}-${STAMP}"
+          RAW="${RUNNER_TEMP}/${BASE}-raw.zip"
+          OUT="${RUNNER_TEMP}/${BASE}.zip"
+          git archive --format=zip --prefix="${BASE}/" "${SHA}" > "${RAW}"
+          python3 - "${RAW}" "${OUT}" "${BASE}" "${SHA}" "${STAMP}" <<'PY'
+          import os, sys, zipfile
+          from pathlib import PurePosixPath
+
+          raw, output, base, sha, stamp = sys.argv[1:]
+          excluded_names = {
+              "local.properties", "google-services.json",
+              ".env", ".env.local", ".env.production",
+          }
+          excluded_suffixes = {
+              ".jks", ".keystore", ".p12", ".pfx", ".pem",
+              ".key", ".mobileprovision",
+          }
+          excluded_dirs = {
+              ".git", ".gradle", "build", "captures",
+              "secrets", "credentials",
+          }
+          kept = skipped = 0
+
+          with zipfile.ZipFile(raw, "r") as source, zipfile.ZipFile(
+              output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+          ) as target:
+              for item in source.infolist():
+                  if item.is_dir():
+                      continue
+                  path = PurePosixPath(item.filename)
+                  parts = [part.lower() for part in path.parts]
+                  if (
+                      path.name.lower() in excluded_names
+                      or path.suffix.lower() in excluded_suffixes
+                      or any(part in excluded_dirs for part in parts)
+                  ):
+                      skipped += 1
+                      continue
+                  target.writestr(item.filename, source.read(item.filename))
+                  kept += 1
+
+              if not kept:
+                  raise SystemExit("Refusing to create an empty source archive.")
+
+              metadata = (
+                  "Nova Browser source backup\n"
+                  f"Repository: {os.environ.get('GITHUB_REPOSITORY', 'lelouchvibritannia869-art/Nova-Browser')}\n"
+                  "Source branch: rebuild/android-foundation\n"
+                  f"Commit: {sha}\n"
+                  f"Created (UTC): {stamp}\n"
+                  f"Included files: {kept}\n"
+                  f"Excluded sensitive/local files: {skipped}\n"
+                  "Tracked source files only; Git history is not included.\n"
+              )
+              target.writestr(f"{base}/BACKUP-METADATA.txt", metadata)
+
+          size = os.path.getsize(output)
+          print(f"Packaged {kept} tracked files; excluded {skipped}; {size} bytes.")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"archive_path={output}\n")
+              out.write(f"archive_name={base}.zip\n")
+              out.write(f"archive_size={size}\n")
+              out.write(f"commit_sha={sha}\n")
+              out.write(f"created_utc={stamp}\n")
+              out.write(f"too_large={'true' if size > 18 * 1024 * 1024 else 'false'}\n")
+          PY
+
+      - name: Preserve ZIP as a temporary artifact when email is not configured or ZIP is too large
+        if: steps.archive.outputs.too_large == 'true' || env.GMAIL_APP_PASSWORD == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.archive.outputs.archive_name }}
+          path: ${{ steps.archive.outputs.archive_path }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Send backup email through Gmail
+        if: env.GMAIL_APP_PASSWORD != ''
+        env:
+          ARCHIVE_PATH: ${{ steps.archive.outputs.archive_path }}
+          ARCHIVE_NAME: ${{ steps.archive.outputs.archive_name }}
+          ARCHIVE_SIZE: ${{ steps.archive.outputs.archive_size }}
+          TOO_LARGE: ${{ steps.archive.outputs.too_large }}
+          COMMIT_SHA: ${{ steps.archive.outputs.commit_sha }}
+          CREATED_UTC: ${{ steps.archive.outputs.created_utc }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 <<'PY'
+          import os, smtplib
+          from email.message import EmailMessage
+          from pathlib import Path
+
+          sender = recipient = "saharohan870@gmail.com"
+          password = os.environ["GMAIL_APP_PASSWORD"].replace(" ", "")
+          size = int(os.environ["ARCHIVE_SIZE"])
+          too_large = os.environ["TOO_LARGE"] == "true"
+
+          message = EmailMessage()
+          message["From"] = sender
+          message["To"] = recipient
+          message["Subject"] = (
+              f"Nova Browser source backup — {os.environ['COMMIT_SHA'][:12]} "
+              f"— {os.environ['CREATED_UTC']}"
+          )
+
+          body = [
+              "Your scheduled Nova Browser source backup is ready.",
+              "",
+              "Repository: lelouchvibritannia869-art/Nova-Browser",
+              "Branch: rebuild/android-foundation",
+              f"Commit: {os.environ['COMMIT_SHA']}",
+              f"Created (UTC): {os.environ['CREATED_UTC']}",
+              f"ZIP: {os.environ['ARCHIVE_NAME']}",
+              f"Size: {size / (1024 * 1024):.2f} MiB",
+              "",
+          ]
+
+          if too_large:
+              body += [
+                  "The ZIP exceeds Gmail's safe attachment limit. It is available as a "
+                  "GitHub Actions artifact for 7 days instead:",
+                  os.environ["RUN_URL"],
+              ]
+          else:
+              body.append("The sanitized source ZIP is attached.")
+
+          body += [
+              "",
+              "Local environment files, common signing keys/certificates and credential "
+              "directories are excluded. The ZIP contains tracked source files, not Git history.",
+              "",
+              "Automated Nova Browser backup.",
+          ]
+          message.set_content("\n".join(body))
+
+          if not too_large:
+              message.add_attachment(
+                  Path(os.environ["ARCHIVE_PATH"]).read_bytes(),
+                  maintype="application",
+                  subtype="zip",
+                  filename=os.environ["ARCHIVE_NAME"],
+              )
+
+          with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=45) as smtp:
+              smtp.login(sender, password)
+              smtp.send_message(message)
+          print(f"Backup email sent to {recipient}.")
+          PY
+
+      - name: Explain artifact-only fallback
+        if: env.GMAIL_APP_PASSWORD == ''
+        run: |
+          echo "::warning::GMAIL_APP_PASSWORD is not configured. The ZIP was uploaded as a GitHub Actions artifact for 7 days, but no email was sent."
