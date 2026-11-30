@@ -23,7 +23,7 @@ input:focus{border-color:#888}button{border:0;border-radius:12px;background:#ded
 .shortcuts a:active{background:#333}.hint{color:#777;font-size:12px;margin-top:26px}
 </style></head>
 <body><main><div class="logo">NOVA</div><p class="tagline">One browser. Every device.</p>
-<form class="search" action="$safeAction" method="get"><input name="q" type="search" autocomplete="off" placeholder="Search the web or enter an address" aria-label="Search the web"><button type="submit">Search</button></form>
+<form class="search" action="$safeAction" method="get"><input name="q" type="search" autocomplete="off" placeholder="Search the web" aria-label="Search the web"><button type="submit">Search</button></form>
 <nav class="shortcuts" aria-label="Quick links">
 <a href="https://www.youtube.com/">YouTube</a><a href="https://www.wikipedia.org/">Wikipedia</a><a href="https://github.com/">GitHub</a><a href="https://www.perplexity.ai/">Perplexity</a>
 </nav><p class="hint">Search provider: ${provider.label}</p></main></body></html>"""
