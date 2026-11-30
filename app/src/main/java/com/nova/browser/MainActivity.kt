@@ -56,6 +56,8 @@ import com.nova.browser.data.SupabaseAuthRepository
 import com.nova.browser.data.SupabaseSyncRepository
 import com.nova.browser.data.BrowserSyncSnapshotCodec
 import com.nova.browser.data.RecoverableSyncCrypto
+import com.nova.browser.data.SyncCredentialStore
+import com.nova.browser.data.BrowserSyncScheduler
 import com.nova.browser.data.TabRepository
 import com.nova.browser.engine.BrowserTab
 import com.nova.browser.engine.BrowserTabManager
@@ -125,6 +127,7 @@ class MainActivity : ComponentActivity() {
         accountAuth = SupabaseAuthRepository(this)
         syncRepository = SupabaseSyncRepository(this)
         syncCodec = BrowserSyncSnapshotCodec(this)
+        BrowserSyncScheduler.ensureScheduled(this)
         tabRepository = TabRepository(this)
         EphemeralContextRegistry.acquire(this)
         window.statusBarColor = Color.rgb(16, 16, 16)
@@ -205,7 +208,7 @@ class MainActivity : ComponentActivity() {
         val selectedEngine = if (tab.engineOverride) tab.engine else EngineSelectionPolicy.preferredEngine(tab.mode)
         val engine: BrowserEngine = when (selectedEngine) {
             EngineType.CEFRIUM -> CefriumBrowserEngine(this)
-            EngineType.GECKO -> GeckoBrowserEngine(this, privateMode = true, contextId = contextIdFor(tab.mode))
+            EngineType.GECKO -> GeckoBrowserEngine(this, privateMode = tab.mode != TabMode.NORMAL, contextId = contextIdFor(tab.mode))
         }
         if (register) engines[tab.id] = engine
         if (engine is CefriumBrowserEngine) {
@@ -1036,9 +1039,15 @@ class MainActivity : ComponentActivity() {
                         .setNegativeButton("Sign out") { _, _ ->
                             accountExecutor.execute {
                                 val signedOut = runCatching { accountAuth.signOut() }
+                                BrowserSyncScheduler.disableAndClear(this)
                                 runOnUiThread { Toast.makeText(this, if (signedOut.isSuccess) "Signed out" else "Local session cleared", Toast.LENGTH_SHORT).show() }
                             }
-                        }.setNeutralButton("Close", null).show()
+                        }.setNeutralButton(if (SyncCredentialStore(this).isAutoSyncEnabled()) "Turn off auto sync" else "Close") { _, _ ->
+                            if (SyncCredentialStore(this).isAutoSyncEnabled()) {
+                                BrowserSyncScheduler.disableAndClear(this)
+                                Toast.makeText(this, "Automatic browser sync disabled and its local recovery key cleared", Toast.LENGTH_LONG).show()
+                            }
+                        }.show()
                 } else showNovaEmailPrompt()
             }
         }
@@ -1055,11 +1064,27 @@ class MainActivity : ComponentActivity() {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine(true)
         }
+        val autoSync = CheckBox(this).apply {
+            text = "Enable automatic browser sync on this phone (about every 6 hours)"
+            setTextColor(Color.WHITE)
+            isChecked = SyncCredentialStore(this@MainActivity).isAutoSyncEnabled()
+        }
+        val syncForm = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(input)
+            addView(autoSync)
+            addView(TextView(this@MainActivity).apply {
+                text = "If enabled, the recovery passphrase is stored only as Android-Keystore-protected ciphertext. Automatic sync merges bookmarks, history and normal tabs; password-vault sync remains manual."
+                setTextColor(Color.LTGRAY); textSize = 12f
+            })
+        }
         AlertDialog.Builder(this).setTitle("Encrypt Nova sync")
-            .setMessage("Create a strong passphrase on your first sync. Enter the same passphrase on other devices. Nova does not upload the passphrase or plaintext data. Keep it safe: it cannot be recovered if lost.")
-            .setView(input)
+            .setMessage("Create a strong passphrase on your first sync. Enter the same passphrase on every device. Nova does not upload the passphrase or plaintext data. Keep it safe: it cannot be recovered if lost.")
+            .setView(syncForm)
             .setPositiveButton("Continue") { _, _ ->
                 val passphrase = CharArray(input.text.length) { index -> input.text[index] }
+                val autoSyncRequested = autoSync.isChecked
                 input.text.clear()
                 if (passphrase.size < 12) {
                     passphrase.fill('\u0000')
@@ -1075,16 +1100,23 @@ class MainActivity : ComponentActivity() {
                         val remotePlain = remote?.let { RecoverableSyncCrypto.decrypt(it.bundle, passphrase) }
                         Triple(encryptedLocal, remote, remotePlain)
                     }
+                    if (result.isSuccess) {
+                        if (autoSyncRequested) SyncCredentialStore(this).save(passphrase)
+                        else BrowserSyncScheduler.disableAndClear(this)
+                    }
                     passphrase.fill('\u0000')
                     runOnUiThread {
                         result.onSuccess { (localBundle, remote, remotePlain) ->
                             if (remote == null) {
                                 accountExecutor.execute {
                                     val uploaded = runCatching { syncRepository.upload(localBundle, null) }
-                                    runOnUiThread { Toast.makeText(this, if (uploaded.isSuccess) "Encrypted Nova backup uploaded" else uploaded.exceptionOrNull()?.message ?: "Sync upload failed", Toast.LENGTH_LONG).show() }
+                                    runOnUiThread {
+                                        if (uploaded.isSuccess && autoSyncRequested) BrowserSyncScheduler.enable(this)
+                                        Toast.makeText(this, if (uploaded.isSuccess) "Encrypted Nova backup uploaded" else uploaded.exceptionOrNull()?.message ?: "Sync upload failed", Toast.LENGTH_LONG).show()
+                                    }
                                 }
                             } else {
-                                showNovaSyncConflict(localBundle, remote.updatedAt, remotePlain!!.first, remotePlain.second)
+                                showNovaSyncConflict(localBundle, remote.updatedAt, remotePlain!!.first, remotePlain.second, autoSyncRequested)
                             }
                         }.onFailure { error ->
                             val message = if (error is javax.crypto.AEADBadTagException) {
@@ -1101,14 +1133,18 @@ class MainActivity : ComponentActivity() {
         localBundle: com.nova.browser.data.EncryptedSyncBundle,
         remoteUpdatedAt: String,
         remoteBrowser: String,
-        remoteVault: String
+        remoteVault: String,
+        autoSyncRequested: Boolean
     ) {
         AlertDialog.Builder(this).setTitle("Cloud backup already exists")
             .setMessage("Choose which copy to keep. Upload replaces the cloud snapshot with this phone. Restore replaces this phone's bookmarks, history, settings, normal tabs and password vault with the cloud copy. No automatic merge is attempted.")
             .setPositiveButton("Upload this phone") { _, _ ->
                 accountExecutor.execute {
                     val result = runCatching { syncRepository.upload(localBundle, remoteUpdatedAt) }
-                    runOnUiThread { Toast.makeText(this, if (result.isSuccess) "Encrypted Nova backup updated" else result.exceptionOrNull()?.message ?: "Sync conflict; download again", Toast.LENGTH_LONG).show() }
+                    runOnUiThread {
+                        if (result.isSuccess && autoSyncRequested) BrowserSyncScheduler.enable(this)
+                        Toast.makeText(this, if (result.isSuccess) "Encrypted Nova backup updated" else result.exceptionOrNull()?.message ?: "Sync conflict; download again", Toast.LENGTH_LONG).show()
+                    }
                 }
             }
             .setNegativeButton("Restore cloud copy") { _, _ ->
@@ -1118,6 +1154,7 @@ class MainActivity : ComponentActivity() {
                     syncCodec.importBrowserSnapshot(remoteBrowser)
                     syncCodec.importVaultSnapshot(remoteVault)
                 }.onSuccess {
+                    if (autoSyncRequested) BrowserSyncScheduler.enable(this)
                     Toast.makeText(this, "Cloud data restored", Toast.LENGTH_LONG).show()
                     recreate()
                 }.onFailure { error ->
