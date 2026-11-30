@@ -12,9 +12,9 @@ class NavigationHistoryRepository(context: Context) {
 
     @Synchronized
     fun record(url: String, title: String = url, engine: EngineType) {
-        if (!url.startsWith("http://") && !url.startsWith("https://")) return
-        val entries = readAll().filterNot { it.url == url }.toMutableList()
-        entries.add(0, NavigationRecord(url, title, engine))
+        val normalizedUrl = NavigationHistoryPolicy.normalizeUrl(url) ?: return
+        val entries = readAll().filterNot { it.url == normalizedUrl }.toMutableList()
+        entries.add(0, NavigationRecord(normalizedUrl, title.take(240).ifBlank { normalizedUrl }, engine))
         val json = JSONArray()
         entries.take(MAX_ITEMS).forEach { entry ->
             json.put(JSONObject().apply {
@@ -35,12 +35,27 @@ class NavigationHistoryRepository(context: Context) {
         return readAll().asSequence().filter { needle.isEmpty() || it.title.contains(needle, true) || it.url.contains(needle, true) }
             .take(limit.coerceAtLeast(0)).toList()
     }
-    @Synchronized fun remove(url: String) { writeAll(readAll().filterNot { it.url == url }) }
+    @Synchronized fun updateTitle(url: String, title: String, engine: EngineType) {
+        val normalizedUrl = NavigationHistoryPolicy.normalizeUrl(url) ?: return
+        val cleanTitle = title.trim().take(240)
+        if (cleanTitle.isEmpty()) return
+        val entries = readAll().toMutableList()
+        val index = entries.indexOfFirst { it.url == normalizedUrl }
+        if (index < 0) return
+        entries[index] = entries[index].copy(title = cleanTitle, engine = engine)
+        writeAll(entries)
+    }
+
+    @Synchronized fun remove(url: String) {
+        val normalizedUrl = NavigationHistoryPolicy.normalizeUrl(url) ?: return
+        writeAll(readAll().filterNot { it.url == normalizedUrl })
+    }
     @Synchronized fun clear() { preferences.edit().remove(KEY_HISTORY).apply() }
     @Synchronized
     fun replaceAll(entries: List<NavigationRecord>) {
-        val clean = entries.asSequence().filter { isHttpUrl(it.url) }
-            .distinctBy { it.url }.take(MAX_ITEMS).toList()
+        val clean = entries.mapNotNull { entry ->
+            NavigationHistoryPolicy.normalizeUrl(entry.url)?.let { entry.copy(url = it) }
+        }.distinctBy { it.url }.take(MAX_ITEMS)
         writeAll(clean)
     }
 
@@ -51,11 +66,6 @@ class NavigationHistoryRepository(context: Context) {
         preferences.edit().putString(KEY_HISTORY, json.toString()).apply()
     }
 
-    private fun isHttpUrl(value: String): Boolean = runCatching {
-        val uri = java.net.URI(value)
-        uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()
-    }.getOrDefault(false)
-
     private fun readAll(): List<NavigationRecord> {
         val raw = preferences.getString(KEY_HISTORY, null) ?: return emptyList()
         return runCatching {
@@ -63,7 +73,7 @@ class NavigationHistoryRepository(context: Context) {
             buildList {
                 for (i in 0 until json.length()) {
                     val item = json.getJSONObject(i)
-                    val url = item.getString("url")
+                    val url = NavigationHistoryPolicy.normalizeUrl(item.getString("url")) ?: continue
                     val engine = runCatching { EngineType.valueOf(item.optString("engine", "GECKO")) }
                         .getOrDefault(EngineType.GECKO)
                     add(NavigationRecord(url, item.optString("title", url), engine, item.optLong("visitedAt", 0L)))

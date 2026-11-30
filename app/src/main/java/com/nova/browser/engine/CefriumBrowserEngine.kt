@@ -175,8 +175,8 @@ class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
                 val state = captureState ?: return
                 val captureOwner = state.owners.remove(normalizedUrl)
                 if (captureOwner != state.targetUrl) return
-                if (normalizedUrl == state.targetUrl) state.mainFrameSucceeded = statusCode in 200..299
-                if (statusCode != 200) {
+                if (normalizedUrl == state.targetUrl) state.mainFrameSucceeded = OfflineSnapshotPolicy.isSuccessfulResourceStatus(statusCode)
+                if (!OfflineSnapshotPolicy.isSuccessfulResourceStatus(statusCode)) {
                     state.failedResources.incrementAndGet()
                     state.buffers.remove(normalizedUrl)
                     return
@@ -207,8 +207,14 @@ class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
                 val stored = offlineSnapshots.openResource(snapshotId, request.url)
                     ?: return CefriumContentResponse("text/plain", ByteArrayInputStream("This resource was not saved for offline use".toByteArray()))
                         .setStatus(504, "Gateway Timeout")
-                return CefriumContentResponse(stored.mimeType, stored.body)
-                    .setStatus(stored.statusCode, if (stored.statusCode == 200) "OK" else "Saved Response")
+                val responseBody = if (OfflineSnapshotPolicy.shouldReturnResponseBody(request.method)) {
+                    stored.body
+                } else {
+                    stored.body.close()
+                    ByteArrayInputStream(ByteArray(0))
+                }
+                return CefriumContentResponse(stored.mimeType, responseBody)
+                    .setStatus(stored.statusCode, if (OfflineSnapshotPolicy.isSuccessfulResourceStatus(stored.statusCode)) "OK" else "Saved Response")
                     .setContentLength(stored.contentLength)
                     .also { if (stored.mimeType.startsWith("text/") || stored.mimeType.contains("javascript")) it.setCharset("utf-8") }
             }
@@ -238,6 +244,7 @@ class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
             override fun onLoadStart(browser: CefriumBrowser, url: String) {
                 if (url.isNotBlank()) {
                     currentPageUrl = url.substringBefore('#')
+                    resourceOwners.clear()
                     currentPageBytes.set(0L)
                     currentPageBlockedRequests.set(0)
                     captureState?.let { if (isHttpUrl(url)) it.targetUrl = url.substringBefore('#') }
@@ -413,9 +420,12 @@ class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
     override fun onPictureInPictureModeChanged(enabled: Boolean) {
         inPictureInPicture = enabled
         if (!browser.isClosed()) {
-            browser.setPageVisible(true)
+            browser.setPageVisible(active || enabled)
             if (enabled) scheduleMediaPoll()
-            else if (active) browser.onResume() else browser.onPause()
+            else {
+                if (active) browser.onResume() else browser.onPause()
+                if (!active) handler.removeCallbacks(mediaPoll)
+            }
         }
     }
 

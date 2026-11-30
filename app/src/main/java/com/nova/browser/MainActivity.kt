@@ -251,7 +251,12 @@ class MainActivity : ComponentActivity() {
         }
         engine.onTitleChanged = { title -> runOnUiThread {
             if (title.isNotBlank()) {
+                val current = tabManager.find(tab.id)
                 tabManager.update(tab.id) { it.copy(title = title.take(240)) }
+                if (current?.mode == TabMode.NORMAL &&
+                    (current.url.startsWith("http://") || current.url.startsWith("https://"))) {
+                    history.updateTitle(current.url, title, engine.type)
+                }
                 persistTabs()
             }
         } }
@@ -273,7 +278,20 @@ class MainActivity : ComponentActivity() {
         } }
         engine.onPageError = { failed -> runOnUiThread {
             if (tab.id == tabManager.activeTabId) status.text = "Couldn't load ${failed ?: tab.url}"
-            Toast.makeText(this, "Page failed to load. Check your connection or retry.", Toast.LENGTH_LONG).show()
+            val canOfferFallback = tab.id == tabManager.activeTabId && ::browser.isInitialized && browser === engine &&
+                engine is CefriumBrowserEngine && engine.canSafelyHandoffCurrentPage() &&
+                !engine.isOfflineMode()
+            if (canOfferFallback) {
+                AlertDialog.Builder(this)
+                    .setTitle("Page could not be opened")
+                    .setMessage("This page failed in Cefrium. You can retry it in Gecko using its GET address only. Form data and page state will not be transferred.")
+                    .setPositiveButton("Try Gecko") { _, _ -> handoffCurrentPageToGecko() }
+                    .setNegativeButton("Retry") { _, _ -> engine.reload() }
+                    .setNeutralButton("Dismiss", null)
+                    .show()
+            } else {
+                Toast.makeText(this, "Page failed to load. Check your connection or retry.", Toast.LENGTH_LONG).show()
+            }
         } }
         if (load && tab.url.isNotBlank() && tab.url != "about:home" && tab.url != NOVA_HOME_URL) engine.loadUrl(tab.url)
         return engine

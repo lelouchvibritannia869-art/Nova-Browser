@@ -42,6 +42,8 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     private var desktopMode = false
     @Volatile private var mediaPlaying = false
     @Volatile private var closed = false
+    @Volatile private var active = false
+    @Volatile private var inPictureInPicture = false
     var onMediaPlaybackChanged: ((Boolean) -> Unit)? = null
 
     override fun isMediaPlaying(): Boolean = mediaPlaying
@@ -112,7 +114,9 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
                 error: WebRequestError
             ): GeckoResult<String>? {
                 onPageError?.invoke(uri)
-                return GeckoResult.fromValue("about:blank")
+                // Let GeckoView render its native network/error page instead of replacing
+                // the failed navigation with a misleading, empty about:blank document.
+                return null
             }
 
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
@@ -188,11 +192,14 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     }
 
     override fun setActive(active: Boolean) {
-        session.setActive(active)
+        this.active = active
+        session.setActive(active || inPictureInPicture)
     }
 
     override fun onPictureInPictureModeChanged(enabled: Boolean) {
+        inPictureInPicture = enabled
         session.compositorController.onPipModeChanged(enabled)
+        session.setActive(active || enabled)
     }
 
     override fun close() {
