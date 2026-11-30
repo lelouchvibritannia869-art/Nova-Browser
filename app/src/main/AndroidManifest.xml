@@ -5,7 +5,7 @@
             android:name=".security.NovaAutofillService"
             android:label="Nova Password Vault"
             android:permission="android.permission.BIND_AUTOFILL_SERVICE"
-            android:exported="true">
+            android:exported="true" android:supportsPictureInPicture="true" android:resizeableActivity="true">
             <intent-filter>
                 <action android:name="android.service.autofill.AutofillService" />
             </intent-filter>

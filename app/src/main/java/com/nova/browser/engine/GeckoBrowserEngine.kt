@@ -3,6 +3,7 @@ package com.nova.browser.engine
 import android.content.Context
 import com.nova.browser.data.BrowserSettingsRepository
 import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.MediaSession
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.FilePrompt
@@ -27,6 +28,10 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
 
     private var lastUrl: String? = null
     private var desktopMode = false
+    @Volatile private var mediaPlaying = false
+    var onMediaPlaybackChanged: ((Boolean) -> Unit)? = null
+
+    fun isMediaPlaying(): Boolean = mediaPlaying
     var onExternalResponse: ((WebResponse) -> Unit)? = null
     var onPageError: ((String?) -> Unit)? = null
     var onPageStarted: ((String) -> Unit)? = null
@@ -40,6 +45,27 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     }
 
     private fun configureSession(target: GeckoSession) {
+        target.setMediaSessionDelegate(object : MediaSession.Delegate {
+            override fun onPlay(session: GeckoSession, mediaSession: MediaSession) {
+                mediaPlaying = true
+                onMediaPlaybackChanged?.invoke(true)
+            }
+
+            override fun onPause(session: GeckoSession, mediaSession: MediaSession) {
+                mediaPlaying = false
+                onMediaPlaybackChanged?.invoke(false)
+            }
+
+            override fun onStop(session: GeckoSession, mediaSession: MediaSession) {
+                mediaPlaying = false
+                onMediaPlaybackChanged?.invoke(false)
+            }
+
+            override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) {
+                mediaPlaying = false
+                onMediaPlaybackChanged?.invoke(false)
+            }
+        })
         target.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
                 val handler = onExternalResponse
@@ -152,6 +178,8 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     }
 
     override fun close() {
+        mediaPlaying = false
+        onMediaPlaybackChanged?.invoke(false)
         view.releaseSession()
         session.close()
     }

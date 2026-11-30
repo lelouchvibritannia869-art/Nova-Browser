@@ -3,6 +3,7 @@ package com.nova.browser
 import android.app.AlertDialog
 import android.app.DownloadManager
 import android.app.KeyguardManager
+import android.app.PictureInPictureParams
 import android.content.ContentValues
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -10,6 +11,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.content.res.Configuration
+import android.util.Rational
 import android.os.Environment
 import android.provider.MediaStore
 import android.text.Editable
@@ -75,6 +78,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var tabManager: BrowserTabManager
     private val engines = linkedMapOf<String, GeckoBrowserEngine>()
     private lateinit var browserContainer: FrameLayout
+    private lateinit var browserChrome: LinearLayout
     private lateinit var address: AutoCompleteTextView
     private lateinit var suggestionsAdapter: ArrayAdapter<String>
     private lateinit var currentAddressSuggestions: List<String>
@@ -160,7 +164,12 @@ class MainActivity : ComponentActivity() {
         action("⋮") { showMenu(toolbar.getChildAt(toolbar.childCount - 1)) }
         status = TextView(this).apply { text = "Nova · Gecko engine"; setTextColor(Color.LTGRAY); textSize = 11f; setPadding(dp(12), dp(3), dp(12), dp(6)) }
         browserContainer = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        root.addView(toolbar); root.addView(status)
+        browserChrome = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(toolbar)
+            addView(status)
+        }
+        root.addView(browserChrome)
         root.addView(browserContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
     }
@@ -179,6 +188,11 @@ class MainActivity : ComponentActivity() {
         val engine = GeckoBrowserEngine(this, privateMode = tab.mode != TabMode.NORMAL,
             contextId = contextIdFor(tab.mode))
         engines[tab.id] = engine
+        engine.onMediaPlaybackChanged = { playing -> runOnUiThread {
+            if (tab.id == tabManager.activeTabId) {
+                status.text = if (playing) "Nova · Video/audio playing · Gecko" else "Nova · Gecko engine"
+            }
+        } }
         engine.onFilePrompt = { prompt ->
             pendingFilePrompt?.let { old -> pendingFileResult?.complete(old.dismiss()) }
             val result = GeckoResult<PromptResponse>()
@@ -298,6 +312,7 @@ class MainActivity : ComponentActivity() {
             }
             menu.add("Share page").setOnMenuItemClickListener { shareCurrentPage(); true }
             menu.add("Download current page").setOnMenuItemClickListener { downloadCurrentPage(); true }
+            menu.add("Picture in picture").setOnMenuItemClickListener { enterBrowserPictureInPicture(); true }
             menu.add("Reload").setOnMenuItemClickListener { browser.reload(); true }
             show()
         }
@@ -779,6 +794,36 @@ class MainActivity : ComponentActivity() {
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
         override fun afterTextChanged(s: Editable?) = onChange()
+    }
+
+    private fun enterBrowserPictureInPicture() {
+        if (!::browser.isInitialized || !browser.isMediaPlaying()) {
+            Toast.makeText(this, "Start playing a video before entering picture-in-picture", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val params = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .build()
+        if (!enterPictureInPictureMode(params)) {
+            Toast.makeText(this, "Picture-in-picture is unavailable on this device", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        if (!isInPictureInPictureMode && ::browser.isInitialized && browser.isMediaPlaying()) {
+            enterBrowserPictureInPicture()
+        }
+        super.onUserLeaveHint()
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (::browserChrome.isInitialized) {
+            browserChrome.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
+        }
     }
 
     @Deprecated("Use the browser toolbar navigation controls")
