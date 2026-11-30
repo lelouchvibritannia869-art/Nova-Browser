@@ -1,6 +1,8 @@
 package com.nova.browser
 
 import android.app.AlertDialog
+import android.app.ActivityManager
+import android.content.ComponentCallbacks2
 import android.app.DownloadManager
 import android.app.KeyguardManager
 import android.app.PictureInPictureParams
@@ -58,6 +60,12 @@ import com.nova.browser.data.BrowserSyncSnapshotCodec
 import com.nova.browser.data.RecoverableSyncCrypto
 import com.nova.browser.data.SyncCredentialStore
 import com.nova.browser.data.BrowserSyncScheduler
+import com.nova.browser.ai.AiConversationRepository
+import com.nova.browser.ai.AiCredentialStore
+import com.nova.browser.ai.AiMessage
+import com.nova.browser.ai.AiProvider
+import com.nova.browser.ai.AiProviderClient
+import com.nova.browser.ai.AiProviderSettings
 import com.nova.browser.data.TabRepository
 import com.nova.browser.engine.BrowserTab
 import com.nova.browser.engine.BrowserTabManager
@@ -67,6 +75,8 @@ import com.nova.browser.engine.EngineSelectionPolicy
 import com.nova.browser.engine.EngineType
 import com.nova.browser.engine.EphemeralContextRegistry
 import com.nova.browser.engine.GeckoBrowserEngine
+import com.nova.browser.engine.MemoryBudgetPolicy
+import com.nova.browser.engine.PictureInPicturePolicy
 import com.nova.browser.engine.TabMode
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.FilePrompt
@@ -87,6 +97,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var accountAuth: SupabaseAuthRepository
     private lateinit var syncRepository: SupabaseSyncRepository
     private lateinit var syncCodec: BrowserSyncSnapshotCodec
+    private lateinit var aiConversations: AiConversationRepository
     private var vaultDialog: AlertDialog? = null
     private lateinit var vaultAuthLauncher: ActivityResultLauncher<Intent>
     private lateinit var tabRepository: TabRepository
@@ -106,6 +117,8 @@ class MainActivity : ComponentActivity() {
     private var pendingFileResult: GeckoResult<PromptResponse>? = null
     private val downloadExecutor = Executors.newSingleThreadExecutor()
     private val accountExecutor = Executors.newSingleThreadExecutor()
+    private val aiExecutor = Executors.newSingleThreadExecutor()
+    private var memoryPressure = false
     private var desktopMode = false
     private var activeWorkspace = "Default"
     private var currentUrl = NOVA_HOME_URL
@@ -127,6 +140,7 @@ class MainActivity : ComponentActivity() {
         accountAuth = SupabaseAuthRepository(this)
         syncRepository = SupabaseSyncRepository(this)
         syncCodec = BrowserSyncSnapshotCodec(this)
+        aiConversations = AiConversationRepository(this)
         BrowserSyncScheduler.ensureScheduled(this)
         tabRepository = TabRepository(this)
         EphemeralContextRegistry.acquire(this)
@@ -306,7 +320,7 @@ class MainActivity : ComponentActivity() {
         return engine
     }
 
-    private fun engineLabel(type: EngineType): String = if (type == EngineType.CEFRIUM) "Chromium" else "Gecko"
+    private fun engineLabel(type: EngineType): String = if (type == EngineType.CEFRIUM) "Cefrium" else "Gecko"
 
     private fun selectTab(id: String) {
         if (!tabManager.select(id)) return
@@ -341,9 +355,16 @@ class MainActivity : ComponentActivity() {
         selectTab(tab.id)
     }
 
-    /** Keep at most two live engines; Cefrium's Chromium process tree is memory-intensive. */
+    /** Use one live native engine on low-memory phones; allow two only with a larger memory class. */
+    private fun liveEngineLimit(): Int {
+        val manager = getSystemService(ActivityManager::class.java) ?: return 1
+        val memoryInfo = ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+        val totalRamMb = memoryInfo.totalMem / (1024L * 1024L)
+        return MemoryBudgetPolicy.maxLiveEngines(totalRamMb, manager.memoryClass, manager.isLowRamDevice, memoryPressure)
+    }
+
     private fun enforceLiveEngineBudget(activeId: String) {
-        while (engines.size > MAX_LIVE_ENGINES) {
+        while (engines.size > liveEngineLimit()) {
             val candidate = engines.keys.filter { it != activeId }
                 .minByOrNull { id -> tabManager.find(id)?.lastAccessedAt ?: Long.MIN_VALUE } ?: break
             val old = engines[candidate] ?: continue
@@ -394,6 +415,8 @@ class MainActivity : ComponentActivity() {
             menu.add("Downloads").setOnMenuItemClickListener { showDownloads(); true }
             menu.add("Password vault").setOnMenuItemClickListener { openPasswordVault(); true }
             menu.add("Nova account").setOnMenuItemClickListener { showNovaAccount(); true }
+            menu.add("AI assistant").setOnMenuItemClickListener { showAiAssistant(); true }
+            menu.add("AI provider API keys").setOnMenuItemClickListener { showAiKeyManager(); true }
             menu.add("Add bookmark").setOnMenuItemClickListener { addCurrentBookmark(); true }
             menu.add("Group current tab").setOnMenuItemClickListener { promptGroupCurrent(); true }
             menu.add("Move to workspace").setOnMenuItemClickListener { promptWorkspaceCurrent(); true }
@@ -431,10 +454,166 @@ class MainActivity : ComponentActivity() {
                     (browser as? CefriumBrowserEngine)?.isOfflineMode() != true
                 setOnMenuItemClickListener { handoffCurrentPageToGecko(); true }
             }
-            menu.add("Picture in picture").setOnMenuItemClickListener { enterBrowserPictureInPicture(); true }
+            menu.add("Picture in picture").apply {
+                isEnabled = ::browser.isInitialized && PictureInPicturePolicy.canEnter(
+                    tabManager.active()?.mode, browser.isMediaPlaying()
+                )
+                setOnMenuItemClickListener { enterBrowserPictureInPicture(); true }
+            }
             menu.add("Reload").setOnMenuItemClickListener { browser.reload(); true }
             show()
         }
+    }
+
+    private fun showAiKeyManager() {
+        val providers = AiProvider.values()
+        AlertDialog.Builder(this).setTitle("Choose AI provider")
+            .setItems(providers.map { it.label }.toTypedArray()) { _, index -> showAiKeyPrompt(providers[index]) }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun showAiKeyPrompt(provider: AiProvider) {
+        val input = EditText(this).apply {
+            hint = "Paste ${provider.label} API key"
+            isSingleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val store = AiCredentialStore(this)
+        val exists = store.hasKey(provider)
+        AlertDialog.Builder(this).setTitle("${provider.label} API key")
+            .setMessage("Nova stores this key encrypted with Android Keystore on this device. It is sent only to ${provider.label}; Nova does not upload it to Nova servers. Provider usage or billing is controlled by your provider account.")
+            .setView(input)
+            .setPositiveButton("Save key") { _, _ ->
+                val secret = input.text.toString().trim().toCharArray()
+                input.text.clear()
+                runCatching { store.saveKey(provider, secret) }
+                    .onSuccess { Toast.makeText(this, "${provider.label} key saved securely", Toast.LENGTH_SHORT).show() }
+                    .onFailure { Toast.makeText(this, it.message ?: "Could not save API key", Toast.LENGTH_LONG).show() }
+                secret.fill('\u0000')
+            }
+            .setNeutralButton(if (exists) "Remove key" else "Cancel") { _, _ ->
+                if (exists) {
+                    store.removeKey(provider)
+                    Toast.makeText(this, "${provider.label} key removed", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun showAiAssistant() {
+        val tab = tabManager.active() ?: return
+        val persistentHistory = tab.mode == TabMode.NORMAL
+        val conversations = aiConversations
+        val providerSettings = AiProviderSettings(this)
+        val credentials = AiCredentialStore(this)
+        val providers = AiProvider.values().toList()
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(4))
+        }
+        val providerSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, providers.map { it.label })
+            setSelection(providers.indexOf(providerSettings.provider()).coerceAtLeast(0))
+        }
+        val modelInput = EditText(this).apply {
+            hint = "Model name (editable)"
+            isSingleLine = true
+            setText(providerSettings.model(providers[providerSpinner.selectedItemPosition]))
+        }
+        val transcript = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setTextIsSelectable(true)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        val transcriptScroll = ScrollView(this).apply {
+            addView(transcript)
+            background = android.graphics.drawable.ColorDrawable(Color.rgb(28, 28, 28))
+        }
+        val messageInput = EditText(this).apply {
+            hint = "Ask Nova AI…"
+            minLines = 2
+            maxLines = 4
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun actionButton(label: String, click: () -> Unit) = Button(this).apply {
+            text = label; isAllCaps = false
+            setOnClickListener { click() }
+            actionRow.addView(this, LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+        }
+        panel.addView(TextView(this).apply { text = "AI provider"; setTextColor(Color.LTGRAY) })
+        panel.addView(providerSpinner)
+        panel.addView(modelInput)
+        panel.addView(TextView(this).apply {
+            text = "Page summaries send visible page text to the selected AI provider. Private and Guest chat history is memory-only."
+            setTextColor(Color.LTGRAY); textSize = 11f
+        })
+        panel.addView(transcriptScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220)))
+        panel.addView(messageInput)
+        panel.addView(actionRow)
+        val dialog = AlertDialog.Builder(this).setTitle("Nova AI assistant")
+            .setView(panel).setNegativeButton("Close", null).create()
+
+        fun selectedProvider(): AiProvider = providers.getOrElse(providerSpinner.selectedItemPosition) { AiProvider.PERPLEXITY }
+        fun renderConversation() {
+            val messages = conversations.messages(tab.id, persistentHistory)
+            transcript.text = if (messages.isEmpty()) {
+                "Choose a provider, add its API key, and ask a question. Page text is sent only when you tap Summarize page.\n\nNormal-tab chat history is saved per tab on this device. Private and Guest chat history stays in memory only."
+            } else messages.joinToString("\n\n") { message ->
+                (if (message.role == "user") "You" else selectedProvider().label) + ":\n" + message.content
+            }
+            transcriptScroll.post { transcriptScroll.fullScroll(View.FOCUS_DOWN) }
+        }
+        providerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val provider = providers.getOrElse(position) { AiProvider.PERPLEXITY }
+                modelInput.setText(providerSettings.model(provider))
+            }
+        }
+        fun runPrompt(prompt: String, pageContext: String? = null) {
+            val cleanPrompt = prompt.trim().take(8_000)
+            if (cleanPrompt.isBlank()) return
+            val provider = selectedProvider()
+            val model = modelInput.text.toString().trim().take(120).ifBlank { provider.defaultModel }
+            providerSettings.save(provider, model)
+            val apiKey = credentials.getKey(provider)
+            if (apiKey == null) {
+                showAiKeyPrompt(provider)
+                Toast.makeText(this, "Add your ${provider.label} API key first", Toast.LENGTH_LONG).show()
+                return
+            }
+            conversations.append(tab.id, AiMessage("user", cleanPrompt), persistentHistory)
+            val historySnapshot = conversations.messages(tab.id, persistentHistory)
+            renderConversation()
+            messageInput.text.clear()
+            aiExecutor.execute {
+                val result = runCatching { AiProviderClient.complete(provider, model, apiKey, historySnapshot, pageContext) }
+                apiKey.fill('\u0000')
+                result.onSuccess { conversations.append(tab.id, AiMessage("assistant", it), persistentHistory) }
+                runOnUiThread {
+                    if (dialog.isShowing) renderConversation()
+                    result.exceptionOrNull()?.let { Toast.makeText(this, it.message ?: "AI request failed", Toast.LENGTH_LONG).show() }
+                }
+            }
+        }
+        actionButton("Send") { runPrompt(messageInput.text.toString()) }
+        actionButton("Summarize page") {
+            status.text = "Nova · Reading page for AI summary…"
+            browser.extractPageText { pageText ->
+                runOnUiThread {
+                    if (pageText.isNullOrBlank()) {
+                        status.text = "Nova · Page text unavailable"
+                        Toast.makeText(this, "Could not read page text from this engine or page", Toast.LENGTH_LONG).show()
+                    } else runPrompt("Summarize the current page in clear bullet points. Include the main idea, important details and any caveats.", pageText)
+                }
+            }
+        }
+        actionButton("API key") { showAiKeyPrompt(selectedProvider()) }
+        actionButton("Clear chat") { conversations.clear(tab.id, persistentHistory); renderConversation() }
+        renderConversation()
+        dialog.show()
     }
 
     private fun saveCurrentPageOffline() {
@@ -1356,8 +1535,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun enterBrowserPictureInPicture() {
-        if (!::browser.isInitialized || !browser.isMediaPlaying()) {
-            Toast.makeText(this, "Start playing a video before entering picture-in-picture", Toast.LENGTH_SHORT).show()
+        if (!::browser.isInitialized || !PictureInPicturePolicy.canEnter(
+                tabManager.active()?.mode, browser.isMediaPlaying()
+            )) {
+            val message = if (tabManager.active()?.mode != TabMode.NORMAL) {
+                "Picture-in-picture is disabled in Private and Guest tabs"
+            } else {
+                "Start playing a video before entering picture-in-picture"
+            }
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
             return
         }
         val params = PictureInPictureParams.Builder()
@@ -1369,7 +1555,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onUserLeaveHint() {
-        if (!isInPictureInPictureMode && ::browser.isInitialized && browser.isMediaPlaying()) {
+        if (!isInPictureInPictureMode && ::browser.isInitialized && PictureInPicturePolicy.canEnter(
+                tabManager.active()?.mode, browser.isMediaPlaying()
+            )) {
             enterBrowserPictureInPicture()
         }
         super.onUserLeaveHint()
@@ -1380,6 +1568,10 @@ class MainActivity : ComponentActivity() {
         newConfig: Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode && tabManager.active()?.mode != TabMode.NORMAL) {
+            finish()
+            return
+        }
         if (::browser.isInitialized) browser.onPictureInPictureModeChanged(isInPictureInPictureMode)
         if (::browserChrome.isInitialized) {
             browserChrome.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
@@ -1411,11 +1603,26 @@ class MainActivity : ComponentActivity() {
     }
     override fun onResume() {
         super.onResume()
+        memoryPressure = false
         if (::browser.isInitialized) {
             browser.setActive(true)
             browser.onHostResume()
         }
     }
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            memoryPressure = true
+            if (::tabManager.isInitialized) tabManager.activeTabId?.let { enforceLiveEngineBudget(it) }
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        memoryPressure = true
+        if (::tabManager.isInitialized) tabManager.activeTabId?.let { enforceLiveEngineBudget(it) }
+    }
+
     override fun onDestroy() {
         if (::passwordVault.isInitialized) passwordVault.lock()
         persistTabs()
@@ -1443,12 +1650,12 @@ class MainActivity : ComponentActivity() {
         EphemeralContextRegistry.releaseOwner(this)
         downloadExecutor.shutdown()
         accountExecutor.shutdown()
+        aiExecutor.shutdown()
         super.onDestroy()
     }
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private companion object {
-        const val MAX_LIVE_ENGINES = 2
         const val NOVA_HOME_URL = "nova://home"
     }
 }

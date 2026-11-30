@@ -16,13 +16,16 @@ class BookmarkRepository(context: Context) {
     private val prefs = context.getSharedPreferences("nova_bookmarks", Context.MODE_PRIVATE)
 
     @Synchronized
-    fun all(): List<Bookmark> = runCatching {
+    fun all(): List<Bookmark> = readStored().filter { isHttpUrl(it.url) }
+
+    /** Keep legacy rows on disk even when they are no longer safe to open or sync. */
+    private fun readStored(): List<Bookmark> = runCatching {
         val array = JSONArray(prefs.getString(KEY_ITEMS, "[]"))
         buildList {
             for (i in 0 until array.length()) {
                 val item = array.optJSONObject(i) ?: continue
                 val url = item.optString("url")
-                if (!isHttpUrl(url)) continue
+                if (url.isBlank()) continue
                 add(Bookmark(item.optString("id"), url, item.optString("title", url),
                     item.optString("folder", "Bookmarks"), item.optLong("createdAt")))
             }
@@ -68,8 +71,13 @@ class BookmarkRepository(context: Context) {
     }
 
     private fun save(items: List<Bookmark>) {
+        // Preserve older rows that contain URL user-info. They are hidden from all()
+        // and excluded from sync, but deleting them during an unrelated edit would
+        // make an upgrade silently destructive and prevent rollback recovery.
+        val legacyRows = readStored().filterNot { isHttpUrl(it.url) }
+        val visibleRows = items.filter { isHttpUrl(it.url) }.distinctBy { it.url }
         val array = JSONArray()
-        items.forEach { item ->
+        (visibleRows + legacyRows).forEach { item ->
             array.put(JSONObject().put("id", item.id).put("url", item.url)
                 .put("title", item.title).put("folder", item.folder).put("createdAt", item.createdAt))
         }
