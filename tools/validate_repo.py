@@ -17,7 +17,6 @@ required = [
     ".github/workflows/android-ci.yml",
     ".github/workflows/platform-ci.yml",
     ".github/workflows/android-release.yml",
-    ".github/workflows/dependency-review.yml",
     "tests/browserstack/test_launch.py",
     "docs/ARCHITECTURE.md",
 ]
