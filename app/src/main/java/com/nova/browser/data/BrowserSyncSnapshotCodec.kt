@@ -58,9 +58,18 @@ class BrowserSyncSnapshotCodec(context: Context) {
         require((root.optJSONArray("bookmarks")?.length() ?: 0) <= 5_000) { "Too many bookmarks in cloud snapshot" }
         require((root.optJSONArray("history")?.length() ?: 0) <= 2_000) { "Too much history in cloud snapshot" }
         require((root.optJSONArray("tabs")?.length() ?: 0) <= 50) { "Too many tabs in cloud snapshot" }
-        root.optJSONArray("bookmarks")?.let { array -> for (i in 0 until array.length()) array.getJSONObject(i) }
-        root.optJSONArray("history")?.let { array -> for (i in 0 until array.length()) array.getJSONObject(i) }
-        root.optJSONArray("tabs")?.let { array -> for (i in 0 until array.length()) array.getJSONObject(i) }
+        root.optJSONArray("bookmarks")?.let { array -> for (i in 0 until array.length()) {
+            val item = array.getJSONObject(i)
+            require(isHttp(item.optString("url"))) { "Cloud snapshot contains an invalid bookmark URL" }
+        } }
+        root.optJSONArray("history")?.let { array -> for (i in 0 until array.length()) {
+            val item = array.getJSONObject(i)
+            require(isHttp(item.optString("url"))) { "Cloud snapshot contains an invalid history URL" }
+        } }
+        root.optJSONArray("tabs")?.let { array -> for (i in 0 until array.length()) {
+            val url = array.getJSONObject(i).optString("url")
+            require(url == "nova://home" || isHttp(url)) { "Cloud snapshot contains an invalid tab URL" }
+        } }
     }
 
     fun validateVaultSnapshot(raw: String) {
@@ -77,6 +86,7 @@ class BrowserSyncSnapshotCodec(context: Context) {
     }
 
     fun importBrowserSnapshot(raw: String) {
+        validateBrowserSnapshot(raw)
         val root = JSONObject(raw)
         require(root.getInt("version") == BROWSER_VERSION) { "Unsupported browser sync version" }
         val bookmarkItems = mutableListOf<Bookmark>()
@@ -124,6 +134,7 @@ class BrowserSyncSnapshotCodec(context: Context) {
 
     fun importVaultSnapshot(raw: String) {
         check(vault.isUnlocked()) { "Unlock the password vault before restoring synced passwords" }
+        validateVaultSnapshot(raw)
         val root = JSONObject(raw)
         require(root.getInt("version") == VAULT_VERSION) { "Unsupported password vault sync version" }
         val array = root.optJSONArray("credentials") ?: JSONArray()

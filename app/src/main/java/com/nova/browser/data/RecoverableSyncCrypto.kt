@@ -64,12 +64,16 @@ object RecoverableSyncCrypto {
         val dataKey = ByteArray(KEY_BYTES).also(random::nextBytes)
         try {
             val wrappingKey = deriveKey(passphrase, salt, ITERATIONS)
-            val wrapped = encryptField(wrappingKey, dataKey, "nova-sync-wrapped-key-v1")
-            return EncryptedSyncBundle(
-                FORMAT, KDF, ITERATIONS, encoder.encodeToString(salt), wrapped,
-                encryptField(dataKey, browser, "nova-sync-browser-v1"),
-                encryptField(dataKey, vault, "nova-sync-vault-v1")
-            )
+            try {
+                val wrapped = encryptField(wrappingKey, dataKey, "nova-sync-wrapped-key-v1")
+                return EncryptedSyncBundle(
+                    FORMAT, KDF, ITERATIONS, encoder.encodeToString(salt), wrapped,
+                    encryptField(dataKey, browser, "nova-sync-browser-v1"),
+                    encryptField(dataKey, vault, "nova-sync-vault-v1")
+                )
+            } finally {
+                wrappingKey.fill(0)
+            }
         } finally {
             dataKey.fill(0)
             browser.fill(0)
@@ -83,16 +87,22 @@ object RecoverableSyncCrypto {
         require(passphrase.size >= 12) { "Sync recovery passphrase is invalid" }
         val salt = decode(bundle.salt, 16, 16)
         val wrappingKey = deriveKey(passphrase, salt, bundle.iterations)
-        val dataKey = decryptField(wrappingKey, bundle.wrappedKey, "nova-sync-wrapped-key-v1")
+        val dataKey = try { decryptField(wrappingKey, bundle.wrappedKey, "nova-sync-wrapped-key-v1") }
+            finally { wrappingKey.fill(0) }
         require(dataKey.size == KEY_BYTES) { "Invalid wrapped sync key" }
+        val browserBytes = decryptField(dataKey, bundle.browser, "nova-sync-browser-v1")
         try {
-            val browser = decryptField(dataKey, bundle.browser, "nova-sync-browser-v1")
-            val vault = decryptField(dataKey, bundle.vault, "nova-sync-vault-v1")
-            require(browser.isNotEmpty() && browser.size <= MAX_PAYLOAD_BYTES && vault.size <= MAX_PAYLOAD_BYTES) {
-                "Invalid sync payload size"
+            val vaultBytes = decryptField(dataKey, bundle.vault, "nova-sync-vault-v1")
+            try {
+                require(browserBytes.isNotEmpty() && browserBytes.size <= MAX_PAYLOAD_BYTES && vaultBytes.size <= MAX_PAYLOAD_BYTES) {
+                    "Invalid sync payload size"
+                }
+                return String(browserBytes, Charsets.UTF_8) to String(vaultBytes, Charsets.UTF_8)
+            } finally {
+                vaultBytes.fill(0)
             }
-            return String(browser, Charsets.UTF_8) to String(vault, Charsets.UTF_8)
         } finally {
+            browserBytes.fill(0)
             dataKey.fill(0)
         }
     }
