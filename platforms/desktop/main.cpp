@@ -20,7 +20,7 @@ static QUrl resolveInput(const QString &raw) {
         (scheme == QStringLiteral("http") || scheme == QStringLiteral("https"))) return candidate;
     QUrl search(QStringLiteral("https://www.google.com/search"));
     QUrlQuery query;
-    query.addQueryItem(QStringLiteral("q"), QString::fromLatin1(QUrl::toPercentEncoding(text)));
+    query.addQueryItem(QStringLiteral("q"), text);
     search.setQuery(query);
     return search;
 }

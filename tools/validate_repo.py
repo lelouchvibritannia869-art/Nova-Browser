@@ -19,6 +19,9 @@ required = [
     ".github/workflows/android-release.yml",
     "tests/browserstack/test_launch.py",
     "docs/ARCHITECTURE.md",
+    "docs/PHASE_6_12_ACCEPTANCE.md",
+    "docs/BATCH_D_FINAL_VERIFICATION.md",
+    ".github/workflows/batch-d-release-readiness.yml",
 ]
 missing = [name for name in required if not (ROOT / name).is_file()]
 if missing:
