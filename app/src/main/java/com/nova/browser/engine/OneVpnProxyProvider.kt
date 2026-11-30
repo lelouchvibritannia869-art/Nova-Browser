@@ -32,14 +32,39 @@ internal object OneVpnProxyProvider {
     const val PASSWORD = "ptkx3fqg6v7n"
 
     @Volatile private var knownHosts: List<String> = fallbackHosts
+    @Volatile private var activeProfileHost: String? = null
     private val refreshRunning = AtomicBoolean(false)
+
+    fun setActiveProfileHost(host: String?) {
+        activeProfileHost = host?.trim()?.trimEnd('.')?.lowercase()?.takeIf { it.isNotBlank() }
+    }
+
+    fun replaceActiveProfileHost(previous: String?, next: String) {
+        val normalizedPrevious = previous?.trim()?.trimEnd('.')?.lowercase()
+        val normalizedNext = next.trim().trimEnd('.').lowercase()
+        synchronized(this) {
+            if (activeProfileHost == normalizedPrevious || activeProfileHost == null) {
+                activeProfileHost = normalizedNext
+            }
+        }
+    }
+
+    fun clearActiveProfileHost() {
+        activeProfileHost = null
+    }
+
+    fun isActiveProfileHost(host: String?): Boolean {
+        val normalized = host?.trim()?.trimEnd('.')?.lowercase()
+        return normalized != null && activeProfileHost == normalized
+    }
 
     fun initialHost(): String = knownHosts.firstOrNull() ?: fallbackHosts.first()
 
     fun isKnownHost(host: String): Boolean {
         val normalized = host.substringBefore(':').trim().trimEnd('.').lowercase()
         return knownHosts.any { it.equals(normalized, ignoreCase = true) } ||
-            fallbackHosts.any { it.equals(normalized, ignoreCase = true) }
+            fallbackHosts.any { it.equals(normalized, ignoreCase = true) } ||
+            activeProfileHost.equals(normalized, ignoreCase = true)
     }
 
     /** Refresh hostnames off the UI thread; only official free-node domains are accepted. */
