@@ -45,3 +45,7 @@ This document distinguishes source code from CI verification and physical-device
 - Desktop mode changes Cefrium's user agent; viewport parity needs device validation.
 - Activity and runtime permission results are forwarded. Cefrium download observers and richer Chrome permission/context-menu handlers still need native integration.
 - Do not describe this as production-verified until physical Android testing passes. Cefrium's API is pre-1.0 and may change.
+
+- Cefrium secure DNS is configured from Nova settings using RFC 8484 templates. Its strict mode has no system-DNS fallback; the GeckoView resolver retains DoH-first fallback behavior.
+- Cefrium's component updater remains enabled by default to keep certificate-revocation and other security data current; it makes a maintenance request to update.googleapis.com carrying component versions and a random per-component install identifier, not browsing URLs or typed data.
+- Nova's GeckoView-only GPC, fingerprinting protection and native tracking-protection settings are not yet enforced by Cefrium. Do not describe Nova Shield as engine-parity complete.

@@ -958,7 +958,7 @@ class MainActivity : ComponentActivity() {
                     current.secureDnsEnabled != next.secureDnsEnabled || current.secureDnsUrl != next.secureDnsUrl
                 if (privacyChanged) restartLiveSessionsForPrivacyChange()
                 else if (currentUrl == NOVA_HOME_URL) navigate(value)
-                Toast.makeText(this, if (next.secureDnsEnabled) "Secure DNS enabled (with system fallback)" else "Secure DNS disabled", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, if (next.secureDnsEnabled) "Secure DNS enabled" else "Secure DNS disabled", Toast.LENGTH_SHORT).show()
             }
         }.setNegativeButton("Cancel", null).show()
     }

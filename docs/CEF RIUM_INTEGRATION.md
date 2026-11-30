@@ -18,3 +18,7 @@ Cefrium 0.22.0 requires JDK 25, Gradle 9.7.1, Android Gradle Plugin 9.4 and comp
 ## Size and licensing
 
 The full SDK is used for H.264/AAC codec support. The vendor reports roughly 91 MB per native architecture; ABI splits/App Bundles should deliver only the device ABI. Cefrium is LGPL-3.0-or-later; preserve upstream notices and source-offer obligations when distributing builds.
+
+## Privacy parity
+
+Nova applies the configured DoH endpoint to Cefrium in strict mode (RFC 8484 URI template); unlike GeckoView's DoH-first mode, Cefrium does not fall back to the system resolver if the endpoint fails. Global Privacy Control, fingerprinting protection and GeckoView's native tracking-protection setting are not yet mirrored in Cefrium, so those protections are not active on Normal Chromium tabs. Cefrium's component updater remains enabled for security-data freshness and contacts update.googleapis.com with component metadata and a random component identifier, not browsing URLs or typed data.

@@ -3,18 +3,31 @@ package com.nova.browser.engine
 import android.app.Activity
 import android.content.Intent
 import android.view.View
+import com.cefrium.Cefrium
 import com.cefrium.CefriumBrowser
+import com.cefrium.CefriumSecureDnsMode
+import com.nova.browser.data.BrowserSettingsRepository
 
 @Suppress("DEPRECATION")
 class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
-    private val browser = CefriumBrowser.createWithSurface(activity)
-    override val view: View = browser.surfaceContainer
+    private val browser: CefriumBrowser
+    override val view: View
+        get() = browser.surfaceContainer
     override val type: EngineType = EngineType.CEFRIUM
     override var onPageStarted: ((String) -> Unit)? = null
     override var onPageError: ((String?) -> Unit)? = null
     override var onTitleChanged: ((String) -> Unit)? = null
 
     init {
+        // Apply Nova's configured resolver before the first Chromium browser is created.
+        // Cefrium's SECURE mode is fail-closed; GeckoView retains its own DoH-first fallback.
+        val settings = BrowserSettingsRepository(activity).read()
+        val dnsMode = if (settings.secureDnsEnabled) CefriumSecureDnsMode.SECURE else CefriumSecureDnsMode.OFF
+        val dnsTemplate = if (settings.secureDnsEnabled) toDnsTemplate(settings.secureDnsUrl) else null
+        if (!Cefrium.setSecureDns(dnsMode, dnsTemplate)) {
+            android.util.Log.w("NovaCefrium", "Cefrium rejected the configured secure-DNS template")
+        }
+        browser = CefriumBrowser.createWithSurface(activity)
         browser.setOnUrlChangedListener { url ->
             if (!url.isNullOrBlank()) onPageStarted?.invoke(url)
         }
@@ -42,6 +55,15 @@ class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ): Boolean = browser.onRequestPermissionsResult(requestCode, permissions.toTypedArray(), grantResults)
     override fun close() { if (!browser.isClosed()) browser.close() }
+
+    private fun toDnsTemplate(endpoint: String): String {
+        val value = endpoint.trim()
+        return when {
+            value.contains("{?dns}") || value.contains("{dns}") -> value
+            value.contains("?") -> "$value&dns={dns}"
+            else -> "$value{?dns}"
+        }
+    }
 
     private companion object {
         const val DESKTOP_USER_AGENT =
