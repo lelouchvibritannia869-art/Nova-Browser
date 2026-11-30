@@ -57,6 +57,7 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     var onCrashRecovered: (() -> Unit)? = null
 
     init {
+        GeckoPageReaderBridge.ensureInstalled(runtime)
         configureSession(session)
         session.open(runtime)
         view.setSession(session)
@@ -169,6 +170,10 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     override fun loadUrl(url: String) {
         lastUrl = url
         session.loadUri(url)
+    }
+
+    override fun extractPageText(callback: (String?) -> Unit) {
+        if (closed) callback(null) else GeckoPageReaderBridge.request(runtime, lastUrl.orEmpty(), callback)
     }
 
     override fun goBack() = session.goBack()
