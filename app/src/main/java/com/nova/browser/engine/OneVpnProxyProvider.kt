@@ -32,14 +32,42 @@ internal object OneVpnProxyProvider {
     const val PASSWORD = "ptkx3fqg6v7n"
 
     @Volatile private var knownHosts: List<String> = fallbackHosts
+    @Volatile private var activeProfileHost: String? = null
+    @Volatile private var activeProfileGeneration: Long = 0L
     private val refreshRunning = AtomicBoolean(false)
+
+    @Synchronized
+    fun setActiveProfileHost(host: String?): Long {
+        activeProfileHost = host?.trim()?.trimEnd('.')?.lowercase()?.takeIf { it.isNotBlank() }
+        activeProfileGeneration += 1L
+        return activeProfileGeneration
+    }
+
+    /** Atomically validate the owning profile generation and apply the proxy before publishing its host. */
+    @Synchronized
+    fun updateActiveProfileHost(previous: String?, next: String, expectedGeneration: Long, applyProxy: () -> Boolean): Long? {
+        val normalizedPrevious = previous?.trim()?.trimEnd('.')?.lowercase()
+        val normalizedNext = next.trim().trimEnd('.').lowercase()
+        if (activeProfileGeneration != expectedGeneration || activeProfileHost != normalizedPrevious) return null
+        if (!runCatching(applyProxy).getOrDefault(false)) return null
+        activeProfileHost = normalizedNext
+        activeProfileGeneration += 1L
+        return activeProfileGeneration
+    }
+
+    @Synchronized
+    fun clearActiveProfileHost() {
+        activeProfileHost = null
+        activeProfileGeneration += 1L
+    }
 
     fun initialHost(): String = knownHosts.firstOrNull() ?: fallbackHosts.first()
 
     fun isKnownHost(host: String): Boolean {
         val normalized = host.substringBefore(':').trim().trimEnd('.').lowercase()
         return knownHosts.any { it.equals(normalized, ignoreCase = true) } ||
-            fallbackHosts.any { it.equals(normalized, ignoreCase = true) }
+            fallbackHosts.any { it.equals(normalized, ignoreCase = true) } ||
+            activeProfileHost.equals(normalized, ignoreCase = true)
     }
 
     /** Refresh hostnames off the UI thread; only official free-node domains are accepted. */

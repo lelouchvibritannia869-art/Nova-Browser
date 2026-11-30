@@ -319,6 +319,7 @@ class CefriumBrowserEngine(
             BrowserNetworkRoute.DIRECT -> {
                 profile.setProxyErrorListener(null)
                 profile.clearProxy()
+                OneVpnProxyProvider.clearActiveProfileHost()
                 profile.setWebRtcIpHandlingPolicy(CefriumProfile.WEBRTC_DEFAULT)
             }
             BrowserNetworkRoute.ONE_VPN -> {
@@ -329,15 +330,25 @@ class CefriumBrowserEngine(
                 check(profile.setWebRtcIpHandlingPolicy(CefriumProfile.WEBRTC_DISABLE_NON_PROXIED_UDP)) {
                     "Cefrium could not disable WebRTC paths that bypass the 1VPN proxy"
                 }
+                activeVpnGeneration = OneVpnProxyProvider.setActiveProfileHost(activeVpnHost)
                 profile.setProxyErrorListener { _, _, error, mainFrame ->
                     if (mainFrame) handler.post { onProxyFailure?.invoke(error) }
                 }
                 // 1VPN updates its free nodes independently of app releases.
                 // Keep the official fallback active while refreshing in the background.
                 OneVpnProxyProvider.refreshHosts { host ->
-                    handler.post {
-                        if (!closed && networkRoute == BrowserNetworkRoute.ONE_VPN && host != activeVpnHost) {
-                            if (profile.setProxy("https://$host:443")) activeVpnHost = host
+                    // Use the main looper directly, not this engine's handler: close() clears
+                    // engine callbacks, but the default Cefrium profile is shared by live tabs.
+                    Handler(Looper.getMainLooper()).post {
+                        if (networkRoute == BrowserNetworkRoute.ONE_VPN && host != activeVpnHost) {
+                            val previousHost = activeVpnHost
+                            val nextGeneration = OneVpnProxyProvider.updateActiveProfileHost(
+                                previousHost, host, activeVpnGeneration
+                            ) { profile.setProxy("https://$host:443") }
+                            if (nextGeneration != null) {
+                                activeVpnHost = host
+                                activeVpnGeneration = nextGeneration
+                            }
                         }
                     }
                 }

@@ -31,3 +31,8 @@ Nova checks the local SOCKS5 listener at 127.0.0.1:9050 before creating Guest mo
 ## Validation still required
 
 Run an Android device test with Orbot connected/disconnected, check the public IP from regular tabs with 1VPN on/off, confirm Guest mode resolves DNS through Tor, verify no direct fallback when either proxy is stopped, and test WebRTC leak protection. These checks require a real device and are not claimed as completed by the source change alone.
+
+
+## Ephemeral session memory
+
+Private and Guest engines are not evicted by the background live-engine budget while their tabs remain open. Closing the final incognito browser can erase cookies, storage, and cache, so Nova evicts Normal background engines first. If only Private/Guest engines remain, the live-engine count may temporarily exceed the two-engine soft budget; Nova warns the user and the user can close an ephemeral tab to release its memory. The session is cleared when its last tab closes.
