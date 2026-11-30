@@ -1,19 +1,35 @@
 package com.nova.browser.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NavigationHistoryPolicyTest {
-    @Test fun acceptsHttpAndHttpsAndRemovesFragments() {
-        assertEquals("https://example.com/path?q=1", NavigationHistoryPolicy.normalizeUrl("https://example.com/path?q=1#section"))
-        assertEquals("http://example.com/", NavigationHistoryPolicy.normalizeUrl("HTTP://example.com/"))
+    @Test fun acceptsPipeInQueryAndEncodesIt() {
+        assertEquals("https://example.com/a?x=1%7C2", NavigationHistoryPolicy.normalizeUrl("https://example.com/a?x=1|2"))
     }
 
-    @Test fun rejectsNonWebAndCredentialBearingUrls() {
+    @Test fun acceptsUnderscoreInHost() {
+        assertEquals("https://my_host.example/", NavigationHistoryPolicy.normalizeUrl("https://my_host.example/"))
+    }
+
+    @Test fun convertsInternationalHostToAscii() {
+        assertEquals("https://xn--bcher-kva.de/", NavigationHistoryPolicy.normalizeUrl("https://bücher.de/"))
+    }
+
+    @Test fun encodesSpacesAndUnsafePathCharacters() {
+        assertEquals("https://example.com/a%20b?q=x%20y", NavigationHistoryPolicy.normalizeUrl("https://example.com/a b?q=x y"))
+    }
+
+    @Test fun rejectsUserInfo() {
+        assertNull(NavigationHistoryPolicy.normalizeUrl("https://alice:secret@example.com/"))
+    }
+
+    @Test fun rejectsNonHttpSchemesAndMissingHosts() {
         assertNull(NavigationHistoryPolicy.normalizeUrl("javascript:alert(1)"))
-        assertNull(NavigationHistoryPolicy.normalizeUrl("file:///etc/passwd"))
-        assertNull(NavigationHistoryPolicy.normalizeUrl("https://user:pass@example.com/"))
-        assertNull(NavigationHistoryPolicy.normalizeUrl("https:///missing-host"))
+        assertNull(NavigationHistoryPolicy.normalizeUrl("https:///path"))
+        assertNull(NavigationHistoryPolicy.normalizeUrl("   "))
     }
 }

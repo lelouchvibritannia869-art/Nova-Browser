@@ -18,6 +18,7 @@ import com.cefrium.CefriumSecureDnsMode
 import com.nova.browser.data.BrowserSettingsRepository
 import com.nova.browser.data.OfflineCapturedResource
 import com.nova.browser.data.OfflineSnapshotRecord
+import com.nova.browser.data.OfflineSnapshotPolicy
 import com.nova.browser.data.OfflineSnapshotRepository
 import java.io.File
 import java.io.ByteArrayInputStream
