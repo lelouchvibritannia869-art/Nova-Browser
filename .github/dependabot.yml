@@ -1,28 +1,22 @@
 version: 2
 updates:
-  - package-ecosystem: "github-actions"
+  - package-ecosystem: gradle
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: weekly
     open-pull-requests-limit: 5
-
-  - package-ecosystem: "gradle"
+  - package-ecosystem: cargo
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: weekly
     open-pull-requests-limit: 5
-    ignore:
-      # Engine upgrades need runtime testing and are bumped by hand.
-      - dependency-name: "org.mozilla.geckoview:geckoview"
-
-  - package-ecosystem: "cargo"
+  - package-ecosystem: cargo
+    directory: "/crates/nova-core"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
     directory: "/"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
-
-  - package-ecosystem: "npm"
-    directory: "/web"
-    schedule:
-      interval: "weekly"
+      interval: weekly
     open-pull-requests-limit: 5

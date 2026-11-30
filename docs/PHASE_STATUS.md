@@ -20,12 +20,12 @@ This document distinguishes source code from CI verification and physical-device
 ## Repository protection
 
 - Repository rulesets block branch deletion and non-fast-forward updates across all branches.
-- A separate ruleset blocks deletion of all tags.
+- Separate rulesets block both deletion and updates of all tags.
 - Pull requests are required for branches other than the active `rebuild/android-foundation` maintenance branch. That branch is protected against deletion/force-push and is excluded only from the PR-only rule so authorized maintenance commits can be pushed.
 - `main` retains its required status checks and conversation-resolution protection.
 - Secret scanning and push protection are enabled; private vulnerability reporting is enabled.
 - A dedicated CodeQL workflow now scans Java/Kotlin on pushes and PRs to `main`, plus weekly. Default setup remains unavailable because `main` currently has no recognized source-language files. Rust is not covered by CodeQL.
-- Dependabot automated security updates remain disabled.
+- Dependabot weekly version-update PRs are configured for Gradle, Cargo and GitHub Actions. Automated security-update alerts/fixes remain disabled in repository settings.
 
 ## Non-negotiable project constraints
 
