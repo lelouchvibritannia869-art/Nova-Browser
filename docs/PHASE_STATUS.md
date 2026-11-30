@@ -69,3 +69,10 @@ This document distinguishes source code from CI verification and physical-device
 - Offline replay serves only URLs present in that archive. Missing HTTP(S) resources return an offline error instead of silently reaching the network. Non-GET requests are rejected.
 - Capture is bounded to 24 MiB of response bodies and a 1.5-second post-load settle period. A capture with failed/blocked requests is labeled partial; a no-known-gaps label only means no such failures were observed during capture, not that every lazy or dynamic resource was discovered. Sites that rely on lazy loading, later fetches, service workers, login state or POST form submissions may not work offline. Archives are device-local and excluded from cloud sync.
 - Data Saver blocks images, audio/video media and prefetches in Cefrium normal tabs. Its byte figure uses Cefrium's `onResourceLoadComplete` received-byte values; blocked-request counts are shown separately and are not converted into estimated bytes saved. GeckoView tabs do not yet apply this Data Saver policy.
+
+
+## Phase 11–12 implementation checkpoint (2026-11-30)
+
+The phase-completion branch adds Qt desktop packaging for Windows/Linux/macOS; an XcodeGen SwiftUI/WKWebView iOS project with resolver tests and an iOS Simulator archive; Android emulator launch/address-bar instrumentation; manually dispatched BrowserStack App Automate smoke testing; dependency review for high-severity advisories; and a manually dispatched Android ABI release workflow with SHA-256 manifests and optional `apksigner` signing.
+
+These additions are implementation, not completed acceptance. BrowserStack requires `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY`; signed Android packages require `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_PASSWORD`; signed iOS device distribution requires Apple Developer signing assets. Phase 1–10 remain open wherever the roadmap calls for physical-device or integration verification. Android 10+ behavior, 4 GB memory/performance, engine privacy, media/PiP, sync, Autofill and real download/offline flows still need runtime acceptance.

@@ -99,3 +99,22 @@ Planned: physical-device and BrowserStack regression tests, 4 GB RAM performance
 - No extensions are planned or to be reintroduced.
 - No VPN/Tor or second-engine claims without real routing/integration and tests.
 - Protect `main`; implement on feature branches and merge only after required checks and review pass.
+
+
+## Phase 11 — Desktop and iOS
+
+**Status: native starter packaging and CI implementation added on `feature/phases-11-12-completion`; build/runtime acceptance pending.**
+
+- Qt WebEngine desktop target has install/deployment rules and CI package jobs for Windows, Linux and macOS.
+- SwiftUI/WKWebView has a generated Xcode project, HTTP(S)-only address resolver tests and an iOS Simulator package job.
+- The iOS Simulator archive is not an App Store IPA. Device distribution still requires Apple signing certificates, provisioning profiles and a registered team. Platform feature parity with Android is not claimed.
+
+## Phase 12 — Release quality
+
+**Status: automated smoke, dependency-review and release workflow implementation added; execution and device acceptance pending.**
+
+- Android instrumentation smoke test exercises Activity launch and address-bar rendering on an Android emulator.
+- A manually dispatched BrowserStack App Automate workflow can run the arm64 APK on a hosted Android device when `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY` repository secrets are configured.
+- Dependency Review blocks pull requests that introduce dependencies with known high-severity advisories.
+- A manually dispatched Android release workflow creates ABI-split release APKs, SHA-256 manifests and signs packages when the four Android keystore/alias secrets are configured. Without those secrets, it uploads unsigned artifacts only.
+- Remaining acceptance gates: successful workflow runs, Android 10+ physical-device checks including the 4 GB target, Apple signing for device distribution, release install/upgrade checks and reproducible signed outputs.
