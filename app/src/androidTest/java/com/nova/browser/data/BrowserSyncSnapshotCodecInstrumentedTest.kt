@@ -104,14 +104,19 @@ class BrowserSyncSnapshotCodecInstrumentedTest {
     fun importsAndReadsBackInternationalBookmarkWithEncodedPathCharacters() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.getSharedPreferences("nova_bookmarks", Context.MODE_PRIVATE).edit().clear().commit()
-        val url = "https://bücher.de/a|b?q=1|2"
+        val urls = setOf(
+            "https://bücher.de/a|b?q=1|2",
+            "https://my_host.example/path"
+        )
+        val bookmarks = JSONArray().apply {
+            urls.forEach { put(JSONObject().put("url", it)) }
+        }
         val snapshot = JSONObject().put("version", 1)
-            .put("bookmarks", JSONArray().put(JSONObject().put("url", url)))
-            .put("history", JSONArray().put(JSONObject().put("url", "https://my_host.example/path")))
+            .put("bookmarks", bookmarks)
             .toString()
         codec().validateBrowserSnapshot(snapshot)
         codec().importBrowserSnapshot(snapshot)
-        assertEquals(url, BookmarkRepository(context).all().single().url)
+        assertEquals(urls, BookmarkRepository(context).all().map { it.url }.toSet())
     }
 
 }
