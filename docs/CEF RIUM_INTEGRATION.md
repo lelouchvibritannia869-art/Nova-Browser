@@ -36,3 +36,12 @@ Secure DNS exposes Automatic (system DoH where available, system fallback) and S
 The Cefrium adapter tracks main-frame request methods and allows an explicit GET-only handoff to GeckoView. POSTs, redirects following POST, reload and history traversal disable handoff; no request body or session state is copied. GeckoView-to-Cefrium handoff remains disabled until GeckoView provides a reliable request-method signal.
 
 For PiP, Cefrium checks active video/audio elements in the current document as well as audible media sessions, so muted inline video can qualify. Cross-origin iframe media may not be detected by this top-document check. Device-level validation remains outstanding.
+
+
+## Resource interception, offline pages and Data Saver
+
+- Cefrium 0.22.0 `CefriumResourceInterceptor` is installed per browser. The `onResourceLoadComplete` callback supplies received-byte counts used by Nova's per-page network usage display; the UI does not estimate bytes saved from blocked requests.
+- The opt-in Data Saver policy blocks `IMAGE`, `MEDIA` and `PREFETCH` request types only. Main documents, scripts, stylesheets, fonts and XHR/fetch remain available. This policy currently applies to Cefrium Normal tabs, not GeckoView tabs.
+- Saving a page offline reloads the current safe-GET page and captures GET response chunks. The local ZIP archive contains a URL-to-resource manifest and SHA-256 hash. Offline replay verifies the archive and serves only resources present in it; missing HTTP(S) resources return 504 rather than falling back to the network.
+- Capture is capped at 24 MiB and finalizes after a 1.5-second post-load settle window. Lazy/dynamic content, service workers, POST bodies, cookies, login state and resources requested after capture finalization are not guaranteed. A capture with failed or blocked resources is labeled partial; a no-known-gaps status does not prove every lazy or dynamic resource was captured.
+- Offline archives remain in app-private device storage and are not included in cloud sync. Physical-device testing is required before claiming complete offline-site compatibility.

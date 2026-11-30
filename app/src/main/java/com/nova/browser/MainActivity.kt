@@ -208,6 +208,20 @@ class MainActivity : ComponentActivity() {
         engines[tab.id] = engine
         if (engine is CefriumBrowserEngine) {
             engine.onExternalDownloadCompleted = { url, title, path -> saveCefriumDownload(url, title, path) }
+            engine.onPageDataUsageChanged = { bytes, blocked -> runOnUiThread {
+                if (tab.id == tabManager.activeTabId && engines[tab.id] === engine) {
+                    val mode = if (engine.isOfflineMode()) "Offline copy" else "Cefrium"
+                    status.text = "Nova · $mode · ${formatBytes(bytes)} received · $blocked Data Saver blocked"
+                }
+            } }
+            engine.onOfflineCaptureFinished = { record, error -> runOnUiThread {
+                val message = when {
+                    record == null -> error ?: "Offline save failed"
+                    record.hasNoKnownGaps -> "Saved offline · no failed/blocked requests detected · ${record.resourceCount} resources · ${formatBytes(record.byteCount)}"
+                    else -> "Saved a partial offline copy · ${record.resourceCount} resources · ${formatBytes(record.byteCount)}"
+                }
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            } }
             engine.onDownloadFailed = { url -> runOnUiThread {
                 Toast.makeText(this, "Download failed: " + url, Toast.LENGTH_LONG).show()
             } }
@@ -249,7 +263,8 @@ class MainActivity : ComponentActivity() {
             if (tab.id == tabManager.activeTabId) {
                 currentUrl = storedUrl
                 address.setText(if (isNovaHome) "" else url)
-                status.text = "Nova · ${tab.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · ${engineLabel(engine.type)}"
+                val engineName = if (engine is CefriumBrowserEngine && engine.isOfflineMode()) "Offline copy" else engineLabel(engine.type)
+                status.text = "Nova · ${tab.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · $engineName"
             }
             if (!isNovaHome && tabState.mode == TabMode.NORMAL &&
                 (url.startsWith("http://") || url.startsWith("https://"))) history.record(url, pageTitle, engine.type)
@@ -344,14 +359,102 @@ class MainActivity : ComponentActivity() {
             }
             menu.add("Share page").setOnMenuItemClickListener { shareCurrentPage(); true }
             menu.add("Download current page").setOnMenuItemClickListener { downloadCurrentPage(); true }
+            menu.add("Save page offline").apply {
+                isEnabled = browser is CefriumBrowserEngine && tabManager.active()?.mode == TabMode.NORMAL &&
+                    (currentUrl.startsWith("https://") || currentUrl.startsWith("http://"))
+                setOnMenuItemClickListener { saveCurrentPageOffline(); true }
+            }
+            menu.add("Offline pages").apply {
+                isEnabled = browser is CefriumBrowserEngine
+                setOnMenuItemClickListener { showOfflinePages(); true }
+            }
+            menu.add("Page data usage").apply {
+                isEnabled = browser is CefriumBrowserEngine
+                setOnMenuItemClickListener { showPageDataUsage(); true }
+            }
+            menu.add("Exit offline copy").apply {
+                isVisible = (browser as? CefriumBrowserEngine)?.isOfflineMode() == true
+                setOnMenuItemClickListener {
+                    val engine = browser as? CefriumBrowserEngine
+                    if (engine?.exitOfflineMode() == true) status.text = "Nova · Normal · Cefrium · Online"
+                    true
+                }
+            }
             menu.add("Open current page in Gecko (GET only)").apply {
-                isEnabled = browser.canSafelyHandoffCurrentPage() && browser.type == EngineType.CEFRIUM
+                isEnabled = browser.canSafelyHandoffCurrentPage() && browser.type == EngineType.CEFRIUM &&
+                    (browser as? CefriumBrowserEngine)?.isOfflineMode() != true
                 setOnMenuItemClickListener { handoffCurrentPageToGecko(); true }
             }
             menu.add("Picture in picture").setOnMenuItemClickListener { enterBrowserPictureInPicture(); true }
             menu.add("Reload").setOnMenuItemClickListener { browser.reload(); true }
             show()
         }
+    }
+
+    private fun saveCurrentPageOffline() {
+        val engine = browser as? CefriumBrowserEngine ?: return
+        val active = tabManager.active() ?: return
+        if (active.mode != TabMode.NORMAL) {
+            Toast.makeText(this, "Offline saves are available only in normal tabs", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Save page offline?")
+            .setMessage("Nova will reload this page and save the GET resources it observes to this device. Lazy-loaded content, login state and form submissions may not be included. Avoid saving sensitive account pages.")
+            .setPositiveButton("Save offline") { _, _ ->
+                engine.saveCurrentPageOffline(active.title.ifBlank { currentUrl })
+                Toast.makeText(this, "Reloading this page to capture its resources…", Toast.LENGTH_SHORT).show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun showOfflinePages() {
+        val engine = browser as? CefriumBrowserEngine ?: return
+        val records = engine.offlinePageList()
+        if (records.isEmpty()) {
+            Toast.makeText(this, "No offline pages saved on this device", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val list = ListView(this)
+        val labels = records.map { record ->
+            val completeness = if (record.hasNoKnownGaps) "No detected capture gaps" else "Partial capture"
+            "${record.title}\n$completeness · ${record.resourceCount} resources · ${formatBytes(record.byteCount)}\n${record.originalUrl}"
+        }
+        val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
+        list.adapter = adapter
+        val dialog = AlertDialog.Builder(this).setTitle("Offline pages").setView(list)
+            .setPositiveButton("Done", null).create()
+        list.setOnItemClickListener { _, _, position, _ ->
+            val selected = records[position]
+            if (engine.openOfflineSnapshot(selected.id)) {
+                currentUrl = selected.originalUrl
+                address.setText(selected.originalUrl)
+                status.text = "Nova · Normal · Offline copy"
+                persistTabs()
+                dialog.dismiss()
+            } else Toast.makeText(this, "This archive failed its integrity check", Toast.LENGTH_LONG).show()
+        }
+        list.setOnItemLongClickListener { _, _, position, _ ->
+            val selected = records[position]
+            AlertDialog.Builder(this).setTitle("Delete offline page?")
+                .setMessage("Delete the saved copy of ${selected.title} from this device?")
+                .setPositiveButton("Delete") { _, _ ->
+                    if (!engine.removeOfflinePage(selected.id)) {
+                        Toast.makeText(this, "Exit the active offline copy before deleting it", Toast.LENGTH_LONG).show()
+                    } else {
+                        dialog.dismiss()
+                        showOfflinePages()
+                    }
+                }.setNegativeButton("Cancel", null).show()
+            true
+        }
+        dialog.show()
+    }
+
+    private fun showPageDataUsage() {
+        val engine = browser as? CefriumBrowserEngine ?: return
+        val (bytes, blocked) = engine.pageDataUsage()
+        AlertDialog.Builder(this).setTitle("Page data usage")
+            .setMessage("Bytes received from the network for this page: ${formatBytes(bytes)}\nData Saver-blocked requests: $blocked\n\nThe byte count comes from Cefrium's completed-resource network callbacks. Blocked request counts are not converted into estimated bytes saved. Data Saver currently blocks images, media and prefetches on Cefrium normal tabs.")
+            .setPositiveButton("Done", null).show()
     }
 
     private fun handoffCurrentPageToGecko() {
@@ -641,8 +744,20 @@ class MainActivity : ComponentActivity() {
                     text = if (activeTransfer) "Cancel" else "Remove from list"
                     isAllCaps = false
                     setOnClickListener {
-                        if (activeTransfer) downloads.cancel(record) else downloads.removeRecord(record)
-                        refresh()
+                        if (activeTransfer) {
+                            AlertDialog.Builder(this@MainActivity).setTitle("Cancel download?")
+                                .setMessage("Nova will re-check the transfer before canceling. If Android completes the download between that check and cancellation, the completed file may also be removed. Keep the download if you cannot risk losing it.")
+                                .setPositiveButton("Cancel transfer") { _, _ ->
+                                    if (!downloads.cancelIfActive(record)) {
+                                        downloads.removeRecord(record)
+                                        Toast.makeText(this@MainActivity, "The transfer had already finished or stopped; its file was kept", Toast.LENGTH_LONG).show()
+                                    }
+                                    refresh()
+                                }.setNegativeButton("Keep download", null).show()
+                        } else {
+                            downloads.removeRecord(record)
+                            refresh()
+                        }
                     }
                 }
                 actions.addView(open, LinearLayout.LayoutParams(0, dp(42), 1f)); actions.addView(cancel, LinearLayout.LayoutParams(0, dp(42), 1f))
@@ -961,6 +1076,11 @@ class MainActivity : ComponentActivity() {
         val current = settings.read()
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
         val home = EditText(this).apply { hint = "Homepage URL"; setText(current.homePage) }
+        val dataSaver = CheckBox(this).apply {
+            text = "Data Saver: block images, video/audio and prefetches in Cefrium normal tabs"
+            setTextColor(Color.WHITE)
+            isChecked = current.dataSaver
+        }
         val trackingProtection = CheckBox(this).apply {
             text = "Block ads and trackers (GeckoView + Cefrium EasyList)"
             setTextColor(Color.WHITE)
@@ -999,6 +1119,7 @@ class MainActivity : ComponentActivity() {
         }
         box.addView(TextView(this).apply { text = "Homepage (use nova://home for Nova start page)"; setTextColor(Color.WHITE) })
         box.addView(home)
+        box.addView(dataSaver)
         box.addView(trackingProtection)
         box.addView(globalPrivacyControl)
         box.addView(fingerprintingProtection)
@@ -1020,19 +1141,27 @@ class MainActivity : ComponentActivity() {
                     return@setPositiveButton
                 }
                 val next = settings.update { it.copy(homePage = value,
+                    dataSaver = dataSaver.isChecked,
                     trackingProtection = trackingProtection.isChecked,
                     globalPrivacyControl = globalPrivacyControl.isChecked,
                     fingerprintingProtection = fingerprintingProtection.isChecked,
                     secureDnsEnabled = secureDns.isChecked, secureDnsUrl = dnsUrl,
                     secureDnsStrict = strictDns.isChecked) }
-                val privacyChanged = current.trackingProtection != next.trackingProtection ||
+                val privacyChanged = current.dataSaver != next.dataSaver ||
+                    current.trackingProtection != next.trackingProtection ||
                     current.globalPrivacyControl != next.globalPrivacyControl ||
                     current.fingerprintingProtection != next.fingerprintingProtection ||
                     current.secureDnsEnabled != next.secureDnsEnabled || current.secureDnsUrl != next.secureDnsUrl ||
                     current.secureDnsStrict != next.secureDnsStrict
                 if (privacyChanged) restartLiveSessionsForPrivacyChange()
                 else if (currentUrl == NOVA_HOME_URL) navigate(value)
-                Toast.makeText(this, if (next.secureDnsEnabled) "Secure DNS enabled" else "Secure DNS disabled", Toast.LENGTH_SHORT).show()
+                val savedMessage = when {
+                    current.dataSaver != next.dataSaver && next.dataSaver -> "Data Saver enabled for Cefrium normal tabs"
+                    current.dataSaver != next.dataSaver -> "Data Saver disabled"
+                    current.secureDnsEnabled != next.secureDnsEnabled -> if (next.secureDnsEnabled) "Secure DNS enabled" else "Secure DNS disabled"
+                    else -> "Settings saved"
+                }
+                Toast.makeText(this, savedMessage, Toast.LENGTH_SHORT).show()
             }
         }.setNegativeButton("Cancel", null).show()
     }

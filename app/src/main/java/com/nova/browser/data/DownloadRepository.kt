@@ -86,9 +86,15 @@ class DownloadRepository(private val context: Context) {
                 long(DownloadManager.COLUMN_TOTAL_SIZE_BYTES), int(DownloadManager.COLUMN_REASON))
         } }.getOrNull()
     }
-    @Synchronized fun cancel(record: DownloadRecord) {
-        if (record.downloadId > 0L) runCatching { manager.remove(record.downloadId) }
+    /** Re-check status immediately before cancellation; never remove an already completed file. */
+    @Synchronized fun cancelIfActive(record: DownloadRecord): Boolean {
+        if (record.downloadId <= 0L) return false
+        val latestStatus = progress(record)?.status ?: return false
+        if (latestStatus !in setOf(DownloadManager.STATUS_PENDING, DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PAUSED)) return false
+        val removed = runCatching { manager.remove(record.downloadId) }.getOrDefault(0L)
+        if (removed <= 0L) return false
         persist(all().filterNot { it.downloadId == record.downloadId })
+        return true
     }
     /** Remove only the in-app list entry; the completed file remains in Downloads. */
     @Synchronized fun removeRecord(record: DownloadRecord) {
