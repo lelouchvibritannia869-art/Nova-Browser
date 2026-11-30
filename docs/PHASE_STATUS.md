@@ -51,3 +51,14 @@ This document distinguishes source code from CI verification and physical-device
 - Nova's GeckoView-only GPC, fingerprinting protection and native tracking-protection settings are not yet enforced by Cefrium. Do not describe Nova Shield as engine-parity complete.
 
 - Android manifest integration uses one NovaZygotePreload dispatcher to invoke both GeckoView and Cefrium preload hooks, resolving their conflicting android:zygotePreloadName declarations without disabling either engine's preloading.
+
+## Cefrium parity follow-up (0.22.0)
+
+- Normal tabs load EasyList and YouTube ad rules, with Cefrium's native per-browser ad-block switch tied to Nova's tracker-protection preference.
+- Cefrium exposes navigator.globalPrivacyControl and navigator.doNotTrack at document start when GPC is enabled. It does not currently attach the standardized Sec-GPC HTTP header to every request.
+- Cefrium's fingerprinting preference applies conservative JavaScript entropy reduction (hardwareConcurrency and deviceMemory). This is best-effort and is not equivalent to GeckoView's native fingerprinting protection.
+- Secure DNS has two explicit modes: automatic (DoH when the system resolver offers it, with system fallback) and strict custom resolver (custom DoH only, fail-closed). GeckoView uses TRR first or TRR-only respectively; Cefrium uses AUTOMATIC or SECURE.
+- Cefrium downloads are routed through Nova's download callback, copied into public Downloads/Nova, and registered in Nova's downloads list.
+- Cefrium exposes explicit GET-only handoff to GeckoView. Top-level POST navigation and redirects originating from POST invalidate handoff eligibility; back/forward and reload are conservatively marked unsafe. No POST body, cookies or form state are transferred. Reverse GeckoView-to-Cefrium handoff remains unavailable because the current GeckoView adapter does not expose the request method reliably.
+- Cefrium PiP eligibility checks active HTML video/audio elements (including muted video) in addition to audible media state. Detection polls the active page and is not guaranteed for media inside inaccessible cross-origin frames.
+- Physical-device validation is still required; do not mark dual-engine support production-verified until PiP, downloads, DoH and media playback are tested on Android devices.

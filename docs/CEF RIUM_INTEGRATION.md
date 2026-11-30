@@ -26,3 +26,13 @@ Nova applies the configured DoH endpoint to Cefrium in strict mode (RFC 8484 URI
 ## Shared Android Application Zygote
 
 GeckoView and Cefrium both declare an application-level zygote preload class. Nova resolves the manifest collision with NovaZygotePreload, which invokes both vendor preload hooks so neither engine loses its preload initialization on Android versions that use Application Zygotes.
+
+## Nova integration follow-up
+
+Nova enables Cefrium's native EasyList and YouTube ad rules when tracker protection is enabled, and routes Cefrium downloads into the same public Downloads/Nova library used by the GeckoView adapter. The GPC signal is exposed as navigator.globalPrivacyControl and navigator.doNotTrack; Cefrium's public request interceptor cannot mutate outgoing headers, so Nova does not claim that Sec-GPC is sent on every request. Fingerprinting reduction is limited to conservative JavaScript entropy values and is not native Chromium anti-fingerprinting.
+
+Secure DNS exposes Automatic (system DoH where available, system fallback) and Strict (custom resolver only, fail-closed). The custom resolver URL is used in Strict mode; Automatic mode follows the platform resolver's configured DoH provider.
+
+The Cefrium adapter tracks main-frame request methods and allows an explicit GET-only handoff to GeckoView. POSTs, redirects following POST, reload and history traversal disable handoff; no request body or session state is copied. GeckoView-to-Cefrium handoff remains disabled until GeckoView provides a reliable request-method signal.
+
+For PiP, Cefrium checks active video/audio elements in the current document as well as audible media sessions, so muted inline video can qualify. Cross-origin iframe media may not be detected by this top-document check. Device-level validation remains outstanding.
