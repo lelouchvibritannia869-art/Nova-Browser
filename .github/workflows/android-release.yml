@@ -5,6 +5,8 @@ permissions:
   contents: read
 jobs:
   release:
+    # Never expose signing secrets to a manually dispatched feature/unreviewed ref.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

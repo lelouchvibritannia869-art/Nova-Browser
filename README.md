@@ -81,7 +81,7 @@ python tools/validate_repo.py     # repository structure check
 ### Desktop and iOS
 
 - **Desktop:** install Qt 6 with Widgets and WebEngineWidgets, configure `platforms/desktop` with CMake, then build the generated project.
-- **iOS:** add `platforms/ios/NovaApp.swift` to an Xcode iOS App target. iOS uses WKWebView, as Apple's platform rules require.
+- **iOS:** install XcodeGen, run `xcodegen generate --spec platforms/ios/project.yml` from the repository root, then open `platforms/ios/Nova.xcodeproj`. The generated app target includes both `NovaApp.swift` and `AddressResolver.swift`. iOS uses WKWebView, as Apple's platform rules require.
 
 ## Project layout
 
