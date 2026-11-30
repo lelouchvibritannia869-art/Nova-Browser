@@ -90,4 +90,25 @@ class BrowserSyncSnapshotCodecInstrumentedTest {
         codec().validateBrowserSnapshot(snapshot)
     }
 
+    @Test
+    fun importPreservesBookmarksAcceptedBySharedUrlPolicy() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = BookmarkRepository(context)
+        repository.replaceAll(emptyList())
+        val snapshot = JSONObject().put("version", 1)
+            .put("bookmarks", JSONArray()
+                .put(JSONObject().put("url", "https://bücher.de/a|b?q=1|2"))
+                .put(JSONObject().put("url", "https://my_host.example/path")))
+            .toString()
+
+        codec().importBrowserSnapshot(snapshot)
+
+        val importedUrls = repository.all().map { it.url }.toSet()
+        org.junit.Assert.assertEquals(setOf(
+            "https://bücher.de/a|b?q=1|2",
+            "https://my_host.example/path"
+        ), importedUrls)
+        repository.replaceAll(emptyList())
+    }
+
 }
