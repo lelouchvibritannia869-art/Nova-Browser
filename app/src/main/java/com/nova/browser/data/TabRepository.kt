@@ -21,7 +21,8 @@ class TabRepository(context: Context) {
                 title = item.optString("title", "New tab").ifBlank { "New tab" }, engine = engine,
                 mode = TabMode.NORMAL, lastAccessedAt = item.optLong("lastAccessedAt", System.currentTimeMillis()),
                 groupName = item.optString("groupName").takeIf { it.isNotBlank() },
-                workspace = item.optString("workspace", "Default").ifBlank { "Default" }))
+                workspace = item.optString("workspace", "Default").ifBlank { "Default" },
+                engineOverride = item.optBoolean("engineOverride", false)))
         } }
     }.getOrDefault(emptyList())
     @Synchronized fun restoreActiveId(): String? = prefs.getString(KEY_ACTIVE, null)
@@ -30,7 +31,7 @@ class TabRepository(context: Context) {
         tabs.filter { it.mode == TabMode.NORMAL }.forEach { tab ->
             array.put(JSONObject().put("id", tab.id).put("url", tab.url).put("title", tab.title)
                 .put("engine", tab.engine.name).put("mode", TabMode.NORMAL.name)
-                .put("lastAccessedAt", tab.lastAccessedAt).put("groupName", tab.groupName).put("workspace", tab.workspace))
+                .put("lastAccessedAt", tab.lastAccessedAt).put("groupName", tab.groupName).put("workspace", tab.workspace).put("engineOverride", tab.engineOverride))
         }
         val normalIds = tabs.filter { it.mode == TabMode.NORMAL }.map { it.id }.toSet()
         val activeNormal = activeId?.takeIf { it in normalIds }

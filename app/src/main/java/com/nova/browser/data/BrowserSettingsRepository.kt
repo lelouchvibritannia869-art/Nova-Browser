@@ -19,7 +19,8 @@ data class BrowserSettings(
     val secureDnsEnabled: Boolean = false,
     val secureDnsUrl: String = DEFAULT_SECURE_DNS_URL,
     val globalPrivacyControl: Boolean = true,
-    val fingerprintingProtection: Boolean = false
+    val fingerprintingProtection: Boolean = false,
+    val secureDnsStrict: Boolean = false
 )
 
 const val DEFAULT_SECURE_DNS_URL = "https://cloudflare-dns.com/dns-query"
@@ -40,7 +41,8 @@ class BrowserSettingsRepository(context: Context) {
         secureDnsUrl = prefs.getString("secureDnsUrl", DEFAULT_SECURE_DNS_URL)
             ?.takeIf { isValidSecureDnsUrl(it) } ?: DEFAULT_SECURE_DNS_URL,
         globalPrivacyControl = prefs.getBoolean("globalPrivacyControl", true),
-        fingerprintingProtection = prefs.getBoolean("fingerprintingProtection", false)
+        fingerprintingProtection = prefs.getBoolean("fingerprintingProtection", false),
+        secureDnsStrict = prefs.getBoolean("secureDnsStrict", false)
     )
 
     private fun isValidSecureDnsUrl(value: String): Boolean = runCatching {
@@ -58,7 +60,8 @@ class BrowserSettingsRepository(context: Context) {
             .putBoolean("secureDnsEnabled", next.secureDnsEnabled)
             .putString("secureDnsUrl", next.secureDnsUrl)
             .putBoolean("globalPrivacyControl", next.globalPrivacyControl)
-            .putBoolean("fingerprintingProtection", next.fingerprintingProtection).apply()
+            .putBoolean("fingerprintingProtection", next.fingerprintingProtection)
+            .putBoolean("secureDnsStrict", next.secureDnsStrict).apply()
         return next
     }
 }

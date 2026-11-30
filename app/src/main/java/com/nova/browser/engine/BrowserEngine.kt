@@ -31,10 +31,19 @@ interface BrowserEngine {
     fun setActive(active: Boolean) {}
     fun setDesktopMode(enabled: Boolean) {}
     fun isMediaPlaying(): Boolean = false
+    fun canSafelyHandoffCurrentPage(): Boolean = false
     fun onHostPause() {}
     fun onHostResume() {}
     fun onPictureInPictureModeChanged(enabled: Boolean) {}
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean = false
     fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray): Boolean = false
     fun close()
+}
+
+object SafeEngineHandoffPolicy {
+ fun nextIsSafe(previousWasGet: Boolean, method: String, isMainFrame: Boolean, isRedirect: Boolean): Boolean {
+  if (!isMainFrame) return previousWasGet
+  val get = method.equals("GET", true)
+  return if (isRedirect) previousWasGet && get else get
+ }
 }

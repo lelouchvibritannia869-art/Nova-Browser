@@ -30,7 +30,7 @@ class BrowserSyncSnapshotCodec(context: Context) {
         val tabJson = JSONArray().apply { tabs.restore().forEach { tab ->
             if (tab.mode == TabMode.NORMAL && isHttpOrHome(tab.url)) put(JSONObject()
                 .put("id", tab.id).put("url", tab.url).put("title", tab.title)
-                .put("engine", tab.engine.name).put("lastAccessedAt", tab.lastAccessedAt)
+                .put("engine", tab.engine.name).put("engineOverride", tab.engineOverride).put("lastAccessedAt", tab.lastAccessedAt)
                 .put("groupName", tab.groupName).put("workspace", tab.workspace))
         } }
         val current = settings.read()
@@ -43,7 +43,7 @@ class BrowserSyncSnapshotCodec(context: Context) {
                 .put("clearCookiesOnExit", current.clearCookiesOnExit)
                 .put("secureDnsEnabled", current.secureDnsEnabled).put("secureDnsUrl", current.secureDnsUrl)
                 .put("globalPrivacyControl", current.globalPrivacyControl)
-                .put("fingerprintingProtection", current.fingerprintingProtection)).toString()
+                .put("fingerprintingProtection", current.fingerprintingProtection).put("secureDnsStrict", current.secureDnsStrict)).toString()
     }
 
     fun exportVaultSnapshot(): String {
@@ -120,7 +120,7 @@ class BrowserSyncSnapshotCodec(context: Context) {
                 engine = runCatching { EngineType.valueOf(item.optString("engine", "GECKO")) }.getOrDefault(EngineType.GECKO),
                 mode = TabMode.NORMAL, lastAccessedAt = item.optLong("lastAccessedAt"),
                 groupName = item.optString("groupName").takeIf { it.isNotBlank() },
-                workspace = item.optString("workspace", "Default"))
+                workspace = item.optString("workspace", "Default"), engineOverride = item.optBoolean("engineOverride", false))
         }
         val prefs = root.optJSONObject("settings") ?: JSONObject()
         val home = prefs.optString("homePage", "nova://home").takeIf { it == "nova://home" || isHttp(it) } ?: "nova://home"
@@ -132,7 +132,7 @@ class BrowserSyncSnapshotCodec(context: Context) {
             secureDnsEnabled = prefs.optBoolean("secureDnsEnabled", false),
             secureDnsUrl = prefs.optString("secureDnsUrl", DEFAULT_SECURE_DNS_URL).takeIf { isHttps(it) } ?: DEFAULT_SECURE_DNS_URL,
             globalPrivacyControl = prefs.optBoolean("globalPrivacyControl", true),
-            fingerprintingProtection = prefs.optBoolean("fingerprintingProtection", false))
+            fingerprintingProtection = prefs.optBoolean("fingerprintingProtection", false), secureDnsStrict = prefs.optBoolean("secureDnsStrict", false))
         bookmarks.replaceAll(bookmarkItems)
         history.replaceAll(historyItems)
         settings.update { nextSettings }

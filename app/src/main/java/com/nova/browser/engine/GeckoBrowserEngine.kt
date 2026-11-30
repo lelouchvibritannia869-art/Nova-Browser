@@ -19,8 +19,9 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
         val browserSettings = BrowserSettingsRepository(context).read()
         runtime.settings.setTrustedRecursiveResolverUri(browserSettings.secureDnsUrl)
         runtime.settings.setTrustedRecursiveResolverMode(
-            if (browserSettings.secureDnsEnabled) GeckoRuntimeSettings.TRR_MODE_FIRST
-            else GeckoRuntimeSettings.TRR_MODE_OFF
+            if (!browserSettings.secureDnsEnabled) GeckoRuntimeSettings.TRR_MODE_OFF
+            else if (browserSettings.secureDnsStrict) GeckoRuntimeSettings.TRR_MODE_ONLY
+            else GeckoRuntimeSettings.TRR_MODE_FIRST
         )
         runtime.settings.setGlobalPrivacyControl(browserSettings.globalPrivacyControl)
         runtime.settings.setFingerprintingProtection(browserSettings.fingerprintingProtection)
