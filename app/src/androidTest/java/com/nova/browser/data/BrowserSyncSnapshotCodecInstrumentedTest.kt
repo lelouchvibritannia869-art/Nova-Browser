@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -82,12 +83,17 @@ class BrowserSyncSnapshotCodecInstrumentedTest {
     }
 
     @Test
-    fun acceptsInternationalHostsAndEncodedPathCharacters() {
+    fun importsAndReadsBackInternationalBookmarkWithEncodedPathCharacters() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("nova_bookmarks", Context.MODE_PRIVATE).edit().clear().commit()
+        val url = "https://bücher.de/a|b?q=1|2"
         val snapshot = JSONObject().put("version", 1)
-            .put("bookmarks", JSONArray().put(JSONObject().put("url", "https://bücher.de/a|b?q=1|2")))
+            .put("bookmarks", JSONArray().put(JSONObject().put("url", url)))
             .put("history", JSONArray().put(JSONObject().put("url", "https://my_host.example/path")))
             .toString()
         codec().validateBrowserSnapshot(snapshot)
+        codec().importBrowserSnapshot(snapshot)
+        assertEquals(url, BookmarkRepository(context).all().single().url)
     }
 
 }

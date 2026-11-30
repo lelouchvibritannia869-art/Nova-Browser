@@ -76,10 +76,7 @@ class BookmarkRepository(context: Context) {
         prefs.edit().putString(KEY_ITEMS, array.toString()).apply()
     }
 
-    private fun isHttpUrl(value: String) = runCatching {
-        val uri = java.net.URI(value)
-        uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()
-    }.getOrDefault(false)
+    private fun isHttpUrl(value: String): Boolean = NavigationHistoryPolicy.normalizeUrl(value) != null
 
     private companion object { const val KEY_ITEMS = "items" }
 }

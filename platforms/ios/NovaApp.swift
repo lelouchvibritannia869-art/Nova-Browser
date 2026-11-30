@@ -4,7 +4,9 @@ import WebKit
 @main
 struct NovaApp: App {
     var body: some Scene {
-        WindowGroup { BrowserView() }
+        WindowGroup {
+            NavigationStack { BrowserView() }
+        }
     }
 }
 

@@ -56,10 +56,11 @@ jobs:
           runner_group="$(id -gn)"
           kvm_ready=false
           if [[ -e /dev/kvm ]]; then
-            printf 'KERNEL=="kvm", OWNER="%s", GROUP="%s", MODE="0600", OPTIONS+="static_node=kvm"\n' "$runner_user" "$runner_group" | sudo tee /etc/udev/rules.d/99-kvm-runner.rules >/dev/null
-            sudo udevadm control --reload-rules
-            sudo udevadm trigger --name-match=kvm || true
-            if sudo chown "$runner_user:$runner_group" /dev/kvm && sudo chmod 600 /dev/kvm; then
+            if printf 'KERNEL="kvm", OWNER="%s", GROUP="%s", MODE="0600", OPTIONS+="static_node=kvm"\n' "$runner_user" "$runner_group" | sudo tee /etc/udev/rules.d/99-kvm-runner.rules >/dev/null \
+              && sudo udevadm control --reload-rules \
+              && { sudo udevadm trigger --name-match=kvm || true; } \
+              && sudo chown "$runner_user:$runner_group" /dev/kvm \
+              && sudo chmod 600 /dev/kvm; then
               kvm_ready=true
             fi
           fi

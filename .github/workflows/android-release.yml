@@ -79,8 +79,8 @@ jobs:
               *-unsigned.apk) signed="${apk%-unsigned.apk}.apk" ;;
               *) signed="${apk%.apk}-signed.apk" ;;
             esac
-            apksigner sign --ks "$RUNNER_TEMP/nova-release.jks" --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out "$signed" "$apk"
-            apksigner verify --verbose "$signed"
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$RUNNER_TEMP/nova-release.jks" --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out "$signed" "$apk"
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose "$signed"
             rm "$apk"
           done
       - name: Create SHA-256 release manifest
