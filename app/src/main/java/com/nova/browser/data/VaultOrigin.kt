@@ -8,18 +8,44 @@ object VaultOrigin {
     fun normalize(value: String): String? = runCatching {
         val uri = URI(value.trim())
         val scheme = uri.scheme?.lowercase() ?: return null
-        if (scheme !in setOf("http", "https") || uri.rawUserInfo != null) return null
-        val rawHost = uri.host?.lowercase()?.removeSuffix(".") ?: return null
-        if (rawHost.isBlank()) return null
-        val host = if (rawHost.contains(':')) rawHost else IDN.toASCII(rawHost)
-        val port = uri.port
-        if (port !in -1..65535 || port == 0) return null
+        if (scheme !in setOf("http", "https")) return null
+        val authority = uri.rawAuthority ?: return null
+        if ('@' in authority) return null
+
+        val rawHost: String
+        val port: Int
+        if (authority.startsWith("[")) {
+            val close = authority.indexOf(']')
+            if (close <= 1) return null
+            rawHost = authority.substring(0, close + 1).lowercase()
+            val suffix = authority.substring(close + 1)
+            port = when {
+                suffix.isEmpty() -> -1
+                suffix.startsWith(":") -> suffix.drop(1).toIntOrNull() ?: return null
+                else -> return null
+            }
+            if (rawHost.count { it == ':' } < 2) return null
+        } else {
+            val colon = authority.lastIndexOf(':')
+            val hostPart = if (colon >= 0) {
+                if (authority.indexOf(':') != colon) return null
+                val parsedPort = authority.substring(colon + 1).toIntOrNull() ?: return null
+                port = parsedPort
+                authority.substring(0, colon)
+            } else {
+                port = -1
+                authority
+            }
+            if (hostPart.isBlank()) return null
+            rawHost = IDN.toASCII(hostPart.removeSuffix(".").lowercase())
+        }
+        if (rawHost.isBlank() || port !in -1..65535 || port == 0) return null
         val effectivePort = when {
             port == -1 -> ""
             scheme == "https" && port == 443 -> ""
             scheme == "http" && port == 80 -> ""
             else -> ":$port"
         }
-        "$scheme://$host$effectivePort"
+        "$scheme://$rawHost$effectivePort"
     }.getOrNull()
 }

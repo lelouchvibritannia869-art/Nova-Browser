@@ -16,13 +16,14 @@ import android.widget.RemoteViews
 import com.nova.browser.data.PasswordVaultRepository
 import com.nova.browser.data.VaultOrigin
 
-/** Offers matching vault entries only during the short, explicitly unlocked vault window. */
+/** Offers matching HTTPS vault entries only during the short, explicitly unlocked vault window. */
 class NovaAutofillService : AutofillService() {
     override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
         if (cancellationSignal.isCanceled) { callback.onSuccess(null); return }
         val structure = request.fillContexts.lastOrNull()?.structure
         val domain = structure?.let { if (it.windowNodeCount > 0) it.getWindowNodeAt(0).rootViewNode.webDomain else null }
-        val origin = domain?.let(VaultOrigin::normalize)
+        // AssistStructure.webDomain contains a hostname, not a scheme. Never autofill over HTTP.
+        val origin = domain?.let { VaultOrigin.normalize("https://$it") }
         if (structure == null || origin == null) { callback.onSuccess(null); return }
         val vault = PasswordVaultRepository(this)
         if (!vault.isUnlocked()) { callback.onSuccess(null); return }
