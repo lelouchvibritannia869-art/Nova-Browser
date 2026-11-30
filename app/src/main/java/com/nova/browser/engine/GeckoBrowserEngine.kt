@@ -177,6 +177,10 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
         session.setActive(active)
     }
 
+    override fun onPictureInPictureModeChanged(enabled: Boolean) {
+        session.compositorController.onPipModeChanged(enabled)
+    }
+
     override fun close() {
         mediaPlaying = false
         onMediaPlaybackChanged?.invoke(false)

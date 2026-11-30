@@ -20,5 +20,6 @@ interface BrowserEngine {
     fun goBack()
     fun goForward()
     fun reload()
+    fun onPictureInPictureModeChanged(enabled: Boolean) {}
     fun close()
 }

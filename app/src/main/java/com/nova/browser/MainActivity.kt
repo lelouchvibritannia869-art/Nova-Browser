@@ -981,6 +981,7 @@ class MainActivity : ComponentActivity() {
         newConfig: Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (::browser.isInitialized) browser.onPictureInPictureModeChanged(isInPictureInPictureMode)
         if (::browserChrome.isInitialized) {
             browserChrome.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
         }
