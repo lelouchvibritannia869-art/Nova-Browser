@@ -51,6 +51,9 @@ import com.nova.browser.data.PasswordVaultRepository
 import com.nova.browser.data.VaultCredential
 import com.nova.browser.data.SearchProvider
 import com.nova.browser.data.SupabaseAuthRepository
+import com.nova.browser.data.SupabaseSyncRepository
+import com.nova.browser.data.BrowserSyncSnapshotCodec
+import com.nova.browser.data.RecoverableSyncCrypto
 import com.nova.browser.data.TabRepository
 import com.nova.browser.engine.BrowserTab
 import com.nova.browser.engine.BrowserTabManager
@@ -74,6 +77,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var downloads: DownloadRepository
     private lateinit var passwordVault: PasswordVaultRepository
     private lateinit var accountAuth: SupabaseAuthRepository
+    private lateinit var syncRepository: SupabaseSyncRepository
+    private lateinit var syncCodec: BrowserSyncSnapshotCodec
     private var vaultDialog: AlertDialog? = null
     private lateinit var vaultAuthLauncher: ActivityResultLauncher<Intent>
     private lateinit var tabRepository: TabRepository
@@ -112,6 +117,8 @@ class MainActivity : ComponentActivity() {
         downloads = DownloadRepository(this)
         passwordVault = PasswordVaultRepository(this)
         accountAuth = SupabaseAuthRepository(this)
+        syncRepository = SupabaseSyncRepository(this)
+        syncCodec = BrowserSyncSnapshotCodec(this)
         tabRepository = TabRepository(this)
         EphemeralContextRegistry.acquire(this)
         window.statusBarColor = Color.rgb(16, 16, 16)
@@ -305,7 +312,7 @@ class MainActivity : ComponentActivity() {
             menu.add("History").setOnMenuItemClickListener { showHistory(); true }
             menu.add("Downloads").setOnMenuItemClickListener { showDownloads(); true }
             menu.add("Password vault").setOnMenuItemClickListener { openPasswordVault(); true }
-            menu.add("Nova account / sync").setOnMenuItemClickListener { showNovaAccount(); true }
+            menu.add("Nova account").setOnMenuItemClickListener { showNovaAccount(); true }
             menu.add("Add bookmark").setOnMenuItemClickListener { addCurrentBookmark(); true }
             menu.add("Group current tab").setOnMenuItemClickListener { promptGroupCurrent(); true }
             menu.add("Move to workspace").setOnMenuItemClickListener { promptWorkspaceCurrent(); true }
@@ -731,16 +738,95 @@ class MainActivity : ComponentActivity() {
                 val session = result.getOrNull()
                 if (session != null) {
                     AlertDialog.Builder(this).setTitle("Nova account")
-                        .setMessage("Signed in as ${session.email}\n\nCloud sync is not enabled until encrypted sync and recovery are configured.")
-                        .setPositiveButton("Sign out") { _, _ ->
+                        .setMessage("Signed in as ${session.email}\n\nCloud sync encrypts browser data and passwords with a recovery passphrase that you choose. The same passphrase is needed on every device.")
+                        .setPositiveButton("Sync now") { _, _ -> showNovaSyncPrompt() }
+                        .setNegativeButton("Sign out") { _, _ ->
                             accountExecutor.execute {
                                 val signedOut = runCatching { accountAuth.signOut() }
                                 runOnUiThread { Toast.makeText(this, if (signedOut.isSuccess) "Signed out" else "Local session cleared", Toast.LENGTH_SHORT).show() }
                             }
-                        }.setNegativeButton("Close", null).show()
+                        }.setNeutralButton("Close", null).show()
                 } else showNovaEmailPrompt()
             }
         }
+    }
+
+    private fun showNovaSyncPrompt() {
+        if (!passwordVault.isUnlocked()) {
+            Toast.makeText(this, "Unlock the password vault before syncing browser data and passwords", Toast.LENGTH_LONG).show()
+            openPasswordVault()
+            return
+        }
+        val input = EditText(this).apply {
+            hint = "Recovery passphrase (12+ characters)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this).setTitle("Encrypt Nova sync")
+            .setMessage("Create a strong passphrase on your first sync. Enter the same passphrase on other devices. Nova does not upload the passphrase or plaintext data. Keep it safe: it cannot be recovered if lost.")
+            .setView(input)
+            .setPositiveButton("Continue") { _, _ ->
+                val passphrase = input.text.toString().toCharArray()
+                if (passphrase.size < 12) {
+                    passphrase.fill('\u0000')
+                    Toast.makeText(this, "Use at least 12 characters", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                accountExecutor.execute {
+                    val result = runCatching {
+                        val localBrowser = syncCodec.exportBrowserSnapshot()
+                        val localVault = syncCodec.exportVaultSnapshot()
+                        val encryptedLocal = RecoverableSyncCrypto.encrypt(localBrowser, localVault, passphrase)
+                        val remote = syncRepository.download()
+                        val remotePlain = remote?.let { RecoverableSyncCrypto.decrypt(it.bundle, passphrase) }
+                        Triple(encryptedLocal, remote, remotePlain)
+                    }
+                    passphrase.fill('\u0000')
+                    runOnUiThread {
+                        result.onSuccess { (localBundle, remote, remotePlain) ->
+                            if (remote == null) {
+                                accountExecutor.execute {
+                                    val uploaded = runCatching { syncRepository.upload(localBundle, null) }
+                                    runOnUiThread { Toast.makeText(this, if (uploaded.isSuccess) "Encrypted Nova backup uploaded" else uploaded.exceptionOrNull()?.message ?: "Sync upload failed", Toast.LENGTH_LONG).show() }
+                                }
+                            } else {
+                                showNovaSyncConflict(localBundle, remote.updatedAt, remotePlain!!.first, remotePlain.second)
+                            }
+                        }.onFailure { error ->
+                            Toast.makeText(this, error.message ?: "Could not prepare encrypted sync", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun showNovaSyncConflict(
+        localBundle: com.nova.browser.data.EncryptedSyncBundle,
+        remoteUpdatedAt: String,
+        remoteBrowser: String,
+        remoteVault: String
+    ) {
+        AlertDialog.Builder(this).setTitle("Cloud backup already exists")
+            .setMessage("Choose which copy to keep. Upload replaces the cloud snapshot with this phone. Restore replaces this phone's bookmarks, history, settings, normal tabs and password vault with the cloud copy. No automatic merge is attempted.")
+            .setPositiveButton("Upload this phone") { _, _ ->
+                accountExecutor.execute {
+                    val result = runCatching { syncRepository.upload(localBundle, remoteUpdatedAt) }
+                    runOnUiThread { Toast.makeText(this, if (result.isSuccess) "Encrypted Nova backup updated" else result.exceptionOrNull()?.message ?: "Sync conflict; download again", Toast.LENGTH_LONG).show() }
+                }
+            }
+            .setNegativeButton("Restore cloud copy") { _, _ ->
+                runCatching {
+                    syncCodec.validateBrowserSnapshot(remoteBrowser)
+                    syncCodec.validateVaultSnapshot(remoteVault)
+                    syncCodec.importBrowserSnapshot(remoteBrowser)
+                    syncCodec.importVaultSnapshot(remoteVault)
+                }.onSuccess {
+                    Toast.makeText(this, "Cloud data restored", Toast.LENGTH_LONG).show()
+                    recreate()
+                }.onFailure { error ->
+                    Toast.makeText(this, error.message ?: "Could not restore cloud data", Toast.LENGTH_LONG).show()
+                }
+            }.setNeutralButton("Cancel", null).show()
     }
 
     private fun showNovaEmailPrompt() {

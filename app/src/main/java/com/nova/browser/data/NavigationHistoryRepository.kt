@@ -37,12 +37,24 @@ class NavigationHistoryRepository(context: Context) {
     }
     @Synchronized fun remove(url: String) { writeAll(readAll().filterNot { it.url == url }) }
     @Synchronized fun clear() { preferences.edit().remove(KEY_HISTORY).apply() }
+    @Synchronized
+    fun replaceAll(entries: List<NavigationRecord>) {
+        val clean = entries.asSequence().filter { isHttpUrl(it.url) }
+            .distinctBy { it.url }.take(MAX_ITEMS).toList()
+        writeAll(clean)
+    }
+
     private fun writeAll(entries: List<NavigationRecord>) {
         val json = JSONArray()
         entries.take(MAX_ITEMS).forEach { e -> json.put(JSONObject().put("url", e.url).put("title", e.title)
             .put("engine", e.engine.name).put("visitedAt", e.visitedAt)) }
         preferences.edit().putString(KEY_HISTORY, json.toString()).apply()
     }
+
+    private fun isHttpUrl(value: String): Boolean = runCatching {
+        val uri = java.net.URI(value)
+        uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()
+    }.getOrDefault(false)
 
     private fun readAll(): List<NavigationRecord> {
         val raw = preferences.getString(KEY_HISTORY, null) ?: return emptyList()

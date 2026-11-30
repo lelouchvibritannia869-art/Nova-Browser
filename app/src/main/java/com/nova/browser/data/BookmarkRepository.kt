@@ -39,6 +39,16 @@ class BookmarkRepository(context: Context) {
         return bookmark
     }
 
+    @Synchronized
+    fun replaceAll(items: List<Bookmark>) {
+        val clean = items.asSequence().filter { isHttpUrl(it.url) }
+            .map { it.copy(id = it.id.take(80).ifBlank { java.util.UUID.randomUUID().toString() },
+                title = it.title.trim().take(160).ifBlank { it.url },
+                folder = it.folder.trim().take(80).ifBlank { "Bookmarks" }) }
+            .distinctBy { it.url }.take(5_000).toList()
+        save(clean)
+    }
+
     @Synchronized fun remove(id: String) = save(all().filterNot { it.id == id })
 
     @Synchronized fun search(query: String, folder: String? = null): List<Bookmark> {
