@@ -17,6 +17,7 @@ class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
     override var onPageStarted: ((String) -> Unit)? = null
     override var onPageError: ((String?) -> Unit)? = null
     override var onTitleChanged: ((String) -> Unit)? = null
+    private var inPictureInPicture = false
 
     init {
         // Apply Nova's configured resolver before the first Chromium browser is created.
@@ -41,13 +42,23 @@ class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
     override fun goForward() { if (browser.canGoForward()) browser.goForward() }
     override fun reload() = browser.reload()
     override fun setActive(active: Boolean) {
-        if (!browser.isClosed()) browser.setPageVisible(active)
+        if (!browser.isClosed()) browser.setPageVisible(active || inPictureInPicture)
+    }
+
+    override fun onPictureInPictureModeChanged(enabled: Boolean) {
+        inPictureInPicture = enabled
+        if (!browser.isClosed()) {
+            browser.setPageVisible(true)
+            if (!enabled) browser.onPause()
+        }
     }
     override fun setDesktopMode(enabled: Boolean) {
         if (!browser.isClosed()) browser.setUserAgentOverride(if (enabled) DESKTOP_USER_AGENT else null)
     }
     override fun isMediaPlaying(): Boolean = !browser.isClosed() && browser.isPlayingAudio()
-    override fun onHostPause() { if (!browser.isClosed()) browser.onPause() }
+    override fun onHostPause() {
+        if (!browser.isClosed() && !inPictureInPicture) browser.onPause()
+    }
     override fun onHostResume() { if (!browser.isClosed()) browser.onResume() }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean =
         browser.onActivityResult(requestCode, resultCode, data)
