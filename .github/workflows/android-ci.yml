@@ -50,6 +50,8 @@ jobs:
         run: gradle --no-daemon :app:testDebugUnitTest
       - name: Run offline and sync instrumentation tests on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: yes
         with:
           api-level: 34
           target: google_apis
