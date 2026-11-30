@@ -62,9 +62,10 @@ class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
     override fun onHostResume() { if (!browser.isClosed()) browser.onResume() }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean =
         browser.onActivityResult(requestCode, resultCode, data)
+    @Suppress("UNCHECKED_CAST")
     override fun onRequestPermissionsResult(
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
-    ): Boolean = browser.onRequestPermissionsResult(requestCode, permissions.toTypedArray(), grantResults)
+    ): Boolean = browser.onRequestPermissionsResult(requestCode, permissions as Array<String>, grantResults)
     override fun close() { if (!browser.isClosed()) browser.close() }
 
     private fun toDnsTemplate(endpoint: String): String {
