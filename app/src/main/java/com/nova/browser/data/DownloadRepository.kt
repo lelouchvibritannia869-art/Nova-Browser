@@ -11,6 +11,8 @@ data class DownloadProgress(val status: Int, val downloadedBytes: Long, val tota
     val percent: Int get() = if (totalBytes <= 0L) 0 else ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
 }
 
+enum class DownloadCancelResult { CANCELLED, ALREADY_FINISHED, STOPPED, NOT_FOUND, STILL_ACTIVE, UNKNOWN }
+
 data class DownloadRecord(
     val downloadId: Long,
     val url: String,
@@ -94,7 +96,7 @@ class DownloadRepository(private val context: Context) {
         if (latestStatus !in setOf(DownloadManager.STATUS_PENDING, DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PAUSED)) {
             return DownloadCancelResult.STOPPED
         }
-        val removed = runCatching { manager.remove(record.downloadId) }.getOrDefault(0L)
+        val removed: Long = runCatching { manager.remove(record.downloadId).toLong() }.getOrDefault(0L)
         if (removed > 0L) {
             persist(all().filterNot { it.downloadId == record.downloadId })
             return DownloadCancelResult.CANCELLED

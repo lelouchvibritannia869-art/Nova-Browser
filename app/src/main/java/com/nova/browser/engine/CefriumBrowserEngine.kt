@@ -184,7 +184,7 @@ class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
                 val output = state.buffers.remove(normalizedUrl)
                 val body = output?.let { synchronized(it) { it.toByteArray() } } ?: ByteArray(0)
                 val mime = mimeTypeForUrl(normalizedUrl, normalizedUrl == state.targetUrl)
-                if (normalizedUrl !in state.resources && state.resources.size >= MAX_CAPTURE_RESOURCES) {
+                if (!state.resources.containsKey(normalizedUrl) && state.resources.size >= MAX_CAPTURE_RESOURCES) {
                     state.overflow = true
                     state.buffers.clear()
                     state.resources.clear()
