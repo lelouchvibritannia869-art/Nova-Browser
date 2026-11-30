@@ -47,5 +47,7 @@ dependencies {
     implementation("com.cefrium:cefrium-sdk:0.22.0")
     implementation("androidx.mediarouter:mediarouter:1.7.0")
     implementation("androidx.browser:browser:1.8.0")
+    implementation("androidx.work:work-runtime:2.10.1")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

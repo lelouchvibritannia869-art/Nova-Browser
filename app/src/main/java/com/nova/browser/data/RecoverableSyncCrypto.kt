@@ -107,6 +107,38 @@ object RecoverableSyncCrypto {
         }
     }
 
+    /** Decrypts only browser data; the separately encrypted password-vault payload is never opened. */
+    fun decryptBrowser(bundle: EncryptedSyncBundle, passphrase: CharArray): String {
+        val dataKey = unwrapDataKey(bundle, passphrase)
+        val bytes = try { decryptField(dataKey, bundle.browser, "nova-sync-browser-v1") }
+            finally { dataKey.fill(0) }
+        return try {
+            require(bytes.isNotEmpty() && bytes.size <= MAX_PAYLOAD_BYTES) { "Invalid browser sync payload size" }
+            String(bytes, Charsets.UTF_8)
+        } finally { bytes.fill(0) }
+    }
+
+    /** Re-encrypts the browser snapshot while retaining the remote vault ciphertext unchanged. */
+    fun replaceBrowser(bundle: EncryptedSyncBundle, browserJson: String, passphrase: CharArray): EncryptedSyncBundle {
+        val bytes = browserJson.toByteArray(Charsets.UTF_8)
+        require(bytes.isNotEmpty() && bytes.size <= MAX_PAYLOAD_BYTES) { "Browser sync payload is empty or too large" }
+        val dataKey = unwrapDataKey(bundle, passphrase)
+        return try { bundle.copy(browser = encryptField(dataKey, bytes, "nova-sync-browser-v1")) }
+            finally { dataKey.fill(0); bytes.fill(0) }
+    }
+
+    private fun unwrapDataKey(bundle: EncryptedSyncBundle, passphrase: CharArray): ByteArray {
+        require(bundle.format == FORMAT && bundle.kdf == KDF) { "Unsupported sync bundle format" }
+        require(bundle.iterations in 150_000..500_000) { "Unsafe sync key-derivation parameters" }
+        require(passphrase.size >= 12) { "Sync recovery passphrase is invalid" }
+        val salt = decode(bundle.salt, 16, 16)
+        val wrappingKey = deriveKey(passphrase, salt, bundle.iterations)
+        val dataKey = try { decryptField(wrappingKey, bundle.wrappedKey, "nova-sync-wrapped-key-v1") }
+            finally { wrappingKey.fill(0) }
+        require(dataKey.size == KEY_BYTES) { dataKey.fill(0); "Invalid wrapped sync key" }
+        return dataKey
+    }
+
     private fun deriveKey(passphrase: CharArray, salt: ByteArray, iterations: Int): ByteArray {
         val spec = PBEKeySpec(passphrase, salt, iterations, KEY_BYTES * 8)
         return try { SecretKeyFactory.getInstance(KDF).generateSecret(spec).encoded }
