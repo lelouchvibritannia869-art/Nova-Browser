@@ -22,6 +22,7 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.AutoCompleteTextView
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.Filter.FilterResults
@@ -322,9 +323,6 @@ class MainActivity : ComponentActivity() {
         val load = runCatching { browser.loadUrl(engineUrl) }
         if (load.isFailure) { status.text = "Page could not be opened"; Toast.makeText(this, "Could not open this page", Toast.LENGTH_SHORT).show(); return }
         tabManager.update(active.id) { it.copy(url = storedUrl, title = if (isNovaHome) "Nova" else requested, isLoading = true, progress = 0) }
-        if (active.mode == TabMode.NORMAL && !isNovaHome && (requested.startsWith("http://") || requested.startsWith("https://"))) {
-            history.record(requested, requested, EngineType.GECKO)
-        }
         persistTabs(); status.text = "Nova · ${if (isNovaHome) "Home" else "Loading"} · Gecko"
     }
 
@@ -710,16 +708,40 @@ class MainActivity : ComponentActivity() {
         val current = settings.read()
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
         val home = EditText(this).apply { hint = "Homepage URL"; setText(current.homePage) }
-        box.addView(TextView(this).apply { text = "Homepage (use nova://home for Nova start page)"; setTextColor(Color.WHITE) }); box.addView(home)
+        val trackingProtection = CheckBox(this).apply {
+            text = "Block known trackers (GeckoView built-in)"
+            setTextColor(Color.WHITE)
+            isChecked = current.trackingProtection
+        }
+        val privacyNote = TextView(this).apply {
+            text = "Uses GeckoView's native tracking-protection lists. This is not a full ad blocker, VPN, or protected DNS service. Changes restart live browser sessions."
+            setTextColor(Color.LTGRAY)
+            textSize = 12f
+            setPadding(0, dp(2), 0, dp(8))
+        }
+        box.addView(TextView(this).apply { text = "Homepage (use nova://home for Nova start page)"; setTextColor(Color.WHITE) })
+        box.addView(home)
+        box.addView(trackingProtection)
+        box.addView(privacyNote)
         AlertDialog.Builder(this).setTitle("Nova settings").setView(box).setPositiveButton("Save") { _, _ ->
             val value = home.text.toString().trim()
             val valid = value == NOVA_HOME_URL || runCatching { URI(value).let { it.scheme in listOf("http", "https") && !it.host.isNullOrBlank() } }.getOrDefault(false)
             if (!valid) Toast.makeText(this, "Homepage must be nova://home or a valid HTTP(S) address", Toast.LENGTH_LONG).show()
             else {
-                settings.update { it.copy(homePage = value) }
-                if (currentUrl == NOVA_HOME_URL) navigate(value)
+                val next = settings.update { it.copy(homePage = value, trackingProtection = trackingProtection.isChecked) }
+                if (current.trackingProtection != next.trackingProtection) restartLiveSessionsForPrivacyChange()
+                else if (currentUrl == NOVA_HOME_URL) navigate(value)
+                Toast.makeText(this, if (next.trackingProtection) "Native tracker protection enabled" else "Native tracker protection disabled", Toast.LENGTH_SHORT).show()
             }
         }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun restartLiveSessionsForPrivacyChange() {
+        val activeId = tabManager.activeTabId ?: return
+        engines.values.toList().forEach { engine -> runCatching { engine.close() } }
+        engines.clear()
+        browserContainer.removeAllViews()
+        selectTab(activeId)
     }
     private fun chooseSearchProvider() {
         val providers = SearchProvider.values()
