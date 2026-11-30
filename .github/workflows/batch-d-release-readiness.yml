@@ -23,15 +23,29 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PY'
+          import re
           from pathlib import Path
           status = Path("docs/PHASE_STATUS.md").read_text(encoding="utf-8")
           acceptance = Path("docs/PHASE_6_12_ACCEPTANCE.md").read_text(encoding="utf-8")
           roadmap = Path("docs/ROADMAP.md").read_text(encoding="utf-8")
           batch_d = Path("docs/BATCH_D_FINAL_VERIFICATION.md").read_text(encoding="utf-8")
-          required = [f"{n} —" for n in range(1, 13)]
-          missing = [phase for phase in required if phase not in status]
-          if missing:
-              raise SystemExit("Missing phase rows in PHASE_STATUS.md: " + ", ".join(missing))
+          phase_numbers = []
+          for line in status.splitlines():
+              if not line.lstrip().startswith("|"):
+                  continue
+              first_cell = line.strip().strip("|").split("|", 1)[0].strip()
+              match = re.match(r"^(\d+)\s+—\s+", first_cell)
+              if match:
+                  phase_numbers.append(int(match.group(1)))
+          expected = list(range(1, 13))
+          if sorted(phase_numbers) != expected:
+              missing = sorted(set(expected) - set(phase_numbers))
+              duplicates = sorted({number for number in phase_numbers if phase_numbers.count(number) > 1})
+              unexpected = sorted(set(phase_numbers) - set(expected))
+              raise SystemExit(
+                  "PHASE_STATUS.md must contain each Phase 1–12 row exactly once; "
+                  f"missing={missing}, duplicates={duplicates}, unexpected={unexpected}"
+              )
           for token, source in [("250 MiB", acceptance), ("BrowserStack", acceptance), ("VPN", roadmap), ("Private/Guest", acceptance)]:
               if token not in source:
                   raise SystemExit(f"Acceptance record is missing required disclosure: {token}")
