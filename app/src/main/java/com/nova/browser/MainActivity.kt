@@ -70,6 +70,7 @@ import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
 import org.mozilla.geckoview.WebResponse
 import java.net.URI
 import java.net.URLEncoder
+import java.io.File
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
@@ -199,11 +200,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun createEngine(tab: BrowserTab, load: Boolean): BrowserEngine {
-        val engine: BrowserEngine = when (EngineSelectionPolicy.preferredEngine(tab.mode)) {
+        val selectedEngine = if (tab.engineOverride) tab.engine else EngineSelectionPolicy.preferredEngine(tab.mode)
+        val engine: BrowserEngine = when (selectedEngine) {
             EngineType.CEFRIUM -> CefriumBrowserEngine(this)
             EngineType.GECKO -> GeckoBrowserEngine(this, privateMode = true, contextId = contextIdFor(tab.mode))
         }
         engines[tab.id] = engine
+        if (engine is CefriumBrowserEngine) {
+            engine.onExternalDownloadCompleted = { url, title, path -> saveCefriumDownload(url, title, path) }
+            engine.onDownloadFailed = { url -> runOnUiThread {
+                Toast.makeText(this, "Download failed: " + url, Toast.LENGTH_LONG).show()
+            } }
+        }
         if (engine is GeckoBrowserEngine) {
             engine.onMediaPlaybackChanged = { playing -> runOnUiThread {
                 if (tab.id == tabManager.activeTabId) {
@@ -336,9 +344,67 @@ class MainActivity : ComponentActivity() {
             }
             menu.add("Share page").setOnMenuItemClickListener { shareCurrentPage(); true }
             menu.add("Download current page").setOnMenuItemClickListener { downloadCurrentPage(); true }
+            menu.add("Open current page in Gecko (GET only)").apply {
+                isEnabled = browser.canSafelyHandoffCurrentPage() && browser.type == EngineType.CEFRIUM
+                setOnMenuItemClickListener { handoffCurrentPageToGecko(); true }
+            }
             menu.add("Picture in picture").setOnMenuItemClickListener { enterBrowserPictureInPicture(); true }
             menu.add("Reload").setOnMenuItemClickListener { browser.reload(); true }
             show()
+        }
+    }
+
+    private fun handoffCurrentPageToGecko() {
+        val active = tabManager.active() ?: return
+        if (active.mode != TabMode.NORMAL || browser.type != EngineType.CEFRIUM ||
+            !browser.canSafelyHandoffCurrentPage()) {
+            Toast.makeText(this, "This page cannot be safely handed off. Only GET navigation is supported.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val url = currentUrl
+        val valid = runCatching { URI(url).let { it.scheme in setOf("http", "https") && !it.host.isNullOrBlank() } }.getOrDefault(false)
+        if (!valid) return
+        engines.remove(active.id)?.let { old -> old.setActive(false); old.close() }
+        tabManager.update(active.id) { it.copy(url = url, engine = EngineType.GECKO, engineOverride = true, isLoading = true, progress = 0) }
+        persistTabs()
+        selectTab(active.id)
+        Toast.makeText(this, "Opened in Gecko. No POST data or form state was transferred.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun saveCefriumDownload(sourceUrl: String, title: String, sourcePath: String) {
+        downloadExecutor.execute {
+            val source = File(sourcePath)
+            if (!source.isFile) {
+                runOnUiThread { Toast.makeText(this, "Cefrium download file was not found", Toast.LENGTH_LONG).show() }
+                return@execute
+            }
+            val fileName = title.ifBlank { source.name }.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                .take(120).ifBlank { "nova-download" }
+            val mime = java.net.URLConnection.guessContentTypeFromName(fileName) ?: "application/octet-stream"
+            var destination: Uri? = null
+            try {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Nova")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                destination = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: error("Unable to create Downloads entry")
+                val output = contentResolver.openOutputStream(destination!!) ?: error("Unable to open Downloads entry")
+                source.inputStream().use { input -> output.use { input.copyTo(it) } }
+                contentResolver.update(destination!!, ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }, null, null)
+                downloads.recordCompleted(sourceUrl, fileName, destination.toString())
+                source.delete()
+                runOnUiThread { Toast.makeText(this, "Saved to Downloads/Nova", Toast.LENGTH_LONG).show() }
+            } catch (error: Exception) {
+                destination?.let { runCatching { contentResolver.delete(it, null, null) } }
+                runOnUiThread {
+                    Toast.makeText(this, "Downloaded, but could not publish to Downloads: " + (error.message ?: "storage error"), Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 
@@ -896,17 +962,17 @@ class MainActivity : ComponentActivity() {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
         val home = EditText(this).apply { hint = "Homepage URL"; setText(current.homePage) }
         val trackingProtection = CheckBox(this).apply {
-            text = "Block known trackers (GeckoView built-in)"
+            text = "Block ads and trackers (GeckoView + Cefrium EasyList)"
             setTextColor(Color.WHITE)
             isChecked = current.trackingProtection
         }
         val globalPrivacyControl = CheckBox(this).apply {
-            text = "Send Global Privacy Control signal"
+            text = "Expose Global Privacy Control signal to websites"
             setTextColor(Color.WHITE)
             isChecked = current.globalPrivacyControl
         }
         val fingerprintingProtection = CheckBox(this).apply {
-            text = "Block known fingerprinting techniques"
+            text = "Reduce common fingerprinting signals (best effort)"
             setTextColor(Color.WHITE)
             isChecked = current.fingerprintingProtection
         }
@@ -916,12 +982,17 @@ class MainActivity : ComponentActivity() {
             isChecked = current.secureDnsEnabled
         }
         val resolver = EditText(this).apply {
-            hint = "HTTPS DNS resolver URL"
+            hint = "HTTPS DNS resolver URL (used in strict mode)"
             setText(current.secureDnsUrl)
             setSingleLine(true)
         }
+        val strictDns = CheckBox(this).apply {
+            text = "Strict custom DNS (no system fallback)"
+            setTextColor(Color.WHITE)
+            isChecked = current.secureDnsStrict
+        }
         val privacyNote = TextView(this).apply {
-            text = "Uses GeckoView native tracker/fingerprinting protection and the Global Privacy Control signal. Secure DNS uses the selected HTTPS resolver first, with system DNS fallback if it fails. This is not a full ad blocker or VPN."
+            text = "Tracker blocking uses GeckoView native protection and Cefrium EasyList/YouTube filters. GPC is exposed through the JavaScript API in Cefrium; a Sec-GPC HTTP header is not yet added to every request. Fingerprinting reduction in Cefrium is best-effort JavaScript entropy reduction, not GeckoView's native protection. DNS automatic mode allows system fallback; strict mode uses the custom HTTPS resolver and fails closed. This is not a VPN."
             setTextColor(Color.LTGRAY)
             textSize = 12f
             setPadding(0, dp(2), 0, dp(8))
@@ -932,6 +1003,7 @@ class MainActivity : ComponentActivity() {
         box.addView(globalPrivacyControl)
         box.addView(fingerprintingProtection)
         box.addView(secureDns)
+        box.addView(strictDns)
         box.addView(resolver)
         box.addView(privacyNote)
         AlertDialog.Builder(this).setTitle("Nova settings").setView(box).setPositiveButton("Save") { _, _ ->
@@ -951,11 +1023,13 @@ class MainActivity : ComponentActivity() {
                     trackingProtection = trackingProtection.isChecked,
                     globalPrivacyControl = globalPrivacyControl.isChecked,
                     fingerprintingProtection = fingerprintingProtection.isChecked,
-                    secureDnsEnabled = secureDns.isChecked, secureDnsUrl = dnsUrl) }
+                    secureDnsEnabled = secureDns.isChecked, secureDnsUrl = dnsUrl,
+                    secureDnsStrict = strictDns.isChecked) }
                 val privacyChanged = current.trackingProtection != next.trackingProtection ||
                     current.globalPrivacyControl != next.globalPrivacyControl ||
                     current.fingerprintingProtection != next.fingerprintingProtection ||
-                    current.secureDnsEnabled != next.secureDnsEnabled || current.secureDnsUrl != next.secureDnsUrl
+                    current.secureDnsEnabled != next.secureDnsEnabled || current.secureDnsUrl != next.secureDnsUrl ||
+                    current.secureDnsStrict != next.secureDnsStrict
                 if (privacyChanged) restartLiveSessionsForPrivacyChange()
                 else if (currentUrl == NOVA_HOME_URL) navigate(value)
                 Toast.makeText(this, if (next.secureDnsEnabled) "Secure DNS enabled" else "Secure DNS disabled", Toast.LENGTH_SHORT).show()
