@@ -11,6 +11,7 @@ targets:
       - path: NovaApp.swift
       - path: AddressResolver.swift
     info:
+      path: Info.plist
       properties:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoadsInWebContent: true
