@@ -1,6 +1,7 @@
 package com.nova.browser.data
 
 import android.content.Context
+import com.nova.browser.engine.EngineType
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.json.JSONArray
