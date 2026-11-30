@@ -26,6 +26,19 @@ class NavigationHistoryPolicyTest {
         assertEquals("https://example.com/?filter%5B%5D=x", NavigationHistoryPolicy.normalizeUrl("https://example.com/?filter[]=x"))
     }
 
+    @Test fun normalizesDecomposedInternationalHostnames() {
+        assertEquals("https://xn--bcher-kva.de/", NavigationHistoryPolicy.normalizeUrl("https://bu\u0308cher.de/"))
+    }
+
+    @Test fun encodesSupplementaryUnicodeCodePointsAsTheirUtf8Bytes() {
+        assertEquals("https://example.com/%F0%9F%98%80", NavigationHistoryPolicy.normalizeUrl("https://example.com/😀"))
+        assertEquals("https://example.com/%F0%9F%98%81", NavigationHistoryPolicy.normalizeUrl("https://example.com/😁"))
+    }
+
+    @Test fun rejectsMalformedUnpairedSurrogates() {
+        assertNull(NavigationHistoryPolicy.normalizeUrl("https://example.com/\uD83D"))
+    }
+
     @Test fun rejectsUserInfo() {
         assertNull(NavigationHistoryPolicy.normalizeUrl("https://alice:secret@example.com/"))
     }

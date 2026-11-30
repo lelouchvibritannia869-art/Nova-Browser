@@ -18,7 +18,7 @@ class BrowserSyncSnapshotCodec(context: Context) {
     private val tabs = TabRepository(context)
     private val vault = PasswordVaultRepository(context)
 
-    fun exportBrowserSnapshot(): String {
+    fun exportBrowserSnapshot(): String = synchronized(BROWSER_STATE_LOCK) {
         val bookmarkJson = JSONArray().apply { bookmarks.all().forEach { item ->
             put(JSONObject().put("id", item.id).put("url", item.url).put("title", item.title)
                 .put("folder", item.folder).put("createdAt", item.createdAt))
@@ -43,7 +43,8 @@ class BrowserSyncSnapshotCodec(context: Context) {
                 .put("clearCookiesOnExit", current.clearCookiesOnExit)
                 .put("secureDnsEnabled", current.secureDnsEnabled).put("secureDnsUrl", current.secureDnsUrl)
                 .put("globalPrivacyControl", current.globalPrivacyControl)
-                .put("fingerprintingProtection", current.fingerprintingProtection).put("secureDnsStrict", current.secureDnsStrict)).toString()
+                .put("fingerprintingProtection", current.fingerprintingProtection).put("secureDnsStrict", current.secureDnsStrict)
+                .put("oneVpnEnabled", current.oneVpnEnabled)).toString()
     }
 
     fun exportVaultSnapshot(): String {
@@ -88,7 +89,7 @@ class BrowserSyncSnapshotCodec(context: Context) {
         }
     }
 
-    fun importBrowserSnapshot(raw: String) {
+    fun importBrowserSnapshot(raw: String) = synchronized(BROWSER_STATE_LOCK) {
         validateBrowserSnapshot(raw)
         val root = JSONObject(raw)
         require(root.getInt("version") == BROWSER_VERSION) { "Unsupported browser sync version" }
@@ -132,7 +133,9 @@ class BrowserSyncSnapshotCodec(context: Context) {
             secureDnsEnabled = prefs.optBoolean("secureDnsEnabled", false),
             secureDnsUrl = prefs.optString("secureDnsUrl", DEFAULT_SECURE_DNS_URL).takeIf { isHttps(it) } ?: DEFAULT_SECURE_DNS_URL,
             globalPrivacyControl = prefs.optBoolean("globalPrivacyControl", true),
-            fingerprintingProtection = prefs.optBoolean("fingerprintingProtection", false), secureDnsStrict = prefs.optBoolean("secureDnsStrict", false))
+            fingerprintingProtection = prefs.optBoolean("fingerprintingProtection", false),
+            secureDnsStrict = prefs.optBoolean("secureDnsStrict", false),
+            oneVpnEnabled = prefs.optBoolean("oneVpnEnabled", false))
         bookmarks.replaceAll(bookmarkItems)
         history.replaceAll(historyItems)
         settings.update { nextSettings }
@@ -160,5 +163,9 @@ class BrowserSyncSnapshotCodec(context: Context) {
     private fun isHttpOrHome(url: String) = url == "nova://home" || isHttp(url)
     private fun isHttps(url: String): Boolean = runCatching { URI(url).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null } }.getOrDefault(false)
 
-    private companion object { const val BROWSER_VERSION = 1; const val VAULT_VERSION = 1 }
+    private companion object {
+        const val BROWSER_VERSION = 1
+        const val VAULT_VERSION = 1
+        val BROWSER_STATE_LOCK = Any()
+    }
 }

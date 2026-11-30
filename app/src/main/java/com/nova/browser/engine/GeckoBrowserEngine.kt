@@ -15,6 +15,7 @@ import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
+import java.util.UUID
 
 class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, contextId: String? = null) : BrowserEngine {
     private val runtime = GeckoRuntime.getDefault(context.applicationContext).also { runtime ->
@@ -40,6 +41,7 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     override val view = GeckoView(context)
     override val type = EngineType.GECKO
 
+    private val pageReaderOwnerId = UUID.randomUUID().toString()
     private var lastUrl: String? = null
     private var desktopMode = false
     @Volatile private var mediaPlaying = false
@@ -173,7 +175,12 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     }
 
     override fun extractPageText(callback: (String?) -> Unit) {
-        if (closed) callback(null) else GeckoPageReaderBridge.request(runtime, lastUrl.orEmpty(), callback)
+        val requestedUrl = lastUrl.orEmpty()
+        if (closed) callback(null) else GeckoPageReaderBridge.request(
+            runtime, requestedUrl, pageReaderOwnerId,
+            isStillCurrent = { !closed && lastUrl == requestedUrl },
+            callback = callback
+        )
     }
 
     override fun goBack() = session.goBack()
@@ -211,6 +218,7 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     override fun close() {
         if (closed) return
         mediaPlaying = false
+        GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
         runCatching { onMediaPlaybackChanged?.invoke(false) }
         // Always attempt to close the session even if detaching the view fails.
         runCatching { view.releaseSession() }

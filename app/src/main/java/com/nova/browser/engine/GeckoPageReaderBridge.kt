@@ -23,15 +23,26 @@ object GeckoPageReaderBridge {
     private var nativePort: WebExtension.Port? = null
     private val pending = linkedMapOf<String, PendingRequest>()
 
-    private data class PendingRequest(val expectedUrl: String, val callback: (String?) -> Unit, val timeout: Runnable)
+    private data class PendingRequest(
+        val ownerId: String,
+        val expectedUrl: String,
+        val isStillCurrent: () -> Boolean,
+        val callback: (String?) -> Unit,
+        val timeout: Runnable,
+        var sentPort: WebExtension.Port? = null
+    )
 
     private val portDelegate = object : WebExtension.PortDelegate {
         override fun onPortMessage(message: Any, port: WebExtension.Port) {
             val payload = message as? JSONObject ?: return
             if (payload.optString("type") != "page_text") return
             val requestId = payload.optString("requestId")
-            val expected = synchronized(lock) { pending[requestId]?.expectedUrl } ?: return
-            if (payload.optString("url") != expected) return
+            val request = synchronized(lock) { pending[requestId] } ?: return
+            if (!runCatching(request.isStillCurrent).getOrDefault(false)) {
+                complete(requestId, null)
+                return
+            }
+            if (payload.optString("url") != request.expectedUrl || payload.optInt("tabId", -1) < 0) return
             val title = payload.optString("title").trim()
             val text = payload.optString("text").trim()
             val result = listOf(title, text).filter { it.isNotBlank() }.joinToString("\n\n").take(16_000)
@@ -39,7 +50,12 @@ object GeckoPageReaderBridge {
         }
 
         override fun onDisconnect(port: WebExtension.Port) {
-            synchronized(lock) { if (nativePort === port) nativePort = null }
+            synchronized(lock) {
+                if (nativePort === port) {
+                    nativePort = null
+                    pending.values.forEach { if (it.sentPort === port) it.sentPort = null }
+                }
+            }
         }
     }
 
@@ -51,7 +67,7 @@ object GeckoPageReaderBridge {
         }
     }
 
-    fun request(runtime: GeckoRuntime, url: String, callback: (String?) -> Unit) {
+    fun request(runtime: GeckoRuntime, url: String, ownerId: String, isStillCurrent: () -> Boolean, callback: (String?) -> Unit) {
         if (url.isBlank() || !(url.startsWith("https://") || url.startsWith("http://"))) {
             callback(null)
             return
@@ -59,11 +75,16 @@ object GeckoPageReaderBridge {
         val requestId = UUID.randomUUID().toString()
         val timeout = Runnable { complete(requestId, null) }
         synchronized(lock) {
-            pending[requestId] = PendingRequest(url, callback, timeout)
+            pending[requestId] = PendingRequest(ownerId, url, isStillCurrent, callback, timeout)
         }
         handler.postDelayed(timeout, REQUEST_TIMEOUT_MS)
         ensureInstalled(runtime)
         sendPendingRequests()
+    }
+
+    fun cancelRequestsForOwner(ownerId: String) {
+        val ids = synchronized(lock) { pending.filterValues { it.ownerId == ownerId }.keys.toList() }
+        ids.forEach { complete(it, null) }
     }
 
     fun ensureInstalled(runtime: GeckoRuntime) {
@@ -95,11 +116,22 @@ object GeckoPageReaderBridge {
     private fun sendPendingRequests() {
         val snapshot = synchronized(lock) {
             val port = nativePort ?: return
-            port to pending.map { it.key to it.value.expectedUrl }
+            port to pending.filterValues { it.sentPort !== port }.map { it.key to it.value.expectedUrl }
         }
         snapshot.second.forEach { (id, url) ->
-            runCatching {
+            val current = synchronized(lock) { pending[id]?.isStillCurrent }
+            if (current == null || !runCatching(current).getOrDefault(false)) {
+                complete(id, null)
+                return@forEach
+            }
+            val shouldSend = synchronized(lock) {
+                pending[id]?.takeIf { nativePort === snapshot.first && it.sentPort !== snapshot.first }
+                    ?.also { it.sentPort = snapshot.first } != null
+            }
+            if (shouldSend) runCatching {
                 snapshot.first.postMessage(JSONObject().put("type", "extract").put("requestId", id).put("url", url))
+            }.onFailure {
+                synchronized(lock) { pending[id]?.sentPort = null }
             }
         }
     }

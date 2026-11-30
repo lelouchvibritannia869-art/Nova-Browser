@@ -1,4 +1,7 @@
 let nativePort = null;
+let reconnectTimer = null;
+let reconnectAttempts = 0;
+const MAX_RECONNECT_ATTEMPTS = 5;
 const contentPorts = new Map();
 const pendingByTab = new Map();
 
@@ -23,9 +26,12 @@ function flushPending(tabId, port) {
 
 async function routeExtract(message) {
   try {
-    const tabs = await browser.tabs.query({ active: true, currentWindow: true });
-    const tabId = tabs && tabs.length ? tabs[0].id : null;
-    if (!Number.isInteger(tabId)) return;
+    // Never guess the active tab. If the same URL exists in multiple sessions,
+    // the extension cannot prove which session originated the native request.
+    const tabs = await browser.tabs.query({});
+    const matches = (tabs || []).filter(tab => tab && Number.isInteger(tab.id) && tab.url === message.url);
+    if (matches.length !== 1) return;
+    const tabId = matches[0].id;
     const targeted = { ...message, tabId };
     const port = contentPorts.get(tabId);
     if (port) {
@@ -37,15 +43,31 @@ async function routeExtract(message) {
   } catch (_) { /* Fail closed: never broadcast page text requests. */ }
 }
 
+function scheduleNativeReconnect() {
+  if (reconnectTimer || reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) return;
+  const delay = Math.min(5000, 250 * (2 ** reconnectAttempts));
+  reconnectAttempts += 1;
+  reconnectTimer = setTimeout(() => { reconnectTimer = null; connectNative(); }, delay);
+}
+
 function connectNative() {
   if (nativePort) return;
   try {
-    nativePort = browser.runtime.connectNative("nova_page_reader");
-    nativePort.onMessage.addListener(message => {
+    const port = browser.runtime.connectNative("nova_page_reader");
+    nativePort = port;
+    reconnectAttempts = 0;
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    port.onMessage.addListener(message => {
       if (message && message.type === "extract") void routeExtract(message);
     });
-    nativePort.onDisconnect.addListener(() => { nativePort = null; });
-  } catch (_) { nativePort = null; }
+    port.onDisconnect.addListener(() => {
+      if (nativePort === port) nativePort = null;
+      scheduleNativeReconnect();
+    });
+  } catch (_) {
+    nativePort = null;
+    scheduleNativeReconnect();
+  }
 }
 
 browser.runtime.onConnect.addListener(port => {
@@ -53,12 +75,14 @@ browser.runtime.onConnect.addListener(port => {
   const tabId = tabIdOf(port);
   if (tabId === null) { try { port.disconnect(); } catch (_) {} return; }
   contentPorts.set(tabId, port);
+  reconnectAttempts = 0;
   connectNative();
   port.onMessage.addListener(message => {
     if (!message || typeof message !== "object") return;
     if (message.type === "ready") { flushPending(tabId, port); return; }
     if (message.type === "page_text" && message.tabId === tabId && nativePort) {
-      try { nativePort.postMessage({ ...message, tabId }); } catch (_) { nativePort = null; }
+      try { nativePort.postMessage({ ...message, tabId }); }
+      catch (_) { nativePort = null; scheduleNativeReconnect(); }
     }
   });
   port.onDisconnect.addListener(() => {

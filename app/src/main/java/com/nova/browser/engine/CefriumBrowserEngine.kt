@@ -15,6 +15,8 @@ import com.cefrium.CefriumContentRequest
 import com.cefrium.CefriumContentResponse
 import com.cefrium.CefriumNavigationClient
 import com.cefrium.CefriumSecureDnsMode
+import com.cefrium.CefriumProfile
+import com.nova.browser.engine.BrowserNetworkRoute
 import com.nova.browser.data.BrowserSettingsRepository
 import com.nova.browser.data.OfflineCapturedResource
 import com.nova.browser.data.OfflineSnapshotRecord
@@ -33,8 +35,15 @@ import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 
 @Suppress("DEPRECATION")
-class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
+class CefriumBrowserEngine(
+    activity: Activity,
+    val networkRoute: BrowserNetworkRoute = BrowserNetworkRoute.DIRECT
+) : BrowserEngine {
     private val browser: CefriumBrowser
+    private val profile: CefriumProfile
+    @Volatile private var activeVpnHost: String? = null
+    @Volatile private var activeVpnGeneration: Long = 0L
+    var onProxyFailure: ((Int) -> Unit)? = null
     private val browserContext = activity.applicationContext
     override val view: View get() = browser.surfaceContainer
     override val type: EngineType = EngineType.CEFRIUM
@@ -113,7 +122,14 @@ class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
             }.onFailure { android.util.Log.w(TAG, "Could not initialize Cefrium ad filters", it) }
         }
 
-        browser = CefriumBrowser.createWithSurface(activity)
+        // Guest uses a dedicated in-memory profile; proxy failure never falls back to direct.
+        browser = if (networkRoute == BrowserNetworkRoute.TOR) {
+            CefriumBrowser.createWithSurface(activity, true)
+        } else {
+            CefriumBrowser.createWithSurface(activity)
+        }
+        profile = browser.getProfile()
+        configureNetworkRoute()
         browser.setResourceInterceptor(object : CefriumResourceInterceptor {
             override fun shouldBlockRequest(request: CefriumBrowser.ResourceRequest): Boolean {
                 if (offlineSnapshotId != null) return false
@@ -228,6 +244,18 @@ class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
         installPrivacySignals(settings.globalPrivacyControl, settings.fingerprintingProtection)
 
         browser.setNavigationClient(object : CefriumNavigationClient {
+            override fun onHttpAuthRequest(
+                browser: CefriumBrowser,
+                host: String,
+                realm: String,
+                port: Int,
+                isProxy: Boolean,
+                callback: CefriumBrowser.HttpAuthCallback
+            ) {
+                if (networkRoute == BrowserNetworkRoute.ONE_VPN && isProxy && OneVpnProxyProvider.isKnownHost(host)) {
+                    callback.proceed(OneVpnProxyProvider.USERNAME, OneVpnProxyProvider.PASSWORD)
+                } else callback.cancel()
+            }
             override fun onBeforeNavigate(browser: CefriumBrowser, request: com.cefrium.CefriumNavigationRequest): Boolean {
                 safeGetNavigation = SafeEngineHandoffPolicy.nextIsSafe(
                     safeGetNavigation, request.method, request.isForMainFrame, request.isRedirect
@@ -293,6 +321,55 @@ class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
                 } else if (item.isInterrupted || item.isCanceled) onDownloadFailed?.invoke(item.url.orEmpty())
             }
         })
+    }
+
+    private fun configureNetworkRoute() {
+        when (networkRoute) {
+            BrowserNetworkRoute.DIRECT -> {
+                profile.setProxyErrorListener(null)
+                profile.clearProxy()
+                OneVpnProxyProvider.clearActiveProfileHost()
+                profile.setWebRtcIpHandlingPolicy(CefriumProfile.WEBRTC_DEFAULT)
+            }
+            BrowserNetworkRoute.ONE_VPN -> {
+                activeVpnHost = OneVpnProxyProvider.initialHost()
+                check(profile.setProxy("https://${activeVpnHost}:443")) {
+                    "Cefrium rejected the 1VPN HTTPS proxy; browsing was stopped to prevent a direct connection"
+                }
+                check(profile.setWebRtcIpHandlingPolicy(CefriumProfile.WEBRTC_DISABLE_NON_PROXIED_UDP)) {
+                    "Cefrium could not disable WebRTC paths that bypass the 1VPN proxy"
+                }
+                activeVpnGeneration = OneVpnProxyProvider.setActiveProfileHost(activeVpnHost)
+                profile.setProxyErrorListener { _, _, error, mainFrame ->
+                    if (mainFrame) handler.post { if (!closed) onProxyFailure?.invoke(error) }
+                }
+                OneVpnProxyProvider.refreshHosts { host ->
+                    android.os.Handler(Looper.getMainLooper()).post {
+                        if (!closed && host != activeVpnHost) {
+                            val previousHost = activeVpnHost
+                            val nextGeneration = OneVpnProxyProvider.updateActiveProfileHost(
+                                previousHost, host, activeVpnGeneration
+                            ) { profile.setProxy("https://$host:443") }
+                            if (nextGeneration != null) {
+                                activeVpnHost = host
+                                activeVpnGeneration = nextGeneration
+                            }
+                        }
+                    }
+                }
+            }
+            BrowserNetworkRoute.TOR -> {
+                check(profile.setProxy("socks5://${TorProxyAvailability.SOCKS_HOST}:${TorProxyAvailability.SOCKS_PORT}")) {
+                    "Cefrium rejected the Orbot SOCKS proxy; Guest mode browsing was stopped"
+                }
+                check(profile.setWebRtcIpHandlingPolicy(CefriumProfile.WEBRTC_DISABLE_NON_PROXIED_UDP)) {
+                    "Cefrium could not disable WebRTC paths that bypass Tor"
+                }
+                profile.setProxyErrorListener { _, _, error, mainFrame ->
+                    if (mainFrame) handler.post { if (!closed) onProxyFailure?.invoke(error) }
+                }
+            }
+        }
     }
 
     private fun installPrivacySignals(gpc: Boolean, fingerprinting: Boolean) {
@@ -486,6 +563,9 @@ class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
         handler.removeCallbacksAndMessages(null)
         mediaPlaying = false
         runCatching { onMediaPlaybackChanged?.invoke(false) }
+        if (networkRoute == BrowserNetworkRoute.ONE_VPN) {
+            OneVpnProxyProvider.clearActiveProfileHost(activeVpnGeneration)
+        }
         if (!browser.isClosed()) browser.close()
         closed = true
     }

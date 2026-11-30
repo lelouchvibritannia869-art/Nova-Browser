@@ -60,6 +60,7 @@ import com.nova.browser.data.BrowserSyncSnapshotCodec
 import com.nova.browser.data.RecoverableSyncCrypto
 import com.nova.browser.data.SyncCredentialStore
 import com.nova.browser.data.BrowserSyncScheduler
+import com.nova.browser.data.BrowserSyncSignals
 import com.nova.browser.ai.AiConversationRepository
 import com.nova.browser.ai.AiCredentialStore
 import com.nova.browser.ai.AiMessage
@@ -71,6 +72,10 @@ import com.nova.browser.engine.BrowserTab
 import com.nova.browser.engine.BrowserTabManager
 import com.nova.browser.engine.BrowserEngine
 import com.nova.browser.engine.CefriumBrowserEngine
+import com.nova.browser.engine.BrowserNetworkRoute
+import com.nova.browser.engine.BrowserNetworkRoutingPolicy
+import com.nova.browser.engine.BrowserEngineEvictionPolicy
+import com.nova.browser.engine.TorProxyAvailability
 import com.nova.browser.engine.EngineSelectionPolicy
 import com.nova.browser.engine.EngineType
 import com.nova.browser.engine.EphemeralContextRegistry
@@ -88,6 +93,14 @@ import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicBoolean
+
+private object AiConversationGenerationRegistry {
+    val generations = ConcurrentHashMap<String, AtomicLong>()
+    val inFlightTabs = ConcurrentHashMap.newKeySet<String>()
+    fun generation(tabId: String): Long = generations.computeIfAbsent(tabId) { AtomicLong(0L) }.get()
+    fun invalidate(tabId: String): Long = generations.computeIfAbsent(tabId) { AtomicLong(0L) }.incrementAndGet()
+}
 
 class MainActivity : ComponentActivity() {
     private lateinit var browser: BrowserEngine
@@ -120,8 +133,10 @@ class MainActivity : ComponentActivity() {
     private val downloadExecutor = Executors.newSingleThreadExecutor()
     private val accountExecutor = Executors.newSingleThreadExecutor()
     private val aiExecutor = Executors.newSingleThreadExecutor()
-    private val aiConversationGenerations = ConcurrentHashMap<String, AtomicLong>()
-    private fun aiGeneration(tabId: String): Long = aiConversationGenerations.computeIfAbsent(tabId) { AtomicLong(0L) }.get()
+    private val torProbeExecutor = Executors.newSingleThreadExecutor()
+    private val torProbeInFlight = AtomicBoolean(false)
+    private var ephemeralMemoryWarningShown = false
+    private fun aiGeneration(tabId: String): Long = AiConversationGenerationRegistry.generation(tabId)
     private var memoryPressure = false
     private var desktopMode = false
     private var activeWorkspace = "Default"
@@ -147,6 +162,7 @@ class MainActivity : ComponentActivity() {
         aiConversations = AiConversationRepository(this)
         BrowserSyncScheduler.ensureScheduled(this)
         tabRepository = TabRepository(this)
+        registerBrowserSyncReceiver()
         EphemeralContextRegistry.acquire(this)
         window.statusBarColor = Color.rgb(16, 16, 16)
         window.navigationBarColor = Color.BLACK
@@ -214,6 +230,55 @@ class MainActivity : ComponentActivity() {
 
     private fun contextIdFor(mode: TabMode): String? = EphemeralContextRegistry.contextId(mode)
 
+    private val browserSyncReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            refreshTabsAfterBrowserSync()
+        }
+    }
+    private var browserSyncReceiverRegistered = false
+
+    private fun registerBrowserSyncReceiver() {
+        val filter = android.content.IntentFilter(BrowserSyncSignals.ACTION_BROWSER_SYNC_APPLIED)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(browserSyncReceiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(browserSyncReceiver, filter)
+        }
+        browserSyncReceiverRegistered = true
+    }
+
+    private fun refreshTabsAfterBrowserSync() {
+        if (!::tabManager.isInitialized || !::tabRepository.isInitialized || !::browserContainer.isInitialized) return
+        val oldTabs = tabManager.all()
+        val oldActive = tabManager.active()
+        val ephemeralTabs = oldTabs.filter { it.mode != TabMode.NORMAL }
+        val restored = tabRepository.restore()
+        val nextTabs = (restored + ephemeralTabs).distinctBy { it.id }
+        if (nextTabs.isEmpty()) return
+        val normalEngineIds = oldTabs.filter { it.mode == TabMode.NORMAL }.map { it.id }
+        var closeFailed = false
+        normalEngineIds.forEach { id ->
+            val engine = engines[id] ?: return@forEach
+            runCatching { engine.setActive(false) }
+            if (runCatching { engine.close() }.isSuccess) engines.remove(id, engine)
+            else {
+                closeFailed = true
+                if (id == oldActive?.id) runCatching { engine.setActive(true) }
+            }
+        }
+        if (closeFailed) {
+            oldActive?.id?.let { selectTab(it) }
+            Toast.makeText(this, "Cloud data was saved. Nova will refresh tabs after the current engine closes.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val activeId = oldActive?.takeIf { it.mode != TabMode.NORMAL }?.id ?: tabRepository.restoreActiveId()
+        tabManager = BrowserTabManager(nextTabs, activeId)
+        val selected = tabManager.activeTabId ?: nextTabs.first().id
+        selectTab(selected)
+        Toast.makeText(this, "Synced bookmarks, history and tabs updated", Toast.LENGTH_SHORT).show()
+    }
+
     private fun restoreOrCreateTabs() {
         val restored = tabRepository.restore()
         tabManager = BrowserTabManager(restored, tabRepository.restoreActiveId())
@@ -223,17 +288,34 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun createEngine(tab: BrowserTab, load: Boolean, register: Boolean = true): BrowserEngine {
-        val selectedEngine = if (tab.engineOverride) tab.engine else EngineSelectionPolicy.preferredEngine(tab.mode)
-        val engine: BrowserEngine = when (selectedEngine) {
-            EngineType.CEFRIUM -> CefriumBrowserEngine(this)
+        val browserSettings = settings.read()
+        // GeckoView does not expose a supported profile proxy API. Keep VPN/Tor routing on Cefrium.
+        val networkPlan = BrowserNetworkRoutingPolicy.select(
+            tab.mode, browserSettings.oneVpnEnabled, if (tab.engineOverride) tab.engine else null
+        )
+        val route = networkPlan.route
+        val engine: BrowserEngine = when (networkPlan.engine) {
+            EngineType.CEFRIUM -> CefriumBrowserEngine(this, route)
             EngineType.GECKO -> GeckoBrowserEngine(this, privateMode = tab.mode != TabMode.NORMAL, contextId = contextIdFor(tab.mode))
         }
         if (register) engines[tab.id] = engine
         if (engine is CefriumBrowserEngine) {
+            engine.onProxyFailure = { error -> runOnUiThread {
+                if (tab.id == tabManager.activeTabId && engines[tab.id] === engine) {
+                    val routeName = if (route == BrowserNetworkRoute.TOR) "Tor" else "1VPN"
+                    status.text = "Nova · $routeName connection unavailable"
+                    Toast.makeText(this, "$routeName proxy failed (network error $error). Direct fallback is disabled.", Toast.LENGTH_LONG).show()
+                }
+            } }
             engine.onExternalDownloadCompleted = { url, title, path -> saveCefriumDownload(url, title, path) }
             engine.onPageDataUsageChanged = { bytes, blocked -> runOnUiThread {
                 if (tab.id == tabManager.activeTabId && engines[tab.id] === engine) {
-                    val mode = if (engine.isOfflineMode()) "Offline copy" else "Cefrium"
+                    val mode = when {
+                        engine.isOfflineMode() -> "Offline copy"
+                        route == BrowserNetworkRoute.ONE_VPN -> "1VPN"
+                        route == BrowserNetworkRoute.TOR -> "Tor"
+                        else -> "Cefrium"
+                    }
                     status.text = "Nova · $mode · ${formatBytes(bytes)} received · $blocked Data Saver blocked"
                 }
             } }
@@ -340,14 +422,58 @@ class MainActivity : ComponentActivity() {
         currentUrl = if (isHomeTab) NOVA_HOME_URL else selected.url
         activeWorkspace = selected.workspace
         address.setText(if (isHomeTab) "" else selected.url)
-        status.text = "Nova · ${selected.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · ${engineLabel(engine.type)}"
+        val routeLabel = when {
+            selected.mode == TabMode.GUEST -> "Tor"
+            selected.mode == TabMode.NORMAL && settings.read().oneVpnEnabled -> "1VPN"
+            else -> engineLabel(engine.type)
+        }
+        status.text = "Nova · ${selected.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · $routeLabel"
         updateTabCount(); persistTabs(); enforceLiveEngineBudget(id)
         if (isHomeTab) navigate(settings.read().homePage)
     }
 
     private fun createTab(mode: TabMode = TabMode.NORMAL, url: String = settings.read().homePage) {
+        if (mode == TabMode.GUEST) {
+            if (!torProbeInFlight.compareAndSet(false, true)) {
+                Toast.makeText(this, "Checking Tor connection…", Toast.LENGTH_SHORT).show()
+                return
+            }
+            TorProxyAvailability.checkAsync(torProbeExecutor, mainExecutor) { ready ->
+                torProbeInFlight.set(false)
+                if (isFinishing || isDestroyed) return@checkAsync
+                if (ready) createTabInternal(mode, url) else showTorNotConnectedDialog()
+            }
+            return
+        }
+        createTabInternal(mode, url)
+    }
+
+    private fun showTorNotConnectedDialog() {
+        val orbotPackage = TorProxyAvailability.ORBOT_PACKAGE
+        val launchOrbot = packageManager.getLaunchIntentForPackage(orbotPackage)
+        AlertDialog.Builder(this)
+            .setTitle("Tor is not connected")
+            .setMessage(if (launchOrbot != null) {
+                "Guest mode is Tor-only. Start Orbot and wait until it reports Connected, then open Guest mode again."
+            } else {
+                "Guest mode is Tor-only and requires Orbot. Install Orbot, connect it, then open Guest mode again."
+            })
+            .setPositiveButton(if (launchOrbot != null) "Open Orbot" else "Install Orbot") { _, _ ->
+                if (launchOrbot != null) runCatching { startActivity(launchOrbot) }
+                else runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$orbotPackage"))) }
+                    .onFailure { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$orbotPackage"))) }
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun createTabInternal(mode: TabMode, url: String) {
         if (!tabManager.canCreate(mode)) {
-            Toast.makeText(this, "You can keep up to ${BrowserTabManager.MAX_NORMAL_TABS} normal tabs. Close one before creating another.", Toast.LENGTH_LONG).show()
+            val message = if (mode == TabMode.NORMAL) {
+                "You can keep up to ${BrowserTabManager.MAX_NORMAL_TABS} normal tabs. Close one before creating another."
+            } else {
+                "Private and Guest modes share a limit of ${BrowserTabManager.MAX_EPHEMERAL_TABS} tabs to protect memory and session data."
+            }
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             return
         }
         if (!EphemeralContextRegistry.registerTab(mode)) {
@@ -356,6 +482,10 @@ class MainActivity : ComponentActivity() {
         }
         val tab = tabManager.create(mode, url)
         tabManager.setWorkspace(tab.id, activeWorkspace)
+        if (mode != TabMode.NORMAL && tabManager.all().count { it.mode != TabMode.NORMAL } == BrowserTabManager.MAX_EPHEMERAL_TABS && !ephemeralMemoryWarningShown) {
+            ephemeralMemoryWarningShown = true
+            Toast.makeText(this, "Private and Guest sessions stay isolated and use extra memory. Close them when finished.", Toast.LENGTH_LONG).show()
+        }
         selectTab(tab.id)
     }
 
@@ -369,8 +499,9 @@ class MainActivity : ComponentActivity() {
 
     private fun enforceLiveEngineBudget(activeId: String) {
         while (engines.size > liveEngineLimit()) {
-            val candidate = engines.keys.filter { it != activeId }
-                .minByOrNull { id -> tabManager.find(id)?.lastAccessedAt ?: Long.MIN_VALUE } ?: break
+            val candidate = engines.keys.filter { id ->
+                id != activeId && BrowserEngineEvictionPolicy.canEvict(tabManager.find(id)?.mode, isActive = false)
+            }.minByOrNull { id -> tabManager.find(id)?.lastAccessedAt ?: Long.MIN_VALUE } ?: break
             val old = engines[candidate] ?: continue
             runCatching { old.setActive(false) }
             if (runCatching { old.close() }.isSuccess) {
@@ -576,15 +707,26 @@ class MainActivity : ComponentActivity() {
                 modelInput.setText(providerSettings.model(provider))
             }
         }
-        fun runPrompt(prompt: String, pageContext: String? = null, expectedGeneration: Long = aiGeneration(tab.id)) {
-            if (expectedGeneration != aiGeneration(tab.id)) return
+        fun runPrompt(prompt: String, pageContext: String? = null, expectedGeneration: Long = aiGeneration(tab.id), alreadyReserved: Boolean = false) {
+            if (!alreadyReserved && !AiConversationGenerationRegistry.inFlightTabs.add(tab.id)) {
+                Toast.makeText(this, "Wait for the current Nova AI request to finish", Toast.LENGTH_SHORT).show()
+                return
+            }
+            if (expectedGeneration != aiGeneration(tab.id)) {
+                AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
+                return
+            }
             val cleanPrompt = prompt.trim().take(8_000)
-            if (cleanPrompt.isBlank()) return
+            if (cleanPrompt.isBlank()) {
+                AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
+                return
+            }
             val provider = selectedProvider()
             val model = modelInput.text.toString().trim().take(120).ifBlank { provider.defaultModel }
             providerSettings.save(provider, model)
             val apiKey = credentials.getKey(provider)
             if (apiKey == null) {
+                AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
                 showAiKeyPrompt(provider)
                 Toast.makeText(this, "Add your ${provider.label} API key first", Toast.LENGTH_LONG).show()
                 return
@@ -593,36 +735,52 @@ class MainActivity : ComponentActivity() {
             val historySnapshot = conversations.messages(tab.id, persistentHistory)
             renderConversation()
             messageInput.text.clear()
-            aiExecutor.execute {
-                val result = runCatching { AiProviderClient.complete(provider, model, apiKey, historySnapshot, pageContext) }
-                apiKey.fill('\u0000')
-                result.onSuccess { response ->
-                    if (expectedGeneration == aiGeneration(tab.id)) {
-                        conversations.append(tab.id, AiMessage("assistant", response), persistentHistory)
+            try {
+                aiExecutor.execute {
+                    val result = try {
+                        runCatching { AiProviderClient.complete(provider, model, apiKey, historySnapshot, pageContext) }
+                    } finally {
+                        apiKey.fill('\u0000')
+                    }
+                    runOnUiThread {
+                        // Clear chat and the reply append are serialized on the main thread.
+                        if (expectedGeneration == aiGeneration(tab.id)) {
+                            result.onSuccess { response ->
+                                conversations.append(tab.id, AiMessage("assistant", response), persistentHistory)
+                            }
+                        }
+                        AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
+                        if (dialog.isShowing) renderConversation()
+                        result.exceptionOrNull()?.let { Toast.makeText(this, it.message ?: "AI request failed", Toast.LENGTH_LONG).show() }
                     }
                 }
-                runOnUiThread {
-                    if (dialog.isShowing) renderConversation()
-                    result.exceptionOrNull()?.let { Toast.makeText(this, it.message ?: "AI request failed", Toast.LENGTH_LONG).show() }
-                }
+            } catch (error: Exception) {
+                apiKey.fill('\u0000')
+                AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
+                Toast.makeText(this, error.message ?: "Could not start AI request", Toast.LENGTH_LONG).show()
             }
         }
         actionButton("Send") { runPrompt(messageInput.text.toString()) }
         actionButton("Summarize page") {
+            if (!AiConversationGenerationRegistry.inFlightTabs.add(tab.id)) {
+                Toast.makeText(this, "Wait for the current Nova AI request to finish", Toast.LENGTH_SHORT).show()
+                return@actionButton
+            }
             val expectedGeneration = aiGeneration(tab.id)
             status.text = "Nova · Reading page for AI summary…"
             browser.extractPageText { pageText ->
                 runOnUiThread {
                     if (pageText.isNullOrBlank()) {
+                        AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
                         status.text = "Nova · Page text unavailable"
                         Toast.makeText(this, "Could not read page text from this engine or page", Toast.LENGTH_LONG).show()
-                    } else runPrompt("Summarize the current page in clear bullet points. Include the main idea, important details and any caveats.", pageText, expectedGeneration)
+                    } else runPrompt("Summarize the current page in clear bullet points. Include the main idea, important details and any caveats.", pageText, expectedGeneration, alreadyReserved = true)
                 }
             }
         }
         actionButton("API key") { showAiKeyPrompt(selectedProvider()) }
         actionButton("Clear chat") {
-            aiConversationGenerations.computeIfAbsent(tab.id) { AtomicLong(0L) }.incrementAndGet()
+            AiConversationGenerationRegistry.invalidate(tab.id)
             conversations.clear(tab.id, persistentHistory)
             renderConversation()
         }
@@ -1285,19 +1443,20 @@ class MainActivity : ComponentActivity() {
                     return@setPositiveButton
                 }
                 accountExecutor.execute {
-                    val result = runCatching {
-                        val localBrowser = syncCodec.exportBrowserSnapshot()
-                        val localVault = syncCodec.exportVaultSnapshot()
-                        val encryptedLocal = RecoverableSyncCrypto.encrypt(localBrowser, localVault, passphrase)
-                        val remote = syncRepository.download()
-                        val remotePlain = remote?.let { RecoverableSyncCrypto.decrypt(it.bundle, passphrase) }
-                        Triple(encryptedLocal, remote, remotePlain)
+                    val result = try {
+                        runCatching {
+                            val localBrowser = syncCodec.exportBrowserSnapshot()
+                            val localVault = syncCodec.exportVaultSnapshot()
+                            val encryptedLocal = RecoverableSyncCrypto.encrypt(localBrowser, localVault, passphrase)
+                            val remote = syncRepository.download()
+                            val remotePlain = remote?.let { RecoverableSyncCrypto.decrypt(it.bundle, passphrase) }
+                            if (autoSyncRequested) SyncCredentialStore(this).save(passphrase)
+                            else BrowserSyncScheduler.disableAndClear(this)
+                            Triple(encryptedLocal, remote, remotePlain)
+                        }
+                    } finally {
+                        passphrase.fill('\u0000')
                     }
-                    if (result.isSuccess) {
-                        if (autoSyncRequested) SyncCredentialStore(this).save(passphrase)
-                        else BrowserSyncScheduler.disableAndClear(this)
-                    }
-                    passphrase.fill('\u0000')
                     runOnUiThread {
                         result.onSuccess { (localBundle, remote, remotePlain) ->
                             if (remote == null) {
@@ -1407,6 +1566,11 @@ class MainActivity : ComponentActivity() {
             setTextColor(Color.WHITE)
             isChecked = current.dataSaver
         }
+        val oneVpn = CheckBox(this).apply {
+            text = "Use 1VPN HTTPS proxy for regular browsing (Cefrium tabs)"
+            setTextColor(Color.WHITE)
+            isChecked = current.oneVpnEnabled
+        }
         val trackingProtection = CheckBox(this).apply {
             text = "Block ads and trackers (GeckoView + Cefrium EasyList)"
             setTextColor(Color.WHITE)
@@ -1438,7 +1602,7 @@ class MainActivity : ComponentActivity() {
             isChecked = current.secureDnsStrict
         }
         val privacyNote = TextView(this).apply {
-            text = "Tracker blocking uses GeckoView native protection and Cefrium EasyList/YouTube filters. GPC is exposed through the JavaScript API in Cefrium; a Sec-GPC HTTP header is not yet added to every request. Fingerprinting reduction in Cefrium is best-effort JavaScript entropy reduction, not GeckoView's native protection. DNS automatic mode allows system fallback; strict mode uses the custom HTTPS resolver and fails closed. This is not a VPN."
+            text = "Tracker blocking uses GeckoView native protection and Cefrium EasyList/YouTube filters. GPC is exposed through the JavaScript API in Cefrium; a Sec-GPC HTTP header is not yet added to every request. Fingerprinting reduction in Cefrium is best-effort JavaScript entropy reduction, not GeckoView's native protection. DNS automatic mode allows system fallback; strict mode uses the custom HTTPS resolver and fails closed. This is not a device-wide VPN: 1VPN is a browser-only HTTPS proxy for regular tabs and does not route Nova account sync or other apps. Private tabs remain separate. Guest mode uses Orbot's local Tor SOCKS5 proxy and will not open until the SOCKS5 handshake succeeds. Proxy failures never fall back to direct browsing."
             setTextColor(Color.LTGRAY)
             textSize = 12f
             setPadding(0, dp(2), 0, dp(8))
@@ -1446,6 +1610,7 @@ class MainActivity : ComponentActivity() {
         box.addView(TextView(this).apply { text = "Homepage (use nova://home for Nova start page)"; setTextColor(Color.WHITE) })
         box.addView(home)
         box.addView(dataSaver)
+        box.addView(oneVpn)
         box.addView(trackingProtection)
         box.addView(globalPrivacyControl)
         box.addView(fingerprintingProtection)
@@ -1468,6 +1633,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val next = settings.update { it.copy(homePage = value,
                     dataSaver = dataSaver.isChecked,
+                    oneVpnEnabled = oneVpn.isChecked,
                     trackingProtection = trackingProtection.isChecked,
                     globalPrivacyControl = globalPrivacyControl.isChecked,
                     fingerprintingProtection = fingerprintingProtection.isChecked,
@@ -1478,12 +1644,13 @@ class MainActivity : ComponentActivity() {
                     current.globalPrivacyControl != next.globalPrivacyControl ||
                     current.fingerprintingProtection != next.fingerprintingProtection ||
                     current.secureDnsEnabled != next.secureDnsEnabled || current.secureDnsUrl != next.secureDnsUrl ||
-                    current.secureDnsStrict != next.secureDnsStrict
+                    current.secureDnsStrict != next.secureDnsStrict || current.oneVpnEnabled != next.oneVpnEnabled
                 if (privacyChanged) restartLiveSessionsForPrivacyChange()
                 else if (currentUrl == NOVA_HOME_URL) navigate(value)
                 val savedMessage = when {
                     current.dataSaver != next.dataSaver && next.dataSaver -> "Data Saver enabled for Cefrium normal tabs"
                     current.dataSaver != next.dataSaver -> "Data Saver disabled"
+                    current.oneVpnEnabled != next.oneVpnEnabled -> if (next.oneVpnEnabled) "1VPN enabled for regular tabs" else "1VPN disabled"
                     current.secureDnsEnabled != next.secureDnsEnabled -> if (next.secureDnsEnabled) "Secure DNS enabled" else "Secure DNS disabled"
                     else -> "Settings saved"
                 }
@@ -1643,6 +1810,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (browserSyncReceiverRegistered) {
+            runCatching { unregisterReceiver(browserSyncReceiver) }
+            browserSyncReceiverRegistered = false
+        }
         if (::passwordVault.isInitialized) passwordVault.lock()
         persistTabs()
         pendingFilePrompt?.let { prompt -> pendingFileResult?.complete(prompt.dismiss()) }
@@ -1668,6 +1839,7 @@ class MainActivity : ComponentActivity() {
             .forEach { EphemeralContextRegistry.unregisterTab(this, it.mode) }
         EphemeralContextRegistry.releaseOwner(this)
         downloadExecutor.shutdown()
+        torProbeExecutor.shutdownNow()
         accountExecutor.shutdown()
         aiExecutor.shutdown()
         super.onDestroy()

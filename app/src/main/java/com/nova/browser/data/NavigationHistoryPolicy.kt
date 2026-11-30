@@ -12,7 +12,7 @@ object NavigationHistoryPolicy {
 
     fun normalizeUrl(value: String): String? {
         val input = value.trim()
-        if (input.isEmpty()) return null
+        if (input.isEmpty() || hasUnpairedSurrogate(input)) return null
         val match = schemePattern.find(input) ?: return null
         val scheme = match.groupValues[1].lowercase(Locale.ROOT)
         val remainder = input.substring(match.range.last + 1)
@@ -50,9 +50,11 @@ object NavigationHistoryPolicy {
             } else authority
             port = if (colon >= 0) authority.substring(colon + 1).toIntOrNull() ?: return null else -1
             host = rawHost
-            if (host.isBlank() || host.any { it.isWhitespace() || !(it.isLetterOrDigit() || it in ".-_ ") }) return null
-            val ascii = runCatching { IDN.toASCII(host) }.getOrDefault(host)
-            if (ascii.isBlank()) return null
+            if (host.isBlank() || host.any { it.isWhitespace() }) return null
+            // IDN.toASCII performs Unicode normalization (including decomposed accents).
+            // Validate the normalized ASCII output, while retaining the existing underscore allowance.
+            val ascii = runCatching { IDN.toASCII(host) }.getOrNull() ?: return null
+            if (ascii.isBlank() || ascii.any { !(it.isLetterOrDigit() || it in ".-_") }) return null
             normalizedHost = ascii.lowercase(Locale.ROOT)
         }
         if (port !in -1..65535) return null
@@ -74,13 +76,29 @@ object NavigationHistoryPolicy {
                 output.append(character)
                 index++
             } else {
-                character.toString().toByteArray(StandardCharsets.UTF_8).forEach { byte ->
+                val codePoint = value.codePointAt(index)
+                String(Character.toChars(codePoint)).toByteArray(StandardCharsets.UTF_8).forEach { byte ->
                     output.append("%${(byte.toInt() and 0xff).toString(16).uppercase().padStart(2, '0')}")
                 }
-                index++
+                index += Character.charCount(codePoint)
             }
         }
         return output.toString()
+    }
+
+    private fun hasUnpairedSurrogate(value: String): Boolean {
+        var index = 0
+        while (index < value.length) {
+            val character = value[index]
+            if (Character.isHighSurrogate(character)) {
+                if (index + 1 >= value.length || !Character.isLowSurrogate(value[index + 1])) return true
+                index += 2
+            } else {
+                if (Character.isLowSurrogate(character)) return true
+                index++
+            }
+        }
+        return false
     }
 
     private fun Char.isHexDigit(): Boolean = this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'

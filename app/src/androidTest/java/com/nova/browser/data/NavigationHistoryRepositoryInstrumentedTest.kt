@@ -38,4 +38,21 @@ class NavigationHistoryRepositoryInstrumentedTest {
         assertTrue(stored.toString().contains(originalUrl))
         assertEquals(2, repository.recent().size)
     }
+    @Test fun largeLegacySetDoesNotConsumeVisibleHistoryBudget() {
+        val legacy = JSONArray()
+        repeat(2_001) { index ->
+            legacy.put(JSONObject().put("url", "https://legacy invalid host $index.example/")
+                .put("title", "Legacy $index").put("engine", "GECKO").put("visitedAt", index.toLong()))
+        }
+        preferences.edit().putString("entries", legacy.toString()).commit()
+
+        val repository = NavigationHistoryRepository(context)
+        repository.record("https://fresh.example/", "Fresh page", EngineType.CEFRIUM)
+
+        assertEquals("https://fresh.example/", repository.recent().first().url)
+        assertEquals(1, repository.recent().size)
+        val stored = JSONArray(preferences.getString("entries", "[]"))
+        assertTrue(stored.length() >= 2_002)
+    }
+
 }

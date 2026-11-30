@@ -72,8 +72,9 @@ class NavigationHistoryRepository(context: Context) {
     private fun writeAll(entries: List<NavigationRecord>) {
         val legacyEntries = readLegacyEntries()
         val json = JSONArray()
-        val validLimit = (MAX_ITEMS - legacyEntries.size).coerceAtLeast(0)
-        entries.take(validLimit).forEach { entry ->
+        // Invalid legacy rows are preserved for rollback/recovery but never consume
+        // the visible-history quota. A large legacy set must not stop new visits.
+        entries.take(MAX_ITEMS).forEach { entry ->
             json.put(JSONObject().apply {
                 put("url", entry.url)
                 put("title", entry.title)
@@ -81,7 +82,7 @@ class NavigationHistoryRepository(context: Context) {
                 put("visitedAt", entry.visitedAt)
             })
         }
-        legacyEntries.take(MAX_ITEMS - json.length()).forEach(json::put)
+        legacyEntries.forEach(json::put)
         preferences.edit().putString(KEY_HISTORY, json.toString()).apply()
     }
 
