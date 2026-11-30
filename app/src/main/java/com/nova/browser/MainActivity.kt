@@ -76,6 +76,7 @@ import java.net.URI
 import java.net.URLEncoder
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
     private lateinit var browser: BrowserEngine
@@ -106,6 +107,8 @@ class MainActivity : ComponentActivity() {
     private var pendingFileResult: GeckoResult<PromptResponse>? = null
     private val downloadExecutor = Executors.newSingleThreadExecutor()
     private val accountExecutor = Executors.newSingleThreadExecutor()
+    private val torProbeExecutor = Executors.newSingleThreadExecutor()
+    private val torProbeInFlight = AtomicBoolean(false)
     private var desktopMode = false
     private var activeWorkspace = "Default"
     private var currentUrl = NOVA_HOME_URL
@@ -333,30 +336,43 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun createTab(mode: TabMode = TabMode.NORMAL, url: String = settings.read().homePage) {
-        if (mode == TabMode.GUEST && !TorProxyAvailability.isReady()) {
-            val orbotPackage = "org.torproject.android"
-            val launchOrbot = packageManager.getLaunchIntentForPackage(orbotPackage)
-            AlertDialog.Builder(this)
-                .setTitle("Tor is not connected")
-                .setMessage(if (launchOrbot != null) {
-                    "Guest mode is Tor-only. Start Orbot and wait until it reports Connected, then open Guest mode again."
-                } else {
-                    "Guest mode is Tor-only and requires Orbot. Install Orbot, connect it, then open Guest mode again."
-                })
-                .setPositiveButton(if (launchOrbot != null) "Open Orbot" else "Install Orbot") { _, _ ->
-                    if (launchOrbot != null) {
-                        runCatching { startActivity(launchOrbot) }
-                    } else {
-                        val storeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + orbotPackage))
-                        runCatching { startActivity(storeIntent) }.onFailure {
-                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + orbotPackage)))
-                        }
-                    }
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
+        if (mode == TabMode.GUEST) {
+            if (!torProbeInFlight.compareAndSet(false, true)) return
+            TorProxyAvailability.checkAsync(torProbeExecutor, mainExecutor) { ready ->
+                torProbeInFlight.set(false)
+                if (isFinishing || isDestroyed) return@checkAsync
+                if (ready) createTabInternal(mode, url) else showTorNotConnectedDialog()
+            }
             return
         }
+        createTabInternal(mode, url)
+    }
+
+    private fun showTorNotConnectedDialog() {
+        val orbotPackage = "org.torproject.android"
+        val launchOrbot = packageManager.getLaunchIntentForPackage(orbotPackage)
+        AlertDialog.Builder(this)
+            .setTitle("Tor is not connected")
+            .setMessage(if (launchOrbot != null) {
+                "Guest mode is Tor-only. Start Orbot and wait until it reports Connected, then open Guest mode again."
+            } else {
+                "Guest mode is Tor-only and requires Orbot. Install Orbot, connect it, then open Guest mode again."
+            })
+            .setPositiveButton(if (launchOrbot != null) "Open Orbot" else "Install Orbot") { _, _ ->
+                if (launchOrbot != null) {
+                    runCatching { startActivity(launchOrbot) }
+                } else {
+                    val storeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + orbotPackage))
+                    runCatching { startActivity(storeIntent) }.onFailure {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + orbotPackage)))
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun createTabInternal(mode: TabMode, url: String) {
         if (!tabManager.canCreate(mode)) {
             Toast.makeText(this, "You can keep up to ${BrowserTabManager.MAX_NORMAL_TABS} normal tabs. Close one before creating another.", Toast.LENGTH_LONG).show()
             return
@@ -370,17 +386,17 @@ class MainActivity : ComponentActivity() {
         selectTab(tab.id)
     }
 
-    /** Keep at most two live engines; Cefrium's Chromium process tree is memory-intensive. */
+    /** Keep ephemeral engines alive while their tabs exist; only normal background tabs may be evicted. */
     private fun enforceLiveEngineBudget(activeId: String) {
         while (engines.size > MAX_LIVE_ENGINES) {
-            val candidate = engines.keys.filter { it != activeId }
-                .minByOrNull { id -> tabManager.find(id)?.lastAccessedAt ?: Long.MIN_VALUE } ?: break
+            val candidate = engines.keys.filter { id ->
+                BrowserEngineEvictionPolicy.canEvict(tabManager.find(id)?.mode, id == activeId)
+            }.minByOrNull { id -> tabManager.find(id)?.lastAccessedAt ?: Long.MIN_VALUE } ?: break
             val old = engines[candidate] ?: continue
             runCatching { old.setActive(false) }
             if (runCatching { old.close() }.isSuccess) {
                 engines.remove(candidate, old)
             } else {
-                // Keep an evicted background engine inactive if native close failed.
                 Toast.makeText(this, "Nova kept this tab's engine alive because it did not close cleanly", Toast.LENGTH_LONG).show()
                 break
             }
@@ -1377,6 +1393,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     override fun onDestroy() {
+        torProbeExecutor.shutdownNow()
         if (::passwordVault.isInitialized) passwordVault.lock()
         persistTabs()
         pendingFilePrompt?.let { prompt -> pendingFileResult?.complete(prompt.dismiss()) }
