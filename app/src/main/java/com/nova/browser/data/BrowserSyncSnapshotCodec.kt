@@ -156,9 +156,7 @@ class BrowserSyncSnapshotCodec(context: Context) {
         vault.replaceAll(items)
     }
 
-    private fun isHttp(url: String): Boolean = runCatching {
-        val uri = URI(url); uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()
-    }.getOrDefault(false)
+    private fun isHttp(url: String): Boolean = NavigationHistoryPolicy.normalizeUrl(url) != null
     private fun isHttpOrHome(url: String) = url == "nova://home" || isHttp(url)
     private fun isHttps(url: String): Boolean = runCatching { URI(url).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null } }.getOrDefault(false)
 
