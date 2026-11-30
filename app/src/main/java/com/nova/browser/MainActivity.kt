@@ -60,6 +60,9 @@ import com.nova.browser.engine.BrowserTab
 import com.nova.browser.engine.BrowserTabManager
 import com.nova.browser.engine.BrowserEngine
 import com.nova.browser.engine.CefriumBrowserEngine
+import com.nova.browser.engine.BrowserNetworkRoute
+import com.nova.browser.engine.BrowserNetworkRoutingPolicy
+import com.nova.browser.engine.TorProxyAvailability
 import com.nova.browser.engine.EngineSelectionPolicy
 import com.nova.browser.engine.EngineType
 import com.nova.browser.engine.EphemeralContextRegistry
@@ -201,17 +204,36 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun createEngine(tab: BrowserTab, load: Boolean): BrowserEngine {
-        val selectedEngine = if (tab.engineOverride) tab.engine else EngineSelectionPolicy.preferredEngine(tab.mode)
+        val browserSettings = settings.read()
+        // GeckoView has no supported profile proxy API. The routing policy
+        // pins VPN-enabled regular tabs and Guest/Tor to Cefrium profiles.
+        val networkPlan = BrowserNetworkRoutingPolicy.select(
+            tab.mode,
+            browserSettings.oneVpnEnabled,
+            if (tab.engineOverride) tab.engine else null
+        )
+        val route = networkPlan.route
+        val selectedEngine = networkPlan.engine
         val engine: BrowserEngine = when (selectedEngine) {
-            EngineType.CEFRIUM -> CefriumBrowserEngine(this)
+            EngineType.CEFRIUM -> CefriumBrowserEngine(this, route)
             EngineType.GECKO -> GeckoBrowserEngine(this, privateMode = true, contextId = contextIdFor(tab.mode))
         }
         engines[tab.id] = engine
         if (engine is CefriumBrowserEngine) {
+            engine.onProxyFailure = { error -> runOnUiThread {
+                val routeName = if (route == BrowserNetworkRoute.TOR) "Tor" else "1VPN"
+                status.text = "Nova · " + routeName + " connection unavailable"
+                Toast.makeText(this, routeName + " proxy failed (network error " + error + "). Direct fallback is disabled.", Toast.LENGTH_LONG).show()
+            } }
             engine.onExternalDownloadCompleted = { url, title, path -> saveCefriumDownload(url, title, path) }
             engine.onPageDataUsageChanged = { bytes, blocked -> runOnUiThread {
                 if (tab.id == tabManager.activeTabId && engines[tab.id] === engine) {
-                    val mode = if (engine.isOfflineMode()) "Offline copy" else "Cefrium"
+                    val mode = when {
+                        engine.isOfflineMode() -> "Offline copy"
+                        route == BrowserNetworkRoute.ONE_VPN -> "1VPN"
+                        route == BrowserNetworkRoute.TOR -> "Tor"
+                        else -> "Cefrium"
+                    }
                     status.text = "Nova · $mode · ${formatBytes(bytes)} received · $blocked Data Saver blocked"
                 }
             } }
@@ -265,7 +287,12 @@ class MainActivity : ComponentActivity() {
                 currentUrl = storedUrl
                 address.setText(if (isNovaHome) "" else url)
                 val engineName = if (engine is CefriumBrowserEngine && engine.isOfflineMode()) "Offline copy" else engineLabel(engine.type)
-                status.text = "Nova · ${tab.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · $engineName"
+                val routeLabel = when (route) {
+                    BrowserNetworkRoute.ONE_VPN -> "1VPN"
+                    BrowserNetworkRoute.TOR -> "Tor"
+                    BrowserNetworkRoute.DIRECT -> engineName
+                }
+                status.text = "Nova · " + tab.mode.name.lowercase().replaceFirstChar { it.uppercase() } + " · " + routeLabel
             }
             if (!isNovaHome && tabState.mode == TabMode.NORMAL &&
                 (url.startsWith("http://") || url.startsWith("https://"))) history.record(url, pageTitle, engine.type)
@@ -295,12 +322,41 @@ class MainActivity : ComponentActivity() {
         currentUrl = if (isHomeTab) NOVA_HOME_URL else selected.url
         activeWorkspace = selected.workspace
         address.setText(if (isHomeTab) "" else selected.url)
-        status.text = "Nova · ${selected.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · ${engineLabel(engine.type)}"
+        val routeLabel = when {
+            selected.mode == TabMode.GUEST -> "Tor"
+            selected.mode == TabMode.NORMAL && settings.read().oneVpnEnabled -> "1VPN"
+            else -> engineLabel(engine.type)
+        }
+        status.text = "Nova · " + selected.mode.name.lowercase().replaceFirstChar { it.uppercase() } + " · " + routeLabel
         updateTabCount(); persistTabs(); enforceLiveEngineBudget(id)
         if (isHomeTab) navigate(settings.read().homePage)
     }
 
     private fun createTab(mode: TabMode = TabMode.NORMAL, url: String = settings.read().homePage) {
+        if (mode == TabMode.GUEST && !TorProxyAvailability.isReady()) {
+            val orbotPackage = "org.torproject.android"
+            val launchOrbot = packageManager.getLaunchIntentForPackage(orbotPackage)
+            AlertDialog.Builder(this)
+                .setTitle("Tor is not connected")
+                .setMessage(if (launchOrbot != null) {
+                    "Guest mode is Tor-only. Start Orbot and wait until it reports Connected, then open Guest mode again."
+                } else {
+                    "Guest mode is Tor-only and requires Orbot. Install Orbot, connect it, then open Guest mode again."
+                })
+                .setPositiveButton(if (launchOrbot != null) "Open Orbot" else "Install Orbot") { _, _ ->
+                    if (launchOrbot != null) {
+                        runCatching { startActivity(launchOrbot) }
+                    } else {
+                        val storeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + orbotPackage))
+                        runCatching { startActivity(storeIntent) }.onFailure {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + orbotPackage)))
+                        }
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
         if (!tabManager.canCreate(mode)) {
             Toast.makeText(this, "You can keep up to ${BrowserTabManager.MAX_NORMAL_TABS} normal tabs. Close one before creating another.", Toast.LENGTH_LONG).show()
             return
@@ -1109,6 +1165,11 @@ class MainActivity : ComponentActivity() {
             setTextColor(Color.WHITE)
             isChecked = current.dataSaver
         }
+        val oneVpn = CheckBox(this).apply {
+            text = "Use 1VPN for regular browsing (Cefrium tabs)"
+            setTextColor(Color.WHITE)
+            isChecked = current.oneVpnEnabled
+        }
         val trackingProtection = CheckBox(this).apply {
             text = "Block ads and trackers (GeckoView + Cefrium EasyList)"
             setTextColor(Color.WHITE)
@@ -1140,7 +1201,7 @@ class MainActivity : ComponentActivity() {
             isChecked = current.secureDnsStrict
         }
         val privacyNote = TextView(this).apply {
-            text = "Tracker blocking uses GeckoView native protection and Cefrium EasyList/YouTube filters. GPC is exposed through the JavaScript API in Cefrium; a Sec-GPC HTTP header is not yet added to every request. Fingerprinting reduction in Cefrium is best-effort JavaScript entropy reduction, not GeckoView's native protection. DNS automatic mode allows system fallback; strict mode uses the custom HTTPS resolver and fails closed. This is not a VPN."
+            text = "1VPN routes regular tabs through its HTTPS proxy; it does not route Nova account sync or other app services. When enabled, regular tabs use Cefrium so the proxy is applied before navigation. Private tabs remain separate and are not routed by this setting. Guest mode is Tor-only and uses Orbot's local SOCKS5 connection through an isolated, in-memory Cefrium profile; Guest mode will not open until Orbot is connected. Both proxy routes fail closed, and WebRTC UDP that bypasses the proxy is disabled. Tracker blocking uses GeckoView native protection and Cefrium EasyList/YouTube filters. DNS automatic mode allows system fallback; strict mode uses the custom HTTPS resolver."
             setTextColor(Color.LTGRAY)
             textSize = 12f
             setPadding(0, dp(2), 0, dp(8))
@@ -1148,6 +1209,7 @@ class MainActivity : ComponentActivity() {
         box.addView(TextView(this).apply { text = "Homepage (use nova://home for Nova start page)"; setTextColor(Color.WHITE) })
         box.addView(home)
         box.addView(dataSaver)
+        box.addView(oneVpn)
         box.addView(trackingProtection)
         box.addView(globalPrivacyControl)
         box.addView(fingerprintingProtection)
@@ -1170,6 +1232,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val next = settings.update { it.copy(homePage = value,
                     dataSaver = dataSaver.isChecked,
+                    oneVpnEnabled = oneVpn.isChecked,
                     trackingProtection = trackingProtection.isChecked,
                     globalPrivacyControl = globalPrivacyControl.isChecked,
                     fingerprintingProtection = fingerprintingProtection.isChecked,
@@ -1180,12 +1243,14 @@ class MainActivity : ComponentActivity() {
                     current.globalPrivacyControl != next.globalPrivacyControl ||
                     current.fingerprintingProtection != next.fingerprintingProtection ||
                     current.secureDnsEnabled != next.secureDnsEnabled || current.secureDnsUrl != next.secureDnsUrl ||
-                    current.secureDnsStrict != next.secureDnsStrict
+                    current.secureDnsStrict != next.secureDnsStrict ||
+                    current.oneVpnEnabled != next.oneVpnEnabled
                 if (privacyChanged) restartLiveSessionsForPrivacyChange()
                 else if (currentUrl == NOVA_HOME_URL) navigate(value)
                 val savedMessage = when {
                     current.dataSaver != next.dataSaver && next.dataSaver -> "Data Saver enabled for Cefrium normal tabs"
                     current.dataSaver != next.dataSaver -> "Data Saver disabled"
+                    current.oneVpnEnabled != next.oneVpnEnabled -> if (next.oneVpnEnabled) "1VPN enabled for regular tabs" else "1VPN disabled"
                     current.secureDnsEnabled != next.secureDnsEnabled -> if (next.secureDnsEnabled) "Secure DNS enabled" else "Secure DNS disabled"
                     else -> "Settings saved"
                 }

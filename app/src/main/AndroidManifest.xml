@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <queries>
+        <package android:name="org.torproject.android" />
+    </queries>
     <uses-permission android:name="android.permission.INTERNET" />
     <application android:zygotePreloadName="com.nova.browser.NovaZygotePreload" tools:replace="android:zygotePreloadName" android:allowBackup="false" android:label="Nova" android:theme="@style/AppTheme" android:usesCleartextTraffic="false">
         <service
