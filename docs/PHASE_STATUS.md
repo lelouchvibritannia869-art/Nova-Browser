@@ -24,7 +24,7 @@ This document distinguishes source code from CI verification and physical-device
 - Pull requests are required for branches other than the active `rebuild/android-foundation` maintenance branch. That branch is protected against deletion/force-push and is excluded only from the PR-only rule so authorized maintenance commits can be pushed.
 - `main` retains its required status checks and conversation-resolution protection.
 - Secret scanning and push protection are enabled; private vulnerability reporting is enabled.
-- CodeQL default setup could not be enabled because the default `main` branch currently has no recognized source-language files. Configure code scanning after the implementation branch is merged or add a dedicated workflow.
+- A dedicated CodeQL workflow now scans Java/Kotlin on pushes and PRs to `main`, plus weekly. Default setup remains unavailable because `main` currently has no recognized source-language files. Rust is not covered by CodeQL.
 - Dependabot automated security updates remain disabled.
 
 ## Non-negotiable project constraints
