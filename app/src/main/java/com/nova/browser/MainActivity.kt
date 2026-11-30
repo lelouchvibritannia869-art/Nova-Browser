@@ -67,6 +67,7 @@ import com.nova.browser.engine.EngineSelectionPolicy
 import com.nova.browser.engine.EngineType
 import com.nova.browser.engine.EphemeralContextRegistry
 import com.nova.browser.engine.GeckoBrowserEngine
+import com.nova.browser.engine.PictureInPicturePolicy
 import com.nova.browser.engine.TabMode
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.FilePrompt
@@ -431,7 +432,12 @@ class MainActivity : ComponentActivity() {
                     (browser as? CefriumBrowserEngine)?.isOfflineMode() != true
                 setOnMenuItemClickListener { handoffCurrentPageToGecko(); true }
             }
-            menu.add("Picture in picture").setOnMenuItemClickListener { enterBrowserPictureInPicture(); true }
+            menu.add("Picture in picture").apply {
+                isEnabled = ::browser.isInitialized && PictureInPicturePolicy.canEnter(
+                    tabManager.active()?.mode, browser.isMediaPlaying()
+                )
+                setOnMenuItemClickListener { enterBrowserPictureInPicture(); true }
+            }
             menu.add("Reload").setOnMenuItemClickListener { browser.reload(); true }
             show()
         }
@@ -1356,8 +1362,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun enterBrowserPictureInPicture() {
-        if (!::browser.isInitialized || !browser.isMediaPlaying()) {
-            Toast.makeText(this, "Start playing a video before entering picture-in-picture", Toast.LENGTH_SHORT).show()
+        if (!::browser.isInitialized || !PictureInPicturePolicy.canEnter(
+                tabManager.active()?.mode, browser.isMediaPlaying()
+            )) {
+            val message = if (tabManager.active()?.mode != TabMode.NORMAL) {
+                "Picture-in-picture is disabled in Private and Guest tabs"
+            } else {
+                "Start playing a video before entering picture-in-picture"
+            }
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
             return
         }
         val params = PictureInPictureParams.Builder()
@@ -1369,7 +1382,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onUserLeaveHint() {
-        if (!isInPictureInPictureMode && ::browser.isInitialized && browser.isMediaPlaying()) {
+        if (!isInPictureInPictureMode && ::browser.isInitialized && PictureInPicturePolicy.canEnter(
+                tabManager.active()?.mode, browser.isMediaPlaying()
+            )) {
             enterBrowserPictureInPicture()
         }
         super.onUserLeaveHint()
@@ -1380,6 +1395,10 @@ class MainActivity : ComponentActivity() {
         newConfig: Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode && tabManager.active()?.mode != TabMode.NORMAL) {
+            finish()
+            return
+        }
         if (::browser.isInitialized) browser.onPictureInPictureModeChanged(isInPictureInPictureMode)
         if (::browserChrome.isInitialized) {
             browserChrome.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE

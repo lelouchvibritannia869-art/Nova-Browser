@@ -6,6 +6,11 @@ import android.view.View
 enum class EngineType { CEFRIUM, GECKO }
 enum class TabMode { NORMAL, PRIVATE, GUEST }
 
+object PictureInPicturePolicy {
+    fun canEnter(mode: TabMode?, mediaPlaying: Boolean): Boolean =
+        mode == TabMode.NORMAL && mediaPlaying
+}
+
 data class NavigationRecord(
     val url: String,
     val title: String,

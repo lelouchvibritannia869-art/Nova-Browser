@@ -83,6 +83,23 @@ class BrowserSyncSnapshotCodecInstrumentedTest {
     }
 
     @Test
+    fun keepsLegacyCredentialBookmarkOnDiskWhenVisibleBookmarksChange() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("nova_bookmarks", Context.MODE_PRIVATE)
+        val legacy = JSONObject().put("id", "legacy").put("url", "https://user:pass@example.com/old")
+            .put("title", "Legacy bookmark")
+        prefs.edit().clear().putString("items", JSONArray().put(legacy).toString()).commit()
+
+        val repository = BookmarkRepository(context)
+        assertTrue(repository.all().isEmpty())
+        repository.add("https://safe.example/new", "Safe bookmark")
+
+        val persisted = JSONArray(prefs.getString("items", "[]"))
+        assertEquals(2, persisted.length())
+        assertTrue(persisted.toString().contains("https://user:pass@example.com/old"))
+    }
+
+    @Test
     fun importsAndReadsBackInternationalBookmarkWithEncodedPathCharacters() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.getSharedPreferences("nova_bookmarks", Context.MODE_PRIVATE).edit().clear().commit()
