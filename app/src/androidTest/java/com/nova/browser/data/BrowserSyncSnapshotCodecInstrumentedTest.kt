@@ -1,0 +1,68 @@
+package com.nova.browser.data
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertThrows
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class BrowserSyncSnapshotCodecInstrumentedTest {
+    private fun codec() = BrowserSyncSnapshotCodec(
+        ApplicationProvider.getApplicationContext<Context>()
+    )
+
+    @Test
+    fun acceptsHttpHistoryBookmarksAndNovaHomeTabs() {
+        val snapshot = JSONObject()
+            .put("version", 1)
+            .put("bookmarks", JSONArray().put(JSONObject().put("url", "https://example.com/bookmark")))
+            .put("history", JSONArray().put(JSONObject().put("url", "http://example.com/history")))
+            .put("tabs", JSONArray().put(JSONObject().put("url", "nova://home")))
+            .toString()
+        codec().validateBrowserSnapshot(snapshot)
+    }
+
+    @Test
+    fun rejectsUnsafeBookmarkAndTabSchemes() {
+        val bookmark = JSONObject().put("version", 1)
+            .put("bookmarks", JSONArray().put(JSONObject().put("url", "javascript:alert(1)")))
+            .toString()
+        assertThrows(IllegalArgumentException::class.java) { codec().validateBrowserSnapshot(bookmark) }
+
+        val tab = JSONObject().put("version", 1)
+            .put("tabs", JSONArray().put(JSONObject().put("url", "file:///data/data/private")))
+            .toString()
+        assertThrows(IllegalArgumentException::class.java) { codec().validateBrowserSnapshot(tab) }
+    }
+
+    @Test
+    fun rejectsSnapshotsOverTabLimit() {
+        val tabs = JSONArray()
+        repeat(51) { tabs.put(JSONObject().put("url", "https://example.com/$it")) }
+        val snapshot = JSONObject().put("version", 1).put("tabs", tabs).toString()
+        assertThrows(IllegalArgumentException::class.java) { codec().validateBrowserSnapshot(snapshot) }
+    }
+
+    @Test
+    fun validatesVaultOriginsAndCredentialBounds() {
+        val valid = JSONObject().put("version", 1)
+            .put("credentials", JSONArray().put(JSONObject()
+                .put("origin", "https://example.com")
+                .put("username", "nova-user")
+                .put("password", "test-only-password")))
+            .toString()
+        codec().validateVaultSnapshot(valid)
+
+        val unsafe = JSONObject().put("version", 1)
+            .put("credentials", JSONArray().put(JSONObject()
+                .put("origin", "javascript:alert(1)")
+                .put("username", "nova-user")
+                .put("password", "test-only-password")))
+            .toString()
+        assertThrows(IllegalArgumentException::class.java) { codec().validateVaultSnapshot(unsafe) }
+    }
+}
