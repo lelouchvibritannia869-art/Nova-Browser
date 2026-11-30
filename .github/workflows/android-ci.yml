@@ -61,8 +61,23 @@ jobs:
           script: gradle --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nova.browser.data.OfflineSnapshotRepositoryInstrumentedTest,com.nova.browser.data.BrowserSyncSnapshotCodecInstrumentedTest
       - name: Build ABI-split debug APKs
         run: gradle --no-daemon :app:assembleDebug
-      - name: Report arm64 APK size
+      - name: Report arm64 debug APK size
         run: du -h app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+      - name: Build ABI-split release APKs
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Enforce 250 MiB per-APK size budget
+        shell: bash
+        run: |
+          set -euo pipefail
+          max_bytes=$((250 * 1024 * 1024))
+          mapfile -t apks < <(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print | sort)
+          if (( ${#apks[@]} == 0 )); then echo "::error::No release APKs were produced."; exit 1; fi
+          for apk in "${apks[@]}"; do
+            size_bytes="$(stat -c '%s' "$apk")"
+            size_mib="$(awk -v n="$size_bytes" 'BEGIN { printf "%.2f", n / 1048576 }')"
+            echo "$apk: $size_mib MiB ($size_bytes bytes)"
+            if (( size_bytes > max_bytes )); then echo "::error::$apk exceeds the 250 MiB APK limit."; exit 1; fi
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: nova-debug-apk-arm64
