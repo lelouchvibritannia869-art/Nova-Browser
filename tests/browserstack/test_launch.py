@@ -13,8 +13,8 @@ class NovaAndroidSmokeTest(unittest.TestCase):
         options = UiAutomator2Options()
         options.set_capability("platformName", "Android")
         options.set_capability("appium:automationName", "UiAutomator2")
-        options.set_capability("appium:deviceName", os.getenv("BROWSERSTACK_DEVICE", "Google Pixel 8"))
-        options.set_capability("appium:platformVersion", os.getenv("BROWSERSTACK_OS_VERSION", "14.0"))
+        options.set_capability("appium:deviceName", os.getenv("BROWSERSTACK_DEVICE", "Realme Narzo 80 Lite"))
+        options.set_capability("appium:platformVersion", os.getenv("BROWSERSTACK_OS_VERSION", "16.0"))
         options.set_capability("appium:app", os.environ["BROWSERSTACK_APP_URL"])
         options.set_capability("appium:appPackage", "com.nova.browser.debug")
         options.set_capability("appium:appActivity", "com.nova.browser.MainActivity")
@@ -38,9 +38,7 @@ class NovaAndroidSmokeTest(unittest.TestCase):
 
     def test_browser_launches_with_address_bar(self):
         address_bar = WebDriverWait(self.driver, 45).until(
-            lambda driver: driver.find_element(
-                AppiumBy.CLASS_NAME, "android.widget.AutoCompleteTextView"
-            )
+            lambda driver: driver.find_element(AppiumBy.CLASS_NAME, "android.widget.AutoCompleteTextView")
         )
         self.assertTrue(address_bar.is_displayed())
         self.assertEqual("Search or enter address", address_bar.get_attribute("hint"))
