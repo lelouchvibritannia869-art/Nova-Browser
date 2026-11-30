@@ -78,6 +78,7 @@ class CefriumBrowserEngine(
     @Volatile private var mediaPlaying = false
     @Volatile private var safeGetNavigation = true
     private val completedDownloadIds = ConcurrentHashMap.newKeySet<Int>()
+    private val blockedDownloadIds = ConcurrentHashMap.newKeySet<Int>()
 
     private val mediaPoll = object : Runnable {
         override fun run() {
@@ -298,6 +299,11 @@ class CefriumBrowserEngine(
                 item: CefriumBrowser.DownloadItem,
                 callback: CefriumBrowser.BeforeDownloadCallback
             ) {
+                if (!BrowserNetworkActionPolicy.canUseCefriumDownload(networkRoute)) {
+                    blockedDownloadIds.add(item.id)
+                    callback.cancel()
+                    return
+                }
                 val base = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: activity.filesDir
                 val directory = File(base, "Nova").apply { mkdirs() }
                 val suggested = item.suggestedName.orEmpty().ifBlank { "nova-download" }
@@ -309,7 +315,10 @@ class CefriumBrowserEngine(
                     val path = item.fullPath
                     if (!path.isNullOrBlank()) onExternalDownloadCompleted?.invoke(item.url.orEmpty(), item.suggestedName.orEmpty(), path)
                     else onDownloadFailed?.invoke(item.url.orEmpty())
-                } else if (item.isInterrupted || item.isCanceled) onDownloadFailed?.invoke(item.url.orEmpty())
+                } else if (item.isInterrupted || item.isCanceled) {
+                    val reason = if (blockedDownloadIds.remove(item.id)) "Guest downloads are disabled" else item.url.orEmpty()
+                    onDownloadFailed?.invoke(reason)
+                }
             }
         })
     }
@@ -330,17 +339,12 @@ class CefriumBrowserEngine(
                     "Cefrium could not disable WebRTC paths that bypass the 1VPN proxy"
                 }
                 profile.setProxyErrorListener { _, _, error, mainFrame ->
-                    if (mainFrame) handler.post { onProxyFailure?.invoke(error) }
-                }
-                // 1VPN updates its free nodes independently of app releases.
-                // Keep the official fallback active while refreshing in the background.
-                OneVpnProxyProvider.refreshHosts { host ->
-                    handler.post {
-                        if (!closed && networkRoute == BrowserNetworkRoute.ONE_VPN && host != activeVpnHost) {
-                            if (profile.setProxy("https://$host:443")) activeVpnHost = host
-                        }
+                    if (mainFrame) handler.post {
+                        if (!closed) onProxyFailure?.invoke(error)
+                        refreshOneVpnProxyProfile()
                     }
                 }
+                refreshOneVpnProxyProfile()
             }
             BrowserNetworkRoute.TOR -> {
                 check(profile.setProxy("socks5://${TorProxyAvailability.SOCKS_HOST}:${TorProxyAvailability.SOCKS_PORT}")) {
@@ -350,7 +354,38 @@ class CefriumBrowserEngine(
                     "Cefrium could not disable WebRTC paths that bypass Tor"
                 }
                 profile.setProxyErrorListener { _, _, error, mainFrame ->
-                    if (mainFrame) handler.post { onProxyFailure?.invoke(error) }
+                    if (mainFrame) handler.post { if (!closed) onProxyFailure?.invoke(error) }
+                }
+            }
+        }
+    }
+
+    private fun refreshOneVpnProxyProfile() {
+        if (networkRoute != BrowserNetworkRoute.ONE_VPN) return
+        OneVpnProxyProvider.refreshHosts { hosts ->
+            handler.post {
+                // The profile is shared beyond this surface. Apply the update even if
+                // the engine that started discovery was closed in the meantime.
+                val currentHost = activeVpnHost
+                val orderedHosts = hosts.filterNot { it.equals(currentHost, true) } +
+                    hosts.filter { it.equals(currentHost, true) }
+                var appliedHost: String? = null
+                for (host in orderedHosts) {
+                    if (runCatching { profile.setProxy("https://$host:443") }.getOrDefault(false)) {
+                        appliedHost = host
+                        break
+                    }
+                }
+                if (appliedHost != null) {
+                    activeVpnHost = appliedHost
+                    OneVpnProxyProvider.markActiveHost(appliedHost, hosts)
+                } else {
+                    // No refreshed host was accepted. Never leave a removed node trusted
+                    // and never clear the proxy to fall back to a direct connection.
+                    runCatching { profile.setProxy("socks5://127.0.0.1:9") }
+                    activeVpnHost = null
+                    OneVpnProxyProvider.markActiveHost(null, emptyList())
+                    if (!closed) onProxyFailure?.invoke(-1)
                 }
             }
         }
@@ -519,6 +554,7 @@ class CefriumBrowserEngine(
         handler.removeCallbacksAndMessages(null)
         mediaPlaying = false
         runCatching { onMediaPlaybackChanged?.invoke(false) }
+        blockedDownloadIds.clear()
         if (!browser.isClosed()) browser.close()
         closed = true
     }

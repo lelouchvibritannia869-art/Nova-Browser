@@ -43,6 +43,7 @@ import androidx.appcompat.widget.PopupMenu
 import com.nova.browser.data.Bookmark
 import com.nova.browser.data.BookmarkRepository
 import com.nova.browser.data.BrowserSettingsRepository
+import com.nova.browser.data.BrowserSettings
 import com.nova.browser.data.DownloadRecord
 import com.nova.browser.data.DownloadRepository
 import com.nova.browser.data.DownloadCancelResult
@@ -61,6 +62,7 @@ import com.nova.browser.engine.BrowserTabManager
 import com.nova.browser.engine.BrowserEngine
 import com.nova.browser.engine.CefriumBrowserEngine
 import com.nova.browser.engine.BrowserNetworkRoute
+import com.nova.browser.engine.BrowserNetworkActionPolicy
 import com.nova.browser.engine.BrowserNetworkRoutingPolicy
 import com.nova.browser.engine.TorProxyAvailability
 import com.nova.browser.engine.EngineSelectionPolicy
@@ -105,6 +107,8 @@ class MainActivity : ComponentActivity() {
     private var pendingFilePrompt: FilePrompt? = null
     private var pendingFileResult: GeckoResult<PromptResponse>? = null
     private val downloadExecutor = Executors.newSingleThreadExecutor()
+    private val torProbeExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var guestTorProbeInFlight = false
     private val accountExecutor = Executors.newSingleThreadExecutor()
     private var desktopMode = false
     private var activeWorkspace = "Default"
@@ -221,9 +225,11 @@ class MainActivity : ComponentActivity() {
         engines[tab.id] = engine
         if (engine is CefriumBrowserEngine) {
             engine.onProxyFailure = { error -> runOnUiThread {
-                val routeName = if (route == BrowserNetworkRoute.TOR) "Tor" else "1VPN"
-                status.text = "Nova · " + routeName + " connection unavailable"
-                Toast.makeText(this, routeName + " proxy failed (network error " + error + "). Direct fallback is disabled.", Toast.LENGTH_LONG).show()
+                if (tab.id == tabManager.activeTabId) {
+                    val routeName = if (route == BrowserNetworkRoute.TOR) "Tor" else "1VPN"
+                    status.text = "Nova · " + routeName + " connection unavailable"
+                    Toast.makeText(this, routeName + " proxy failed (network error " + error + "). Direct fallback is disabled.", Toast.LENGTH_LONG).show()
+                }
             } }
             engine.onExternalDownloadCompleted = { url, title, path -> saveCefriumDownload(url, title, path) }
             engine.onPageDataUsageChanged = { bytes, blocked -> runOnUiThread {
@@ -333,30 +339,49 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun createTab(mode: TabMode = TabMode.NORMAL, url: String = settings.read().homePage) {
-        if (mode == TabMode.GUEST && !TorProxyAvailability.isReady()) {
-            val orbotPackage = "org.torproject.android"
-            val launchOrbot = packageManager.getLaunchIntentForPackage(orbotPackage)
-            AlertDialog.Builder(this)
-                .setTitle("Tor is not connected")
-                .setMessage(if (launchOrbot != null) {
-                    "Guest mode is Tor-only. Start Orbot and wait until it reports Connected, then open Guest mode again."
-                } else {
-                    "Guest mode is Tor-only and requires Orbot. Install Orbot, connect it, then open Guest mode again."
-                })
-                .setPositiveButton(if (launchOrbot != null) "Open Orbot" else "Install Orbot") { _, _ ->
-                    if (launchOrbot != null) {
-                        runCatching { startActivity(launchOrbot) }
-                    } else {
-                        val storeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + orbotPackage))
-                        runCatching { startActivity(storeIntent) }.onFailure {
-                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + orbotPackage)))
-                        }
-                    }
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
+        if (mode != TabMode.GUEST) {
+            createTabAfterTorCheck(mode, url)
             return
         }
+        if (guestTorProbeInFlight) {
+            Toast.makeText(this, "Checking Tor connection…", Toast.LENGTH_SHORT).show()
+            return
+        }
+        guestTorProbeInFlight = true
+        torProbeExecutor.execute {
+            val ready = TorProxyAvailability.isReady(applicationContext)
+            runOnUiThread {
+                guestTorProbeInFlight = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (ready) createTabAfterTorCheck(mode, url) else showTorNotReadyDialog()
+            }
+        }
+    }
+
+    private fun showTorNotReadyDialog() {
+        val launchOrbot = packageManager.getLaunchIntentForPackage(TorProxyAvailability.ORBOT_PACKAGE)
+        AlertDialog.Builder(this)
+            .setTitle("Tor is not connected")
+            .setMessage(if (launchOrbot != null) {
+                "Guest mode is Tor-only. Start the official Orbot app, wait until it is Connected, then open Guest mode again. Nova also verifies the Tor exit before opening the Guest session."
+            } else {
+                "Guest mode is Tor-only and requires the official Orbot app. Install Orbot, connect it, then open Guest mode again."
+            })
+            .setPositiveButton(if (launchOrbot != null) "Open Orbot" else "Install Orbot") { _, _ ->
+                if (launchOrbot != null) {
+                    runCatching { startActivity(launchOrbot) }
+                } else {
+                    val storeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + TorProxyAvailability.ORBOT_PACKAGE))
+                    runCatching { startActivity(storeIntent) }.onFailure {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + TorProxyAvailability.ORBOT_PACKAGE)))
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun createTabAfterTorCheck(mode: TabMode, url: String) {
         if (!tabManager.canCreate(mode)) {
             Toast.makeText(this, "You can keep up to ${BrowserTabManager.MAX_NORMAL_TABS} normal tabs. Close one before creating another.", Toast.LENGTH_LONG).show()
             return
@@ -370,17 +395,18 @@ class MainActivity : ComponentActivity() {
         selectTab(tab.id)
     }
 
-    /** Keep at most two live engines; Cefrium's Chromium process tree is memory-intensive. */
+    /** Keep at most two live engines, but never evict the last Guest engine while Guest tabs remain. */
     private fun enforceLiveEngineBudget(activeId: String) {
         while (engines.size > MAX_LIVE_ENGINES) {
-            val candidate = engines.keys.filter { it != activeId }
+            val keepGuestEngineId = engines.keys
+                .filter { tabManager.find(it)?.mode == TabMode.GUEST }
+                .maxByOrNull { id -> tabManager.find(id)?.lastAccessedAt ?: Long.MIN_VALUE }
+            val candidate = engines.keys.filter { it != activeId && it != keepGuestEngineId }
                 .minByOrNull { id -> tabManager.find(id)?.lastAccessedAt ?: Long.MIN_VALUE } ?: break
             val old = engines[candidate] ?: continue
             runCatching { old.setActive(false) }
-            if (runCatching { old.close() }.isSuccess) {
-                engines.remove(candidate, old)
-            } else {
-                // Keep an evicted background engine inactive if native close failed.
+            if (runCatching { old.close() }.isSuccess) { if (engines[candidate] === old) engines.remove(candidate) }
+            else {
                 Toast.makeText(this, "Nova kept this tab's engine alive because it did not close cleanly", Toast.LENGTH_LONG).show()
                 break
             }
@@ -389,16 +415,31 @@ class MainActivity : ComponentActivity() {
 
     private fun closeTab(id: String) {
         val closingMode = tabManager.find(id)?.mode ?: TabMode.NORMAL
+        val nextGuest = if (closingMode == TabMode.GUEST) {
+            tabManager.all().filter { it.id != id && it.mode == TabMode.GUEST }.maxByOrNull { it.lastAccessedAt }
+        } else null
+        val hasOtherLiveGuestEngine = engines.keys.any { it != id && tabManager.find(it)?.mode == TabMode.GUEST }
+        val guestKeeper = if (nextGuest != null && !hasOtherLiveGuestEngine) {
+            runCatching { createEngine(nextGuest, load = true) }.getOrElse {
+                Toast.makeText(this, "Nova could not preserve the Guest session safely. The tab was kept open.", Toast.LENGTH_LONG).show()
+                return
+            }
+        } else null
         val engine = engines[id]
         if (engine != null) {
             val wasActive = tabManager.activeTabId == id
             runCatching { engine.setActive(false) }
             if (runCatching { engine.close() }.isFailure) {
+                guestKeeper?.let { keeper ->
+                    if (runCatching { keeper.close() }.isSuccess) {
+                        nextGuest?.id?.let { keeperTabId -> if (engines[keeperTabId] === keeper) engines.remove(keeperTabId) }
+                    }
+                }
                 runCatching { engine.setActive(wasActive) }
                 Toast.makeText(this, "The browser engine could not close safely. The tab was kept; try closing it again.", Toast.LENGTH_LONG).show()
                 return
             }
-            engines.remove(id, engine)
+            if (engines[id] === engine) engines.remove(id)
         }
         val next = tabManager.close(id)
         EphemeralContextRegistry.unregisterTab(this, closingMode)
@@ -433,7 +474,11 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this@MainActivity, if (desktopMode) "Desktop site enabled" else "Mobile site enabled", Toast.LENGTH_SHORT).show(); true
             }
             menu.add("Share page").setOnMenuItemClickListener { shareCurrentPage(); true }
-            menu.add("Download current page").setOnMenuItemClickListener { downloadCurrentPage(); true }
+            menu.add("Download current page").apply {
+                val activeMode = tabManager.active()?.mode ?: TabMode.NORMAL
+                isEnabled = BrowserNetworkActionPolicy.canUseAndroidDownload(activeMode, settings.read().oneVpnEnabled)
+                setOnMenuItemClickListener { downloadCurrentPage(); true }
+            }
             menu.add("Save page offline").apply {
                 isEnabled = browser is CefriumBrowserEngine && tabManager.active()?.mode == TabMode.NORMAL &&
                     (currentUrl.startsWith("https://") || currentUrl.startsWith("http://"))
@@ -456,7 +501,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
             menu.add("Open current page in Gecko (GET only)").apply {
-                isEnabled = browser.canSafelyHandoffCurrentPage() && browser.type == EngineType.CEFRIUM &&
+                val activeMode = tabManager.active()?.mode ?: TabMode.NORMAL
+                isEnabled = BrowserNetworkActionPolicy.canHandoffToGecko(activeMode, settings.read().oneVpnEnabled) &&
+                    browser.canSafelyHandoffCurrentPage() && browser.type == EngineType.CEFRIUM &&
                     (browser as? CefriumBrowserEngine)?.isOfflineMode() != true
                 setOnMenuItemClickListener { handoffCurrentPageToGecko(); true }
             }
@@ -534,9 +581,10 @@ class MainActivity : ComponentActivity() {
 
     private fun handoffCurrentPageToGecko() {
         val active = tabManager.active() ?: return
-        if (active.mode != TabMode.NORMAL || browser.type != EngineType.CEFRIUM ||
-            !browser.canSafelyHandoffCurrentPage()) {
-            Toast.makeText(this, "This page cannot be safely handed off. Only GET navigation is supported.", Toast.LENGTH_LONG).show()
+        if (!BrowserNetworkActionPolicy.canHandoffToGecko(active.mode, settings.read().oneVpnEnabled) ||
+            browser.type != EngineType.CEFRIUM || !browser.canSafelyHandoffCurrentPage()) {
+            val message = if (settings.read().oneVpnEnabled) "Engine handoff is disabled while 1VPN is enabled so navigation cannot bypass the browser proxy." else "This page cannot be safely handed off. Only GET navigation is supported."
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             return
         }
         val url = currentUrl
@@ -865,10 +913,10 @@ class MainActivity : ComponentActivity() {
         DownloadManager.STATUS_FAILED -> "Failed (reason ${progress.reason})"
         else -> "Status unavailable"
     }
-    private fun formatBytes(value: Long): String = when {
-        value < 1024 -> "$value B"
-        value < 1024 * 1024 -> "%.1f KB".format(value / 1024.0)
-        else -> "%.1f MB".format(value / (1024.0 * 1024.0))
+    private fun formatBytes(value: Long): String = if (value < 1024L * 1024L * 1024L) {
+        "%.2f MB".format(value / (1024.0 * 1024.0))
+    } else {
+        "%.2f GB".format(value / (1024.0 * 1024.0 * 1024.0))
     }
     private fun openDownload(record: DownloadRecord) {
         val uri = downloads.resolveContentUri(record)
@@ -1245,8 +1293,9 @@ class MainActivity : ComponentActivity() {
                     current.secureDnsEnabled != next.secureDnsEnabled || current.secureDnsUrl != next.secureDnsUrl ||
                     current.secureDnsStrict != next.secureDnsStrict ||
                     current.oneVpnEnabled != next.oneVpnEnabled
-                if (privacyChanged) restartLiveSessionsForPrivacyChange()
-                else if (currentUrl == NOVA_HOME_URL) navigate(value)
+                if (privacyChanged) {
+                    if (!restartLiveSessionsForPrivacyChange(current)) return@setPositiveButton
+                } else if (currentUrl == NOVA_HOME_URL) navigate(value)
                 val savedMessage = when {
                     current.dataSaver != next.dataSaver && next.dataSaver -> "Data Saver enabled for Cefrium normal tabs"
                     current.dataSaver != next.dataSaver -> "Data Saver disabled"
@@ -1254,28 +1303,36 @@ class MainActivity : ComponentActivity() {
                     current.secureDnsEnabled != next.secureDnsEnabled -> if (next.secureDnsEnabled) "Secure DNS enabled" else "Secure DNS disabled"
                     else -> "Settings saved"
                 }
-                Toast.makeText(this, savedMessage, Toast.LENGTH_SHORT).show()
+                val guestSessionsOpen = tabManager.all().any { it.mode == TabMode.GUEST }
+                val finalMessage = if (privacyChanged && guestSessionsOpen) "$savedMessage. Existing Guest sessions keep their current in-memory privacy settings until closed." else savedMessage
+                Toast.makeText(this, finalMessage, if (guestSessionsOpen && privacyChanged) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
             }
         }.setNegativeButton("Cancel", null).show()
     }
 
-    private fun restartLiveSessionsForPrivacyChange() {
-        val activeId = tabManager.activeTabId ?: return
+    private fun restartLiveSessionsForPrivacyChange(previousSettings: BrowserSettings): Boolean {
+        val activeId = tabManager.activeTabId ?: return true
         val failed = mutableListOf<String>()
         engines.entries.toList().forEach { (id, engine) ->
+            if (tabManager.find(id)?.mode == TabMode.GUEST) return@forEach
             runCatching { engine.setActive(false) }
-            if (runCatching { engine.close() }.isSuccess) engines.remove(id, engine) else {
+            if (runCatching { engine.close() }.isSuccess) {
+                if (engines[id] === engine) engines.remove(id)
+            } else {
                 failed += id
                 if (id == activeId) runCatching { engine.setActive(true) }
             }
         }
-        if (activeId in failed) {
-            Toast.makeText(this, "Privacy settings were saved, but the active engine could not restart safely. Close and reopen this tab to apply them.", Toast.LENGTH_LONG).show()
-            return
+        if (failed.isNotEmpty()) {
+            settings.update { previousSettings }
+            browserContainer.removeAllViews()
+            selectTab(activeId)
+            Toast.makeText(this, "Settings were rolled back because an engine could not close safely. Existing Guest sessions were kept in memory.", Toast.LENGTH_LONG).show()
+            return false
         }
         browserContainer.removeAllViews()
         selectTab(activeId)
-        if (failed.isNotEmpty()) Toast.makeText(this, "Some background tabs could not restart and were kept open", Toast.LENGTH_LONG).show()
+        return true
     }
     private fun chooseSearchProvider() {
         val providers = SearchProvider.values()
@@ -1298,8 +1355,14 @@ class MainActivity : ComponentActivity() {
             .onFailure { Toast.makeText(this, "No app is available to share this page", Toast.LENGTH_SHORT).show() }
     }
     private fun downloadCurrentPage() {
-        if (tabManager.active()?.mode != TabMode.NORMAL) {
-            Toast.makeText(this, "Downloads are disabled in Private and Guest tabs", Toast.LENGTH_LONG).show()
+        val activeMode = tabManager.active()?.mode ?: TabMode.NORMAL
+        if (!BrowserNetworkActionPolicy.canUseAndroidDownload(activeMode, settings.read().oneVpnEnabled)) {
+            val message = when {
+                activeMode != TabMode.NORMAL -> "Downloads are disabled in Private and Guest tabs"
+                settings.read().oneVpnEnabled -> "This Android download path bypasses the 1VPN browser proxy. Use the page's Cefrium download action or turn 1VPN off."
+                else -> "Downloads are unavailable in this tab"
+            }
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             return
         }
         if (currentUrl == NOVA_HOME_URL) {
@@ -1403,6 +1466,7 @@ class MainActivity : ComponentActivity() {
         EphemeralContextRegistry.releaseOwner(this)
         downloadExecutor.shutdown()
         accountExecutor.shutdown()
+        torProbeExecutor.shutdownNow()
         super.onDestroy()
     }
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

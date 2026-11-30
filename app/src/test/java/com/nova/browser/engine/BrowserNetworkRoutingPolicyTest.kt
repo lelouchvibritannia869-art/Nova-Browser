@@ -30,3 +30,28 @@ class BrowserNetworkRoutingPolicyTest {
         assertEquals(BrowserNetworkPlan(EngineType.GECKO, BrowserNetworkRoute.DIRECT), normal)
     }
 }
+
+
+class BrowserNetworkActionPolicyTest {
+    @Test
+    fun androidDownloadCannotBypassOneVpnOrPrivateGuestIsolation() {
+        assertEquals(true, BrowserNetworkActionPolicy.canUseAndroidDownload(TabMode.NORMAL, oneVpnEnabled = false))
+        assertEquals(false, BrowserNetworkActionPolicy.canUseAndroidDownload(TabMode.NORMAL, oneVpnEnabled = true))
+        assertEquals(false, BrowserNetworkActionPolicy.canUseAndroidDownload(TabMode.PRIVATE, oneVpnEnabled = false))
+        assertEquals(false, BrowserNetworkActionPolicy.canUseAndroidDownload(TabMode.GUEST, oneVpnEnabled = false))
+    }
+
+    @Test
+    fun guestCefriumDownloadsAreBlockedButOneVpnBrowserDownloadsStayProxied() {
+        assertEquals(false, BrowserNetworkActionPolicy.canUseCefriumDownload(BrowserNetworkRoute.TOR))
+        assertEquals(true, BrowserNetworkActionPolicy.canUseCefriumDownload(BrowserNetworkRoute.ONE_VPN))
+        assertEquals(true, BrowserNetworkActionPolicy.canUseCefriumDownload(BrowserNetworkRoute.DIRECT))
+    }
+
+    @Test
+    fun geckoHandoffCannotBypassOneVpn() {
+        assertEquals(true, BrowserNetworkActionPolicy.canHandoffToGecko(TabMode.NORMAL, oneVpnEnabled = false))
+        assertEquals(false, BrowserNetworkActionPolicy.canHandoffToGecko(TabMode.NORMAL, oneVpnEnabled = true))
+        assertEquals(false, BrowserNetworkActionPolicy.canHandoffToGecko(TabMode.GUEST, oneVpnEnabled = false))
+    }
+}

@@ -33,3 +33,16 @@ object BrowserNetworkRoutingPolicy {
         )
     }
 }
+
+
+/** Prevent actions that would escape a browser-scoped proxy or persist Guest data. */
+object BrowserNetworkActionPolicy {
+    fun canUseAndroidDownload(mode: TabMode, oneVpnEnabled: Boolean): Boolean =
+        mode == TabMode.NORMAL && !oneVpnEnabled
+
+    fun canUseCefriumDownload(route: BrowserNetworkRoute): Boolean =
+        route != BrowserNetworkRoute.TOR
+
+    fun canHandoffToGecko(mode: TabMode, oneVpnEnabled: Boolean): Boolean =
+        mode == TabMode.NORMAL && !oneVpnEnabled
+}
