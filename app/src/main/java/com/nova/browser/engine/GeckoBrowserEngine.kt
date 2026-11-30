@@ -22,6 +22,9 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
             if (browserSettings.secureDnsEnabled) GeckoRuntimeSettings.TRR_MODE_FIRST
             else GeckoRuntimeSettings.TRR_MODE_OFF
         )
+        runtime.settings.setGlobalPrivacyControl(browserSettings.globalPrivacyControl)
+        runtime.settings.setFingerprintingProtection(browserSettings.fingerprintingProtection)
+        runtime.settings.setFingerprintingProtectionPrivateBrowsing(true)
     }
     private val sessionSettings = GeckoSessionSettings.Builder().apply {
         usePrivateMode(privateMode)

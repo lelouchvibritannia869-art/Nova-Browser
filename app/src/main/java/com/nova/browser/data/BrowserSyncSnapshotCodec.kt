@@ -41,7 +41,9 @@ class BrowserSyncSnapshotCodec(context: Context) {
                 .put("searchProvider", current.searchProvider.name).put("darkMode", current.darkMode)
                 .put("dataSaver", current.dataSaver).put("trackingProtection", current.trackingProtection)
                 .put("clearCookiesOnExit", current.clearCookiesOnExit)
-                .put("secureDnsEnabled", current.secureDnsEnabled).put("secureDnsUrl", current.secureDnsUrl)).toString()
+                .put("secureDnsEnabled", current.secureDnsEnabled).put("secureDnsUrl", current.secureDnsUrl)
+                .put("globalPrivacyControl", current.globalPrivacyControl)
+                .put("fingerprintingProtection", current.fingerprintingProtection)).toString()
     }
 
     fun exportVaultSnapshot(): String {
@@ -128,7 +130,9 @@ class BrowserSyncSnapshotCodec(context: Context) {
             darkMode = prefs.optBoolean("darkMode", true), dataSaver = prefs.optBoolean("dataSaver", false),
             trackingProtection = prefs.optBoolean("trackingProtection", true), clearCookiesOnExit = prefs.optBoolean("clearCookiesOnExit", false),
             secureDnsEnabled = prefs.optBoolean("secureDnsEnabled", false),
-            secureDnsUrl = prefs.optString("secureDnsUrl", DEFAULT_SECURE_DNS_URL).takeIf { isHttps(it) } ?: DEFAULT_SECURE_DNS_URL)
+            secureDnsUrl = prefs.optString("secureDnsUrl", DEFAULT_SECURE_DNS_URL).takeIf { isHttps(it) } ?: DEFAULT_SECURE_DNS_URL,
+            globalPrivacyControl = prefs.optBoolean("globalPrivacyControl", true),
+            fingerprintingProtection = prefs.optBoolean("fingerprintingProtection", false))
         bookmarks.replaceAll(bookmarkItems)
         history.replaceAll(historyItems)
         settings.update { nextSettings }

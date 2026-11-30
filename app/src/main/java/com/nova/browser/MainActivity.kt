@@ -888,6 +888,16 @@ class MainActivity : ComponentActivity() {
             setTextColor(Color.WHITE)
             isChecked = current.trackingProtection
         }
+        val globalPrivacyControl = CheckBox(this).apply {
+            text = "Send Global Privacy Control signal"
+            setTextColor(Color.WHITE)
+            isChecked = current.globalPrivacyControl
+        }
+        val fingerprintingProtection = CheckBox(this).apply {
+            text = "Block known fingerprinting techniques"
+            setTextColor(Color.WHITE)
+            isChecked = current.fingerprintingProtection
+        }
         val secureDns = CheckBox(this).apply {
             text = "Use secure DNS (DNS-over-HTTPS)"
             setTextColor(Color.WHITE)
@@ -899,7 +909,7 @@ class MainActivity : ComponentActivity() {
             setSingleLine(true)
         }
         val privacyNote = TextView(this).apply {
-            text = "Tracker protection uses GeckoView's native lists (not a full ad blocker). Secure DNS sends DNS lookups to the selected HTTPS resolver first, with system DNS fallback if it fails. It is not a VPN."
+            text = "Uses GeckoView native tracker/fingerprinting protection and the Global Privacy Control signal. Secure DNS uses the selected HTTPS resolver first, with system DNS fallback if it fails. This is not a full ad blocker or VPN."
             setTextColor(Color.LTGRAY)
             textSize = 12f
             setPadding(0, dp(2), 0, dp(8))
@@ -907,6 +917,8 @@ class MainActivity : ComponentActivity() {
         box.addView(TextView(this).apply { text = "Homepage (use nova://home for Nova start page)"; setTextColor(Color.WHITE) })
         box.addView(home)
         box.addView(trackingProtection)
+        box.addView(globalPrivacyControl)
+        box.addView(fingerprintingProtection)
         box.addView(secureDns)
         box.addView(resolver)
         box.addView(privacyNote)
@@ -925,8 +937,12 @@ class MainActivity : ComponentActivity() {
                 }
                 val next = settings.update { it.copy(homePage = value,
                     trackingProtection = trackingProtection.isChecked,
+                    globalPrivacyControl = globalPrivacyControl.isChecked,
+                    fingerprintingProtection = fingerprintingProtection.isChecked,
                     secureDnsEnabled = secureDns.isChecked, secureDnsUrl = dnsUrl) }
                 val privacyChanged = current.trackingProtection != next.trackingProtection ||
+                    current.globalPrivacyControl != next.globalPrivacyControl ||
+                    current.fingerprintingProtection != next.fingerprintingProtection ||
                     current.secureDnsEnabled != next.secureDnsEnabled || current.secureDnsUrl != next.secureDnsUrl
                 if (privacyChanged) restartLiveSessionsForPrivacyChange()
                 else if (currentUrl == NOVA_HOME_URL) navigate(value)
