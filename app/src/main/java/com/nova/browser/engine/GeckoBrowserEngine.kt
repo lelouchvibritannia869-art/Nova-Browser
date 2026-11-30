@@ -1,6 +1,7 @@
 package com.nova.browser.engine
 
 import android.content.Context
+import com.nova.browser.data.BrowserSettingsRepository
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
@@ -15,6 +16,9 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     private val runtime = GeckoRuntime.getDefault(context.applicationContext)
     private val sessionSettings = GeckoSessionSettings.Builder().apply {
         usePrivateMode(privateMode)
+        // Apply the saved Nova Shield preference to the engine itself. This enables
+        // GeckoView's native tracker blocking; it is not a claim of comprehensive ad blocking.
+        useTrackingProtection(BrowserSettingsRepository(context).read().trackingProtection)
         contextId?.let { contextId(it) }
     }.build()
     private var session = GeckoSession(sessionSettings)
@@ -72,8 +76,8 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
             }
 
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
-                // Tabs are not available in this shell yet. Replace the visible session so
-                // target="_blank" links still open instead of silently doing nothing.
+                // Tabs are owned by the app shell. Replace the visible session until a
+                // dedicated target=_blank tab flow is available.
                 val nextSession = GeckoSession(sessionSettings)
                 configureSession(nextSession)
                 return runCatching {
@@ -110,8 +114,6 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
 
     private fun recoverSession(target: GeckoSession) {
         runCatching {
-            // GeckoView closes a session after a content-process crash/kill. Reopen it
-            // and reload the last committed URL because the dead process state is lost.
             target.open(runtime)
             if (target === session) view.setSession(target)
             lastUrl?.let { target.loadUri(it) }
