@@ -2,6 +2,8 @@
 
 Status changes only after implementation and automated checks. A passing build is not a substitute for runtime verification on a physical device.
 
+**Current consolidation:** Phase 6–12 implementation, Batch A fixes and the Supabase sync migration are in PR #29 (`feature/phases-6-12-release-final-20261130`). The latest main ZIP-backup workflow is preserved in that branch. Do not mark the phases fully accepted until the SMTP, BrowserStack, signing and physical-device gates in `docs/PHASE_6_12_ACCEPTANCE.md` pass.
+
 ## Phase 1 — Build stability and architecture
 
 **Status: CI complete; physical-device launch verification pending.**
@@ -87,11 +89,21 @@ Status changes only after implementation and automated checks. A passing build i
 
 ## Phase 11 — Desktop and iOS
 
-Planned: packaged Windows/Linux/macOS Qt WebEngine builds and a packaged iOS WKWebView app, with platform capability differences documented.
+**Status: implementation added; cross-platform CI and simulator acceptance pending.**
+
+- Qt WebEngine desktop packaging for Windows, Linux and macOS, including runtime deployment and platform artifacts.
+- XcodeGen SwiftUI/WKWebView iOS app target with a separate HTTP(S)-only address resolver and unit tests.
+- iOS Simulator build/archive is unsigned; device distribution still requires Apple Developer signing assets.
 
 ## Phase 12 — Release quality
 
-Planned: physical-device and BrowserStack regression tests, 4 GB RAM performance, security and recovery testing, signing, reproducible release builds and release documentation.
+**Status: automated acceptance workflows added; CI and physical-device acceptance pending.**
+
+- Android emulator instrumentation covers offline snapshot replay/resource integrity and encrypted sync snapshot codec validation.
+- A separately dispatched BrowserStack App Automate workflow covers Activity launch and address-bar rendering; it requires BrowserStack credentials and runs only from protected `main`.
+- Android ABI-split release APKs are built in CI and each APK is checked against a 250 MiB ceiling. The manual release workflow creates SHA-256 manifests and signs only when the Android keystore secrets are configured; it runs only from protected `main`.
+- CodeQL remains enabled. Dependency Review is deferred because the repository dependency graph is unavailable.
+- Remaining acceptance: successful current CI, BrowserStack run, physical Android 10+ / 4 GB device testing, install/upgrade checks, iOS signing and reproducible signed release outputs.
 
 ## Architecture rules
 
@@ -99,3 +111,23 @@ Planned: physical-device and BrowserStack regression tests, 4 GB RAM performance
 - No extensions are planned or to be reintroduced.
 - No VPN/Tor or second-engine claims without real routing/integration and tests.
 - Protect `main`; implement on feature branches and merge only after required checks and review pass.
+
+
+## Phase 11 — Desktop and iOS
+
+**Status: native starter packaging and CI implementation are included in consolidated PR #29; latest desktop/iOS runner and physical-platform acceptance are pending.**
+
+- Qt WebEngine desktop target has install/deployment rules and CI package jobs for Windows, Linux and macOS.
+- SwiftUI/WKWebView has a generated Xcode project, HTTP(S)-only address resolver tests and an iOS Simulator package job.
+- The iOS Simulator archive is not an App Store IPA. Device distribution still requires Apple signing certificates, provisioning profiles and a registered team. Platform feature parity with Android is not claimed.
+
+## Phase 12 — Release quality
+
+**Status: Android offline/sync instrumentation, BrowserStack launch/address-bar smoke and release workflows are implemented in PR #29; final Android emulator/release-size and macOS/iOS CI are running or queued. External device acceptance remains pending. GitHub Dependency Review is not enabled because the repository dependency graph is unavailable.**
+
+- Android emulator instrumentation covers offline snapshot archive/replay, resource integrity and encrypted sync snapshot codec validation.
+- Activity launch and address-bar rendering are covered by the separately dispatched BrowserStack App Automate workflow when its credentials and target device are available.
+- A manually dispatched BrowserStack App Automate workflow can run the arm64 APK on a hosted Android device when `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY` repository secrets are configured.
+- GitHub CodeQL remains enabled. GitHub Dependency Review is deferred because this repository currently has its dependency graph disabled; the action fails before analysis when the graph is unavailable.
+- A manually dispatched Android release workflow creates ABI-split release APKs, SHA-256 manifests and signs packages when the four Android keystore/alias secrets are configured. Without those secrets, it uploads unsigned artifacts only.
+- Remaining acceptance gates: successful workflow runs, Android 10+ physical-device checks including the 4 GB target, Apple signing for device distribution, release install/upgrade checks and reproducible signed outputs.

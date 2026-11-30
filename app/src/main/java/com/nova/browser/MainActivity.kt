@@ -46,6 +46,7 @@ import com.nova.browser.data.BrowserSettingsRepository
 import com.nova.browser.data.DownloadRecord
 import com.nova.browser.data.DownloadRepository
 import com.nova.browser.data.DownloadCancelResult
+import com.nova.browser.data.NavigationHistoryPolicy
 import com.nova.browser.data.NavigationHistoryRepository
 import com.nova.browser.data.PasswordGenerator
 import com.nova.browser.data.PasswordVaultRepository
@@ -200,13 +201,13 @@ class MainActivity : ComponentActivity() {
         selectTab(active)
     }
 
-    private fun createEngine(tab: BrowserTab, load: Boolean): BrowserEngine {
+    private fun createEngine(tab: BrowserTab, load: Boolean, register: Boolean = true): BrowserEngine {
         val selectedEngine = if (tab.engineOverride) tab.engine else EngineSelectionPolicy.preferredEngine(tab.mode)
         val engine: BrowserEngine = when (selectedEngine) {
             EngineType.CEFRIUM -> CefriumBrowserEngine(this)
             EngineType.GECKO -> GeckoBrowserEngine(this, privateMode = true, contextId = contextIdFor(tab.mode))
         }
-        engines[tab.id] = engine
+        if (register) engines[tab.id] = engine
         if (engine is CefriumBrowserEngine) {
             engine.onExternalDownloadCompleted = { url, title, path -> saveCefriumDownload(url, title, path) }
             engine.onPageDataUsageChanged = { bytes, blocked -> runOnUiThread {
@@ -251,7 +252,12 @@ class MainActivity : ComponentActivity() {
         }
         engine.onTitleChanged = { title -> runOnUiThread {
             if (title.isNotBlank()) {
+                val current = tabManager.find(tab.id)
                 tabManager.update(tab.id) { it.copy(title = title.take(240)) }
+                if (current?.mode == TabMode.NORMAL &&
+                    (current.url.startsWith("http://") || current.url.startsWith("https://"))) {
+                    history.updateTitle(current.url, title, engine.type)
+                }
                 persistTabs()
             }
         } }
@@ -272,8 +278,26 @@ class MainActivity : ComponentActivity() {
             persistTabs(); updateTabCount()
         } }
         engine.onPageError = { failed -> runOnUiThread {
-            if (tab.id == tabManager.activeTabId) status.text = "Couldn't load ${failed ?: tab.url}"
-            Toast.makeText(this, "Page failed to load. Check your connection or retry.", Toast.LENGTH_LONG).show()
+            val failedUrl = failed?.takeIf { it.isNotBlank() } ?: tabManager.find(tab.id)?.url ?: tab.url
+            if (tab.id == tabManager.activeTabId) status.text = "Couldn't load $failedUrl"
+            val canOfferFallback = tab.id == tabManager.activeTabId && ::browser.isInitialized && browser === engine &&
+                engine is CefriumBrowserEngine && !engine.isOfflineMode() &&
+                engine.canSafelyHandoffCurrentPage() && NavigationHistoryPolicy.normalizeUrl(failedUrl) != null &&
+                isSameActiveNavigation(tab.id, engine, failedUrl)
+            if (canOfferFallback) {
+                AlertDialog.Builder(this)
+                    .setTitle("Page could not be opened")
+                    .setMessage("This page failed in Cefrium. You can retry it in Gecko using its GET address only. Form data and page state will not be transferred.")
+                    .setPositiveButton("Try Gecko") { _, _ -> handoffCurrentPageToGecko(tab.id, engine, failedUrl) }
+                    .setNegativeButton("Retry") { _, _ ->
+                        if (isSameActiveNavigation(tab.id, engine, failedUrl)) engine.loadUrl(failedUrl)
+                        else Toast.makeText(this, "The page changed; no retry was started.", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNeutralButton("Dismiss", null)
+                    .show()
+            } else {
+                Toast.makeText(this, "Page failed to load. Check your connection or retry.", Toast.LENGTH_LONG).show()
+            }
         } }
         if (load && tab.url.isNotBlank() && tab.url != "about:home" && tab.url != NOVA_HOME_URL) engine.loadUrl(tab.url)
         return engine
@@ -476,21 +500,65 @@ class MainActivity : ComponentActivity() {
             .setPositiveButton("Done", null).show()
     }
 
-    private fun handoffCurrentPageToGecko() {
+    private fun isSameActiveNavigation(tabId: String, engine: BrowserEngine, url: String): Boolean {
+        val current = tabManager.find(tabId) ?: return false
+        return tabManager.activeTabId == tabId && engines[tabId] === engine &&
+            ::browser.isInitialized && browser === engine && current.url == url && currentUrl == url
+    }
+
+    private fun handoffCurrentPageToGecko(
+        expectedTabId: String? = null,
+        expectedEngine: BrowserEngine? = null,
+        expectedUrl: String? = null
+    ) {
         val active = tabManager.active() ?: return
-        if (active.mode != TabMode.NORMAL || browser.type != EngineType.CEFRIUM ||
-            !browser.canSafelyHandoffCurrentPage()) {
-            Toast.makeText(this, "This page cannot be safely handed off. Only GET navigation is supported.", Toast.LENGTH_LONG).show()
+        val source = engines[active.id] ?: return
+        if ((expectedTabId != null && active.id != expectedTabId) ||
+            (expectedEngine != null && source !== expectedEngine)) {
+            Toast.makeText(this, "The page changed; no engine switch was started.", Toast.LENGTH_SHORT).show()
             return
         }
-        val url = currentUrl
-        val valid = runCatching { URI(url).let { it.scheme in setOf("http", "https") && !it.host.isNullOrBlank() } }.getOrDefault(false)
-        if (!valid) return
-        engines.remove(active.id)?.let { old -> old.setActive(false); old.close() }
-        tabManager.update(active.id) { it.copy(url = url, engine = EngineType.GECKO, engineOverride = true, isLoading = true, progress = 0) }
-        persistTabs()
-        selectTab(active.id)
-        Toast.makeText(this, "Opened in Gecko. No POST data or form state was transferred.", Toast.LENGTH_LONG).show()
+        if (active.mode != TabMode.NORMAL || source !== browser || source !is CefriumBrowserEngine ||
+            source.isOfflineMode() || !source.canSafelyHandoffCurrentPage()) {
+            Toast.makeText(this, "This page cannot be safely handed off. Only normal-tab GET navigation is supported.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val url = expectedUrl ?: currentUrl
+        if ((expectedUrl != null && !isSameActiveNavigation(active.id, source, expectedUrl)) ||
+            currentUrl != url || tabManager.find(active.id)?.url != url ||
+            NavigationHistoryPolicy.normalizeUrl(url) == null) {
+            Toast.makeText(this, "The page changed; no engine switch was started.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val replacementTab = active.copy(
+            url = url, engine = EngineType.GECKO, engineOverride = true, isLoading = true, progress = 0
+        )
+        val replacement = runCatching { createEngine(replacementTab, load = false, register = false) }
+            .getOrElse {
+                Toast.makeText(this, "Gecko could not be started. The original page engine was kept.", Toast.LENGTH_LONG).show()
+                return
+            }
+
+        try {
+            source.setActive(false)
+            engines[active.id] = replacement
+            tabManager.update(active.id) {
+                it.copy(url = url, engine = EngineType.GECKO, engineOverride = true, isLoading = true, progress = 0)
+            }
+            persistTabs()
+            selectTab(active.id)
+            replacement.loadUrl(url)
+            runCatching { source.close() }
+            Toast.makeText(this, "Opened in Gecko. No POST data or form state was transferred.", Toast.LENGTH_LONG).show()
+        } catch (failure: Exception) {
+            engines[active.id] = source
+            tabManager.update(active.id) { active }
+            runCatching { persistTabs() }
+            runCatching { replacement.close() }
+            runCatching { selectTab(active.id) }
+            Toast.makeText(this, "Gecko handoff failed. The original engine was restored.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun saveCefriumDownload(sourceUrl: String, title: String, sourcePath: String) {

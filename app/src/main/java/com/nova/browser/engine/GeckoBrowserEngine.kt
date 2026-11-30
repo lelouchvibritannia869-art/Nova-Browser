@@ -1,5 +1,7 @@
 package com.nova.browser.engine
 
+import android.net.Uri
+
 import android.content.Context
 import com.nova.browser.data.BrowserSettingsRepository
 import org.mozilla.geckoview.GeckoResult
@@ -42,6 +44,8 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     private var desktopMode = false
     @Volatile private var mediaPlaying = false
     @Volatile private var closed = false
+    @Volatile private var active = false
+    @Volatile private var inPictureInPicture = false
     var onMediaPlaybackChanged: ((Boolean) -> Unit)? = null
 
     override fun isMediaPlaying(): Boolean = mediaPlaying
@@ -112,7 +116,8 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
                 error: WebRequestError
             ): GeckoResult<String>? {
                 onPageError?.invoke(uri)
-                return GeckoResult.fromValue("about:blank")
+                val errorHtml = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page unavailable</title><style>body{font:16px system-ui;max-width:38rem;margin:12vh auto;padding:0 1.5rem;color:#202124;background:#fff}h1{font-size:1.5rem}p{line-height:1.5;color:#5f6368}</style></head><body><h1>This page could not be loaded</h1><p>Check your connection or return to Nova and try the address again.</p></body></html>"""
+                return GeckoResult.fromValue("data:text/html;charset=utf-8,${Uri.encode(errorHtml)}")
             }
 
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
@@ -188,11 +193,14 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     }
 
     override fun setActive(active: Boolean) {
-        session.setActive(active)
+        this.active = active
+        session.setActive(active || inPictureInPicture)
     }
 
     override fun onPictureInPictureModeChanged(enabled: Boolean) {
+        inPictureInPicture = enabled
         session.compositorController.onPipModeChanged(enabled)
+        session.setActive(active || enabled)
     }
 
     override fun close() {

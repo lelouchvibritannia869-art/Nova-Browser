@@ -81,7 +81,7 @@ python tools/validate_repo.py     # repository structure check
 ### Desktop and iOS
 
 - **Desktop:** install Qt 6 with Widgets and WebEngineWidgets, configure `platforms/desktop` with CMake, then build the generated project.
-- **iOS:** add `platforms/ios/NovaApp.swift` to an Xcode iOS App target. iOS uses WKWebView, as Apple's platform rules require.
+- **iOS:** install XcodeGen, run `xcodegen generate --spec platforms/ios/project.yml` from the repository root, then open `platforms/ios/Nova.xcodeproj`. The generated app target includes both `NovaApp.swift` and `AddressResolver.swift`. iOS uses WKWebView, as Apple's platform rules require.
 
 ## Project layout
 
@@ -123,3 +123,12 @@ Please do not report vulnerabilities in public issues. Follow [SECURITY.md](SECU
 ## License
 
 Nova Browser is licensed under the [Mozilla Public License 2.0](LICENSE). Third-party components such as GeckoView, Qt and their dependencies keep their own licenses. Nova is an independent project and is not affiliated with or endorsed by Mozilla.
+
+
+## Cross-platform and release automation
+
+- **Desktop:** Qt WebEngine builds are packaged by CI for Windows, Linux and macOS. These are early desktop packages, not feature-parity releases.
+- **iOS:** XcodeGen generates the SwiftUI/WKWebView project. CI runs resolver tests and uploads an unsigned iOS Simulator app archive; a signed device IPA requires Apple Developer signing assets.
+- **Android acceptance:** CI runs offline-snapshot replay and encrypted sync-codec instrumentation tests on an Android emulator. A manually dispatched BrowserStack App Automate workflow covers Activity launch and address-bar rendering on a hosted device when credentials are configured.
+- **Android release:** a manually dispatched ABI-split release build emits SHA-256 checksums and signs APKs only when release keystore secrets are configured.
+- **Security:** CodeQL remains enabled. GitHub Dependency Review is not enabled because the repository dependency graph is currently unavailable.
