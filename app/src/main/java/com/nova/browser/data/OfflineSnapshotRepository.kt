@@ -32,7 +32,7 @@ class OfflineSnapshotRepository(context: Context) {
         val pageUrl = normalizeUrl(originalUrl) ?: return null
         val unique = resources.asSequence()
             .mapNotNull { item -> normalizeUrl(item.url)?.let { it to item.copy(url = it) } }
-            .filter { (_, item) -> item.statusCode in 200..299 }
+            .filter { (_, item) -> item.statusCode in 200..299 && item.statusCode != 206 }
             .distinctBy { it.first }
             .toList()
         if (unique.none { it.first == pageUrl } || unique.isEmpty() || unique.size > MAX_ARCHIVE_RESOURCES) return null

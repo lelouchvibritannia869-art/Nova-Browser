@@ -210,7 +210,7 @@ class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
                 val responseBody = if (OfflineSnapshotPolicy.shouldReturnResponseBody(request.method)) {
                     stored.body
                 } else {
-                    stored.body.close()
+                    runCatching { stored.body.close() }
                     ByteArrayInputStream(ByteArray(0))
                 }
                 return CefriumContentResponse(stored.mimeType, responseBody)
