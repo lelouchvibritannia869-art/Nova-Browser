@@ -2,6 +2,8 @@
 
 Status changes only after implementation and automated checks. A passing build is not a substitute for runtime verification on a physical device.
 
+**Current consolidation:** Phase 6–12 implementation, Batch A fixes and the Supabase sync migration are in PR #29 (`feature/phases-6-12-release-final-20261130`). The latest main ZIP-backup workflow is preserved in that branch. Do not mark the phases fully accepted until the SMTP, BrowserStack, signing and physical-device gates in `docs/PHASE_6_12_ACCEPTANCE.md` pass.
+
 ## Phase 1 — Build stability and architecture
 
 **Status: CI complete; physical-device launch verification pending.**
@@ -113,7 +115,7 @@ Status changes only after implementation and automated checks. A passing build i
 
 ## Phase 11 — Desktop and iOS
 
-**Status: native starter packaging and CI implementation added on `feature/phases-11-12-completion`; build/runtime acceptance pending.**
+**Status: native starter packaging and CI implementation are included in consolidated PR #29; latest desktop/iOS runner and physical-platform acceptance are pending.**
 
 - Qt WebEngine desktop target has install/deployment rules and CI package jobs for Windows, Linux and macOS.
 - SwiftUI/WKWebView has a generated Xcode project, HTTP(S)-only address resolver tests and an iOS Simulator package job.
@@ -121,7 +123,7 @@ Status changes only after implementation and automated checks. A passing build i
 
 ## Phase 12 — Release quality
 
-**Status: Android offline/sync instrumentation, BrowserStack launch/address-bar smoke and release workflows are implemented; execution and device acceptance remain pending. GitHub Dependency Review is not enabled because the repository dependency graph is unavailable.**
+**Status: Android offline/sync instrumentation, BrowserStack launch/address-bar smoke and release workflows are implemented in PR #29; final Android emulator/release-size and macOS/iOS CI are running or queued. External device acceptance remains pending. GitHub Dependency Review is not enabled because the repository dependency graph is unavailable.**
 
 - Android emulator instrumentation covers offline snapshot archive/replay, resource integrity and encrypted sync snapshot codec validation.
 - Activity launch and address-bar rendering are covered by the separately dispatched BrowserStack App Automate workflow when its credentials and target device are available.
