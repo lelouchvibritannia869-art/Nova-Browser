@@ -53,10 +53,13 @@ object EphemeralContextRegistry {
     }
 
     @Synchronized
-    fun registerTab(mode: TabMode) {
-        if (mode == TabMode.NORMAL) return
+    fun registerTab(mode: TabMode): Boolean {
+        if (mode == TabMode.NORMAL) return true
         check(initialized) { "EphemeralContextRegistry must be acquired before creating private tabs" }
+        // Never reuse a context while an older session of that mode may still be alive.
+        if (failedSessions.any { it.mode == mode }) return false
         tabCounts[mode] = (tabCounts[mode] ?: 0) + 1
+        return true
     }
 
     @Synchronized

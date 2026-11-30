@@ -304,8 +304,11 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "You can keep up to ${BrowserTabManager.MAX_NORMAL_TABS} normal tabs. Close one before creating another.", Toast.LENGTH_LONG).show()
             return
         }
+        if (!EphemeralContextRegistry.registerTab(mode)) {
+            Toast.makeText(this, "The previous ${mode.name.lowercase()} session is still closing. Try again after Nova retries cleanup.", Toast.LENGTH_LONG).show()
+            return
+        }
         val tab = tabManager.create(mode, url)
-        EphemeralContextRegistry.registerTab(mode)
         tabManager.setWorkspace(tab.id, activeWorkspace)
         selectTab(tab.id)
     }
