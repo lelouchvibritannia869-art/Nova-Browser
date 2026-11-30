@@ -111,9 +111,10 @@ Planned: physical-device and BrowserStack regression tests, 4 GB RAM performance
 
 ## Phase 12 — Release quality
 
-**Status: automated smoke, dependency-review and release workflow implementation added; execution and device acceptance pending.**
+**Status: Android offline/sync instrumentation, BrowserStack launch/address-bar smoke and release workflows are implemented; execution and device acceptance remain pending. GitHub Dependency Review is not enabled because the repository dependency graph is unavailable.**
 
-- Android instrumentation smoke test exercises Activity launch and address-bar rendering on an Android emulator.
+- Android emulator instrumentation covers offline snapshot archive/replay, resource integrity and encrypted sync snapshot codec validation.
+- Activity launch and address-bar rendering are covered by the separately dispatched BrowserStack App Automate workflow when its credentials and target device are available.
 - A manually dispatched BrowserStack App Automate workflow can run the arm64 APK on a hosted Android device when `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY` repository secrets are configured.
 - GitHub CodeQL remains enabled. GitHub Dependency Review is deferred because this repository currently has its dependency graph disabled; the action fails before analysis when the graph is unavailable.
 - A manually dispatched Android release workflow creates ABI-split release APKs, SHA-256 manifests and signs packages when the four Android keystore/alias secrets are configured. Without those secrets, it uploads unsigned artifacts only.

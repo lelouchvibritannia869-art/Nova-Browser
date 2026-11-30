@@ -129,6 +129,6 @@ Nova Browser is licensed under the [Mozilla Public License 2.0](LICENSE). Third-
 
 - **Desktop:** Qt WebEngine builds are packaged by CI for Windows, Linux and macOS. These are early desktop packages, not feature-parity releases.
 - **iOS:** XcodeGen generates the SwiftUI/WKWebView project. CI runs resolver tests and uploads an unsigned iOS Simulator app archive; a signed device IPA requires Apple Developer signing assets.
-- **Android acceptance:** CI runs an emulator launch/address-bar smoke test. A manually dispatched BrowserStack workflow provides a hosted real-device smoke test when BrowserStack credentials are configured.
+- **Android acceptance:** CI runs offline-snapshot replay and encrypted sync-codec instrumentation tests on an Android emulator. A manually dispatched BrowserStack App Automate workflow covers Activity launch and address-bar rendering on a hosted device when credentials are configured.
 - **Android release:** a manually dispatched ABI-split release build emits SHA-256 checksums and signs APKs only when release keystore secrets are configured.
 - **Security:** CodeQL remains enabled. GitHub Dependency Review is not enabled because the repository dependency graph is currently unavailable.
