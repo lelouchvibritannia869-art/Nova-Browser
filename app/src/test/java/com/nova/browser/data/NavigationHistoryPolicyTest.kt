@@ -22,6 +22,9 @@ class NavigationHistoryPolicyTest {
     @Test fun encodesSpacesAndUnsafePathCharacters() {
         assertEquals("https://example.com/a%20b?q=x%20y", NavigationHistoryPolicy.normalizeUrl("https://example.com/a b?q=x y"))
     }
+    @Test fun encodesBracketedQueryKeys() {
+        assertEquals("https://example.com/?filter%5B%5D=x", NavigationHistoryPolicy.normalizeUrl("https://example.com/?filter[]=x"))
+    }
 
     @Test fun rejectsUserInfo() {
         assertNull(NavigationHistoryPolicy.normalizeUrl("https://alice:secret@example.com/"))

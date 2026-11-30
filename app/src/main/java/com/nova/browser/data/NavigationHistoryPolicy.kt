@@ -8,7 +8,7 @@ import java.util.Locale
 /** URL admission and canonical comparison rules shared by local and synchronized history. */
 object NavigationHistoryPolicy {
     private val schemePattern = Regex("^(https?)://", RegexOption.IGNORE_CASE)
-    private const val SUFFIX_ALLOWED = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?#[]@!$&'()*+,;=%"
+    private const val SUFFIX_ALLOWED = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?#@!$&'()*+,;=%"
 
     fun normalizeUrl(value: String): String? {
         val input = value.trim()
