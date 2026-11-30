@@ -42,7 +42,7 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
-    implementation("com.google.android.material:material:1.13.0")
+    implementation("com.google.android.material:material:1.14.0")
     implementation("org.mozilla.geckoview:geckoview:149.0.20260330092855")
     implementation("com.cefrium:cefrium-sdk:0.22.0")
     implementation("androidx.mediarouter:mediarouter:1.7.0")
