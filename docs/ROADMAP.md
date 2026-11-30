@@ -115,6 +115,6 @@ Planned: physical-device and BrowserStack regression tests, 4 GB RAM performance
 
 - Android instrumentation smoke test exercises Activity launch and address-bar rendering on an Android emulator.
 - A manually dispatched BrowserStack App Automate workflow can run the arm64 APK on a hosted Android device when `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY` repository secrets are configured.
-- Dependency Review blocks pull requests that introduce dependencies with known high-severity advisories.
+- GitHub CodeQL remains enabled. GitHub Dependency Review is deferred because this repository currently has its dependency graph disabled; the action fails before analysis when the graph is unavailable.
 - A manually dispatched Android release workflow creates ABI-split release APKs, SHA-256 manifests and signs packages when the four Android keystore/alias secrets are configured. Without those secrets, it uploads unsigned artifacts only.
 - Remaining acceptance gates: successful workflow runs, Android 10+ physical-device checks including the 4 GB target, Apple signing for device distribution, release install/upgrade checks and reproducible signed outputs.
