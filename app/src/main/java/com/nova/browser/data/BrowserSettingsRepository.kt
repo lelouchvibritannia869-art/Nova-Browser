@@ -15,8 +15,12 @@ data class BrowserSettings(
     val darkMode: Boolean = true,
     val dataSaver: Boolean = false,
     val trackingProtection: Boolean = true,
-    val clearCookiesOnExit: Boolean = false
+    val clearCookiesOnExit: Boolean = false,
+    val secureDnsEnabled: Boolean = false,
+    val secureDnsUrl: String = DEFAULT_SECURE_DNS_URL
 )
+
+const val DEFAULT_SECURE_DNS_URL = "https://cloudflare-dns.com/dns-query"
 
 class BrowserSettingsRepository(context: Context) {
     private val prefs = context.getSharedPreferences("nova_browser_settings", Context.MODE_PRIVATE)
@@ -29,8 +33,15 @@ class BrowserSettingsRepository(context: Context) {
         darkMode = prefs.getBoolean("darkMode", true),
         dataSaver = prefs.getBoolean("dataSaver", false),
         trackingProtection = prefs.getBoolean("trackingProtection", true),
-        clearCookiesOnExit = prefs.getBoolean("clearCookiesOnExit", false)
+        clearCookiesOnExit = prefs.getBoolean("clearCookiesOnExit", false),
+        secureDnsEnabled = prefs.getBoolean("secureDnsEnabled", false),
+        secureDnsUrl = prefs.getString("secureDnsUrl", DEFAULT_SECURE_DNS_URL)
+            ?.takeIf { isValidSecureDnsUrl(it) } ?: DEFAULT_SECURE_DNS_URL
     )
+
+    private fun isValidSecureDnsUrl(value: String): Boolean = runCatching {
+        java.net.URI(value).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null }
+    }.getOrDefault(false)
 
     fun update(transform: (BrowserSettings) -> BrowserSettings): BrowserSettings {
         val next = transform(read())
@@ -39,7 +50,9 @@ class BrowserSettingsRepository(context: Context) {
             .putBoolean("darkMode", next.darkMode)
             .putBoolean("dataSaver", next.dataSaver)
             .putBoolean("trackingProtection", next.trackingProtection)
-            .putBoolean("clearCookiesOnExit", next.clearCookiesOnExit).apply()
+            .putBoolean("clearCookiesOnExit", next.clearCookiesOnExit)
+            .putBoolean("secureDnsEnabled", next.secureDnsEnabled)
+            .putString("secureDnsUrl", next.secureDnsUrl).apply()
         return next
     }
 }

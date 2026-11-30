@@ -1,26 +1,36 @@
 # Nova Browser — verified phase status
 
-Last audited: 2026-11-30. Source of truth for this rebuild: `rebuild/android-foundation`.
+Last audited: 2026-11-30. Active source branch: `rebuild/android-foundation`.
 
-This document separates code present in the repository from CI verification and physical-device verification. A passing APK build does not prove runtime behavior.
+This document distinguishes source code from CI verification and physical-device acceptance. A successful APK build does not prove real-device behavior.
 
-| Phase | Current state | Remaining acceptance work |
+| Phase | Implemented in source | Remaining verification / work |
 |---|---|---|
-| 1 — Build stability and architecture | Android/Kotlin shell, Rust core, JNI/CMake and three ABI build pipeline are present. Android unit tests, Rust/web tests and APK assembly passed on commit `2e60ead`. | Re-run all required checks on the newest commit; install and launch on Android 10+ and the 4 GB target device. |
-| 2 — Core browsing | GeckoView browsing shell, start page, search providers, navigation, local suggestions, file prompts, downloads, share and failure feedback are present. | Physical-device navigation, download, upload, process-recovery and accessibility regression tests. Complete offline snapshots, accurate Data Saver and full cross-engine handoff are not part of this phase's verified build. |
-| 3 — Tabs and sessions | Normal/Private/Guest descriptors, tab switching, groups/workspaces, persistence exclusions and low-memory session budget are implemented. | Verify storage isolation, cleanup retry, session restoration and memory behavior on-device. |
-| 4 — Bookmarks, history and downloads | Local bookmark/history/download repositories and their UI are present. | Verify migration, large histories, interrupted downloads and Android storage behavior on-device. |
-| 5 — Password vault and security | Keystore AES-GCM vault, device-credential unlock, manual save, password generation and HTTPS origin normalization are present. Autofill now supplies datasets and an Android SaveInfo callback that writes only while the vault is unlocked. | Latest autofill-save change still needs Android CI and real Android Autofill-framework testing. Validate behavior across real login forms and accessibility services. |
-| 6 — Account and cloud sync | Supabase project has `nova_sync_state` and `nova_encrypted_vault` tables with user-scoped RLS policies and an optimistic-concurrency RPC. | Android email OTP UI/session handling, refresh/revocation, user-controlled cross-device encryption key/recovery, conflict UX, and full bookmark/history/settings/vault serialization are not implemented in the app. Do not upload plaintext browser data or a device-only Keystore key. |
-| 7 — Nova Shield and privacy controls | GeckoView's native tracking-protection switch is now initialized from Nova's saved `trackingProtection` preference. | Verify actual block events on-device. A complete ad-block list, per-site controls, JavaScript toggle, cookie/site-data UI and protected DNS are not implemented. This is not a VPN or DNS privacy claim. |
-| 8 — Multiple Android engines | Engine-neutral interface exists; GeckoView is the only integrated engine. | Cefrium must be selected, integrated, licensed/dependency-reviewed and runtime-tested. Implement safe GET-only handoff only after both engines exist. No second-engine support is claimed. |
-| 9 — Offline pages and Data Saver | Snapshot metadata model exists. | Resource capture, integrity-checked offline open, cache/resource policy and measured transferred-byte accounting are not implemented. |
-| 10 — Video and media | No complete cross-engine PiP implementation is present. | Real media playback/PiP lifecycle, background audio policy, process recovery and device tests remain. |
+| 1 — Build and architecture | Android/Kotlin shell, Rust core, JNI/CMake integration and three-ABI Android build workflow. Baseline Android/Rust/web checks passed on an earlier foundation commit. | Re-run Android unit tests and ABI APK build on the latest commit; install/launch and memory-test on Android 10+ and the 4 GB target device. |
+| 2 — Core browsing | GeckoView navigation, start page, search providers, suggestions, file prompts, downloads, sharing and failure feedback. Shared URL-keyed history is used by the browser. | Complete resource-backed offline archives, measured per-page Data Saver, and safe GET-only engine handoff/restoration after a second engine exists. Physical navigation, upload/download and accessibility regression tests. |
+| 3 — Tabs and sessions | Normal/Private/Guest descriptors, switching, groups/workspaces, persistence exclusions and a low-memory session budget. | Device verification of storage isolation, cleanup/retry, session restoration and memory behavior. |
+| 4 — Bookmarks, history and downloads | Local repositories and UI; normal tabs/history/bookmarks/download records are available to manual encrypted sync. | Migration, large-history, interrupted-download and Android storage behavior tests. Downloaded files themselves are not cloud-synced. |
+| 5 — Password vault and security | Android Keystore AES-GCM vault, device-credential unlock, manual save, password generator, HTTPS origin normalization, Android Autofill datasets and SaveInfo save callback. | Latest Android CI plus real Android Autofill framework tests across login forms/accessibility services. |
+| 6 — Account and cloud sync | Supabase email-OTP UI/client, Keystore-encrypted session storage, refresh-token rotation and sign-out. Manual sync exports/imports bookmarks, history, normal tabs, settings and unlocked vault credentials. Browser/vault payloads use a recoverable PBKDF2-HMAC-SHA256 + AES-256-GCM envelope; cloud upload uses the user-scoped optimistic-concurrency RPC and explicit upload-vs-restore conflict choice. | Email OTP delivery requires a valid SMTP provider; the configured host is a placeholder, so delivery is not verified. Sync is manual, not automatic. Downloads and offline snapshots are excluded. Physical multi-device restore/conflict testing remains. The recovery passphrase is not stored by Nova and cannot be recovered if lost. |
+| 7 — Nova Shield and privacy | GeckoView native tracking-protection preference is user-visible. Added user-configurable DNS-over-HTTPS using GeckoView's trusted resolver in `TRR_MODE_FIRST` (DoH first, system DNS fallback). | Verify DNS behavior and tracker-block events on-device. This is not a comprehensive ad blocker, per-site JavaScript/cookie control suite, protected VPN or Tor. |
+| 8 — Multiple engines | Engine-neutral contract exists; GeckoView is the only integrated renderer. | Cefrium must be selected, integrated, license/dependency-reviewed and runtime-tested before any cross-engine handoff can be implemented. No second-engine support is claimed. |
+| 9 — Offline pages and Data Saver | Snapshot metadata model exists. | Full resource capture, integrity-checked offline reopen, cache/resource policy and accurate transferred-byte accounting are not implemented. |
+| 10 — Video and media | GeckoView media-session play/pause/stop events gate Android Activity PiP; engine contract forwards PiP transitions to `CompositorController.onPipModeChanged`; browser chrome hides in PiP and manifest enables PiP. | Verify video surface, rotation, background playback, app return, media-session loss and process recovery on real devices. Cross-engine PiP awaits a second engine. |
+
+## Repository protection
+
+- Repository rulesets block branch deletion and non-fast-forward updates across all branches.
+- A separate ruleset blocks deletion of all tags.
+- Pull requests are required for branches other than the active `rebuild/android-foundation` maintenance branch. That branch is protected against deletion/force-push and is excluded only from the PR-only rule so authorized maintenance commits can be pushed.
+- `main` retains its required status checks and conversation-resolution protection.
+- Secret scanning and push protection are enabled; private vulnerability reporting is enabled.
+- CodeQL default setup could not be enabled because the default `main` branch currently has no recognized source-language files. Configure code scanning after the implementation branch is merged or add a dedicated workflow.
+- Dependabot automated security updates remain disabled.
 
 ## Non-negotiable project constraints
 
-- Continue this rebuild; do not start another repository or overwrite its history.
+- Continue this rebuild; do not create another repository or rewrite history.
 - Keep Nova branding and do not reintroduce browser extensions.
-- Do not claim Cefrium, VPN, Tor, protected DNS, comprehensive ad blocking, offline resource snapshots or PiP until implemented and tested.
-- Keep `main` protected. Merge the foundation PR only after required status checks pass and its remaining review/runtime caveats are addressed.
-- Cross-device sync must use a user-recoverable encryption design. Android Keystore keys are device-bound and cannot by themselves decrypt data on a second phone.
+- Do not claim Cefrium, VPN, Tor, comprehensive ad blocking, full offline resource archives, automatic cloud sync or cross-engine PiP until implemented and tested.
+- Do not upload plaintext browser data or a device-only Keystore key. Cross-device sync must use the user-held recovery passphrase envelope.
+- Keep `main` protected; merge the foundation PR only after required CI passes and remaining review/runtime caveats are clear.

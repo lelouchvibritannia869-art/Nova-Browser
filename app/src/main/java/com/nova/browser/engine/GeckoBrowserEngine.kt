@@ -5,6 +5,7 @@ import com.nova.browser.data.BrowserSettingsRepository
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.MediaSession
 import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.FilePrompt
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
@@ -14,7 +15,14 @@ import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 
 class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, contextId: String? = null) : BrowserEngine {
-    private val runtime = GeckoRuntime.getDefault(context.applicationContext)
+    private val runtime = GeckoRuntime.getDefault(context.applicationContext).also { runtime ->
+        val browserSettings = BrowserSettingsRepository(context).read()
+        runtime.settings.setTrustedRecursiveResolverUri(browserSettings.secureDnsUrl)
+        runtime.settings.setTrustedRecursiveResolverMode(
+            if (browserSettings.secureDnsEnabled) GeckoRuntimeSettings.TRR_MODE_FIRST
+            else GeckoRuntimeSettings.TRR_MODE_OFF
+        )
+    }
     private val sessionSettings = GeckoSessionSettings.Builder().apply {
         usePrivateMode(privateMode)
         // Apply the saved Nova Shield preference to the engine itself. This enables

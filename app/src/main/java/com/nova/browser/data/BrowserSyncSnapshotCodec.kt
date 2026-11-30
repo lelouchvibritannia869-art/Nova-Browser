@@ -40,7 +40,8 @@ class BrowserSyncSnapshotCodec(context: Context) {
             .put("settings", JSONObject().put("homePage", current.homePage)
                 .put("searchProvider", current.searchProvider.name).put("darkMode", current.darkMode)
                 .put("dataSaver", current.dataSaver).put("trackingProtection", current.trackingProtection)
-                .put("clearCookiesOnExit", current.clearCookiesOnExit)).toString()
+                .put("clearCookiesOnExit", current.clearCookiesOnExit)
+                .put("secureDnsEnabled", current.secureDnsEnabled).put("secureDnsUrl", current.secureDnsUrl)).toString()
     }
 
     fun exportVaultSnapshot(): String {
@@ -125,7 +126,9 @@ class BrowserSyncSnapshotCodec(context: Context) {
             homePage = home,
             searchProvider = runCatching { SearchProvider.valueOf(prefs.optString("searchProvider", "GOOGLE")) }.getOrDefault(SearchProvider.GOOGLE),
             darkMode = prefs.optBoolean("darkMode", true), dataSaver = prefs.optBoolean("dataSaver", false),
-            trackingProtection = prefs.optBoolean("trackingProtection", true), clearCookiesOnExit = prefs.optBoolean("clearCookiesOnExit", false))
+            trackingProtection = prefs.optBoolean("trackingProtection", true), clearCookiesOnExit = prefs.optBoolean("clearCookiesOnExit", false),
+            secureDnsEnabled = prefs.optBoolean("secureDnsEnabled", false),
+            secureDnsUrl = prefs.optString("secureDnsUrl", DEFAULT_SECURE_DNS_URL).takeIf { isHttps(it) } ?: DEFAULT_SECURE_DNS_URL)
         bookmarks.replaceAll(bookmarkItems)
         history.replaceAll(historyItems)
         settings.update { nextSettings }
@@ -153,6 +156,7 @@ class BrowserSyncSnapshotCodec(context: Context) {
         val uri = URI(url); uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()
     }.getOrDefault(false)
     private fun isHttpOrHome(url: String) = url == "nova://home" || isHttp(url)
+    private fun isHttps(url: String): Boolean = runCatching { URI(url).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null } }.getOrDefault(false)
 
     private companion object { const val BROWSER_VERSION = 1; const val VAULT_VERSION = 1 }
 }

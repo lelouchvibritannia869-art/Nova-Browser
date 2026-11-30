@@ -888,8 +888,18 @@ class MainActivity : ComponentActivity() {
             setTextColor(Color.WHITE)
             isChecked = current.trackingProtection
         }
+        val secureDns = CheckBox(this).apply {
+            text = "Use secure DNS (DNS-over-HTTPS)"
+            setTextColor(Color.WHITE)
+            isChecked = current.secureDnsEnabled
+        }
+        val resolver = EditText(this).apply {
+            hint = "HTTPS DNS resolver URL"
+            setText(current.secureDnsUrl)
+            setSingleLine(true)
+        }
         val privacyNote = TextView(this).apply {
-            text = "Uses GeckoView's native tracking-protection lists. This is not a full ad blocker, VPN, or protected DNS service. Changes restart live browser sessions."
+            text = "Tracker protection uses GeckoView's native lists (not a full ad blocker). Secure DNS sends DNS lookups to the selected HTTPS resolver first, with system DNS fallback if it fails. It is not a VPN."
             setTextColor(Color.LTGRAY)
             textSize = 12f
             setPadding(0, dp(2), 0, dp(8))
@@ -897,16 +907,30 @@ class MainActivity : ComponentActivity() {
         box.addView(TextView(this).apply { text = "Homepage (use nova://home for Nova start page)"; setTextColor(Color.WHITE) })
         box.addView(home)
         box.addView(trackingProtection)
+        box.addView(secureDns)
+        box.addView(resolver)
         box.addView(privacyNote)
         AlertDialog.Builder(this).setTitle("Nova settings").setView(box).setPositiveButton("Save") { _, _ ->
             val value = home.text.toString().trim()
             val valid = value == NOVA_HOME_URL || runCatching { URI(value).let { it.scheme in listOf("http", "https") && !it.host.isNullOrBlank() } }.getOrDefault(false)
             if (!valid) Toast.makeText(this, "Homepage must be nova://home or a valid HTTP(S) address", Toast.LENGTH_LONG).show()
             else {
-                val next = settings.update { it.copy(homePage = value, trackingProtection = trackingProtection.isChecked) }
-                if (current.trackingProtection != next.trackingProtection) restartLiveSessionsForPrivacyChange()
+                val dnsUrl = resolver.text.toString().trim()
+                val validDns = runCatching {
+                    URI(dnsUrl).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null }
+                }.getOrDefault(false)
+                if (!validDns) {
+                    Toast.makeText(this, "Secure DNS requires a valid HTTPS resolver URL", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val next = settings.update { it.copy(homePage = value,
+                    trackingProtection = trackingProtection.isChecked,
+                    secureDnsEnabled = secureDns.isChecked, secureDnsUrl = dnsUrl) }
+                val privacyChanged = current.trackingProtection != next.trackingProtection ||
+                    current.secureDnsEnabled != next.secureDnsEnabled || current.secureDnsUrl != next.secureDnsUrl
+                if (privacyChanged) restartLiveSessionsForPrivacyChange()
                 else if (currentUrl == NOVA_HOME_URL) navigate(value)
-                Toast.makeText(this, if (next.trackingProtection) "Native tracker protection enabled" else "Native tracker protection disabled", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, if (next.secureDnsEnabled) "Secure DNS enabled (with system fallback)" else "Secure DNS disabled", Toast.LENGTH_SHORT).show()
             }
         }.setNegativeButton("Cancel", null).show()
     }
