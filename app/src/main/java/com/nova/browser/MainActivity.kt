@@ -735,6 +735,10 @@ class MainActivity : ComponentActivity() {
         accountExecutor.execute {
             val result = runCatching { accountAuth.refreshSession() }
             runOnUiThread {
+                if (result.isFailure) {
+                    Toast.makeText(this, result.exceptionOrNull()?.message ?: "Could not check Nova account", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
                 val session = result.getOrNull()
                 if (session != null) {
                     AlertDialog.Builder(this).setTitle("Nova account")
@@ -766,7 +770,8 @@ class MainActivity : ComponentActivity() {
             .setMessage("Create a strong passphrase on your first sync. Enter the same passphrase on other devices. Nova does not upload the passphrase or plaintext data. Keep it safe: it cannot be recovered if lost.")
             .setView(input)
             .setPositiveButton("Continue") { _, _ ->
-                val passphrase = input.text.toString().toCharArray()
+                val passphrase = CharArray(input.text.length) { index -> input.text[index] }
+                input.text.clear()
                 if (passphrase.size < 12) {
                     passphrase.fill('\u0000')
                     Toast.makeText(this, "Use at least 12 characters", Toast.LENGTH_LONG).show()
@@ -793,7 +798,10 @@ class MainActivity : ComponentActivity() {
                                 showNovaSyncConflict(localBundle, remote.updatedAt, remotePlain!!.first, remotePlain.second)
                             }
                         }.onFailure { error ->
-                            Toast.makeText(this, error.message ?: "Could not prepare encrypted sync", Toast.LENGTH_LONG).show()
+                            val message = if (error is javax.crypto.AEADBadTagException) {
+                                "That recovery passphrase did not unlock the cloud backup. Check it and try again."
+                            } else error.message ?: "Could not prepare encrypted sync"
+                            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                         }
                     }
                 }
