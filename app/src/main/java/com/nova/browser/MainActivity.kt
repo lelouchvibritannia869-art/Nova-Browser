@@ -57,6 +57,9 @@ import com.nova.browser.data.RecoverableSyncCrypto
 import com.nova.browser.data.TabRepository
 import com.nova.browser.engine.BrowserTab
 import com.nova.browser.engine.BrowserTabManager
+import com.nova.browser.engine.BrowserEngine
+import com.nova.browser.engine.CefriumBrowserEngine
+import com.nova.browser.engine.EngineSelectionPolicy
 import com.nova.browser.engine.EngineType
 import com.nova.browser.engine.EphemeralContextRegistry
 import com.nova.browser.engine.GeckoBrowserEngine
@@ -70,7 +73,7 @@ import java.net.URLEncoder
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
-    private lateinit var browser: GeckoBrowserEngine
+    private lateinit var browser: BrowserEngine
     private lateinit var history: NavigationHistoryRepository
     private lateinit var bookmarks: BookmarkRepository
     private lateinit var settings: BrowserSettingsRepository
@@ -83,7 +86,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var vaultAuthLauncher: ActivityResultLauncher<Intent>
     private lateinit var tabRepository: TabRepository
     private lateinit var tabManager: BrowserTabManager
-    private val engines = linkedMapOf<String, GeckoBrowserEngine>()
+    private val engines = linkedMapOf<String, BrowserEngine>()
     private lateinit var browserContainer: FrameLayout
     private lateinit var browserChrome: LinearLayout
     private lateinit var address: AutoCompleteTextView
@@ -195,29 +198,40 @@ class MainActivity : ComponentActivity() {
         selectTab(active)
     }
 
-    private fun createEngine(tab: BrowserTab, load: Boolean): GeckoBrowserEngine {
-        val engine = GeckoBrowserEngine(this, privateMode = tab.mode != TabMode.NORMAL,
-            contextId = contextIdFor(tab.mode))
+    private fun createEngine(tab: BrowserTab, load: Boolean): BrowserEngine {
+        val engine: BrowserEngine = when (EngineSelectionPolicy.preferredEngine(tab.mode)) {
+            EngineType.CEFRIUM -> CefriumBrowserEngine(this)
+            EngineType.GECKO -> GeckoBrowserEngine(this, privateMode = true, contextId = contextIdFor(tab.mode))
+        }
         engines[tab.id] = engine
-        engine.onMediaPlaybackChanged = { playing -> runOnUiThread {
-            if (tab.id == tabManager.activeTabId) {
-                status.text = if (playing) "Nova · Video/audio playing · Gecko" else "Nova · Gecko engine"
+        if (engine is GeckoBrowserEngine) {
+            engine.onMediaPlaybackChanged = { playing -> runOnUiThread {
+                if (tab.id == tabManager.activeTabId) {
+                    status.text = if (playing) "Nova · Video/audio playing · Gecko" else "Nova · Gecko engine"
+                }
+            } }
+            engine.onFilePrompt = { prompt ->
+                pendingFilePrompt?.let { old -> pendingFileResult?.complete(old.dismiss()) }
+                val result = GeckoResult<PromptResponse>()
+                pendingFilePrompt = prompt; pendingFileResult = result
+                if (prompt.type == FilePrompt.Type.FOLDER) folderPicker.launch(null)
+                else filePicker.launch(prompt.mimeTypes?.takeIf { it.isNotEmpty() } ?: arrayOf("*/*"))
+                result
+            }
+            engine.onExternalResponse = { response ->
+                if (tab.mode == TabMode.NORMAL) saveExternalResponse(response) else response.body?.close()
+            }
+            engine.onCrashRecovered = { runOnUiThread {
+                if (tab.id == tabManager.activeTabId) status.text = "Nova · Page restored after engine recovery"
+                Toast.makeText(this, "The page process restarted. Reload if needed.", Toast.LENGTH_SHORT).show()
+            } }
+        }
+        engine.onTitleChanged = { title -> runOnUiThread {
+            if (title.isNotBlank()) {
+                tabManager.update(tab.id) { it.copy(title = title.take(240)) }
+                persistTabs()
             }
         } }
-        engine.onFilePrompt = { prompt ->
-            pendingFilePrompt?.let { old -> pendingFileResult?.complete(old.dismiss()) }
-            val result = GeckoResult<PromptResponse>()
-            pendingFilePrompt = prompt; pendingFileResult = result
-            if (prompt.type == FilePrompt.Type.FOLDER) folderPicker.launch(null)
-            else filePicker.launch(prompt.mimeTypes?.takeIf { it.isNotEmpty() } ?: arrayOf("*/*"))
-            result
-        }
-        engine.onExternalResponse = { response ->
-            // Private and Guest downloads must never enter Android's shared Downloads
-            // collection or Nova's persistent, cross-mode download history.
-            if (tab.mode == TabMode.NORMAL) saveExternalResponse(response)
-            else response.body?.close()
-        }
         engine.onPageStarted = { url -> runOnUiThread {
             val tabState = tabManager.find(tab.id) ?: return@runOnUiThread
             val isNovaHome = url.startsWith("data:text/html;base64,")
@@ -225,25 +239,23 @@ class MainActivity : ComponentActivity() {
             val pageTitle = if (isNovaHome) "Nova" else url
             tabManager.update(tab.id) { it.copy(url = storedUrl, title = pageTitle, isLoading = false, progress = 100) }
             if (tab.id == tabManager.activeTabId) {
-                currentUrl = storedUrl; address.setText(if (isNovaHome) "" else url)
-                status.text = "Nova · ${tab.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · Gecko"
+                currentUrl = storedUrl
+                address.setText(if (isNovaHome) "" else url)
+                status.text = "Nova · ${tab.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · ${engineLabel(engine.type)}"
             }
-            if (!isNovaHome && tabState.mode == TabMode.NORMAL && (url.startsWith("http://") || url.startsWith("https://"))) {
-                history.record(url, pageTitle, EngineType.GECKO)
-            }
+            if (!isNovaHome && tabState.mode == TabMode.NORMAL &&
+                (url.startsWith("http://") || url.startsWith("https://"))) history.record(url, pageTitle, engine.type)
             persistTabs(); updateTabCount()
         } }
         engine.onPageError = { failed -> runOnUiThread {
             if (tab.id == tabManager.activeTabId) status.text = "Couldn't load ${failed ?: tab.url}"
             Toast.makeText(this, "Page failed to load. Check your connection or retry.", Toast.LENGTH_LONG).show()
         } }
-        engine.onCrashRecovered = { runOnUiThread {
-            if (tab.id == tabManager.activeTabId) status.text = "Nova · Page restored after engine recovery"
-            Toast.makeText(this, "The page process restarted. Reload if needed.", Toast.LENGTH_LONG).show()
-        } }
         if (load && tab.url.isNotBlank() && tab.url != "about:home" && tab.url != NOVA_HOME_URL) engine.loadUrl(tab.url)
         return engine
     }
+
+    private fun engineLabel(type: EngineType): String = if (type == EngineType.CEFRIUM) "Chromium" else "Gecko"
 
     private fun selectTab(id: String) {
         if (!tabManager.select(id)) return
@@ -259,7 +271,7 @@ class MainActivity : ComponentActivity() {
         currentUrl = if (isHomeTab) NOVA_HOME_URL else selected.url
         activeWorkspace = selected.workspace
         address.setText(if (isHomeTab) "" else selected.url)
-        status.text = "Nova · ${selected.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · Gecko"
+        status.text = "Nova · ${selected.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · ${engineLabel(engine.type)}"
         updateTabCount(); persistTabs(); enforceLiveEngineBudget(id)
         if (isHomeTab) navigate(settings.read().homePage)
     }
@@ -350,7 +362,7 @@ class MainActivity : ComponentActivity() {
         val load = runCatching { browser.loadUrl(engineUrl) }
         if (load.isFailure) { status.text = "Page could not be opened"; Toast.makeText(this, "Could not open this page", Toast.LENGTH_SHORT).show(); return }
         tabManager.update(active.id) { it.copy(url = storedUrl, title = if (isNovaHome) "Nova" else requested, isLoading = true, progress = 0) }
-        persistTabs(); status.text = "Nova · ${if (isNovaHome) "Home" else "Loading"} · Gecko"
+        persistTabs(); status.text = "Nova · ${if (isNovaHome) "Home" else "Loading"} · ${engineLabel(browser.type)}"
     }
 
     private fun completeFilePrompt(uris: List<Uri>) {
@@ -1030,14 +1042,32 @@ class MainActivity : ComponentActivity() {
     @Deprecated("Use the browser toolbar navigation controls")
     override fun onBackPressed() { if (::browser.isInitialized) browser.goBack() else super.onBackPressed() }
 
+    @Deprecated("Required for embedded browser engine activity results")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        engines.values.forEach { it.onActivityResult(requestCode, resultCode, data) }
+    }
+
+    @Deprecated("Required for embedded browser engine runtime permissions")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        engines.values.forEach { it.onRequestPermissionsResult(requestCode, permissions, grantResults) }
+    }
+
     override fun onPause() {
         persistTabs()
-        if (::browser.isInitialized) browser.setActive(false)
+        if (::browser.isInitialized) {
+            browser.setActive(false)
+            browser.onHostPause()
+        }
         super.onPause()
     }
     override fun onResume() {
         super.onResume()
-        if (::browser.isInitialized) browser.setActive(true)
+        if (::browser.isInitialized) {
+            browser.setActive(true)
+            browser.onHostResume()
+        }
     }
     override fun onDestroy() {
         if (::passwordVault.isInitialized) passwordVault.lock()

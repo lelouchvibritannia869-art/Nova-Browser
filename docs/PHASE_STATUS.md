@@ -13,7 +13,7 @@ This document distinguishes source code from CI verification and physical-device
 | 5 — Password vault and security | Android Keystore AES-GCM vault, device-credential unlock, manual save, password generator, HTTPS origin normalization, Android Autofill datasets and SaveInfo save callback. | Latest Android CI plus real Android Autofill framework tests across login forms/accessibility services. |
 | 6 — Account and cloud sync | Supabase email-OTP UI/client, Keystore-encrypted session storage, refresh-token rotation and sign-out. Manual sync exports/imports bookmarks, history, normal tabs, settings and unlocked vault credentials. Browser/vault payloads use a recoverable PBKDF2-HMAC-SHA256 + AES-256-GCM envelope; cloud upload uses the user-scoped optimistic-concurrency RPC and explicit upload-vs-restore conflict choice. | Email OTP delivery requires a valid SMTP provider; the configured host is a placeholder, so delivery is not verified. Sync is manual, not automatic. Downloads and offline snapshots are excluded. Physical multi-device restore/conflict testing remains. The recovery passphrase is not stored by Nova and cannot be recovered if lost. |
 | 7 — Nova Shield and privacy | GeckoView native tracking protection, Global Privacy Control signaling and fingerprinting protection are user-configurable. Added DNS-over-HTTPS using GeckoView's trusted resolver in `TRR_MODE_FIRST` (DoH first, system DNS fallback); private tabs keep fingerprinting protection enabled. | Verify DNS behavior and tracker/fingerprinting block events on-device. This is not a comprehensive ad blocker, per-site JavaScript/cookie control suite, VPN or Tor. |
-| 8 — Multiple engines | Engine-neutral contract exists; GeckoView is the only integrated renderer. | Cefrium must be selected, integrated, license/dependency-reviewed and runtime-tested before any cross-engine handoff can be implemented. No second-engine support is claimed. |
+| 8 — Multiple engines | Cefrium 0.22.0 surface renderer is wired for Normal tabs; GeckoView remains the renderer for Private and Guest tabs. A shared BrowserEngine contract routes navigation, tab visibility, host lifecycle, desktop user-agent mode and navigation history. Engine-selection unit tests cover all three tab modes. | CI must validate the JDK 25 / Gradle 9.7.1 / AGP 9.4 / compileSdk 37 toolchain and all ABI APKs. Real-device validation remains for startup, media, file chooser, downloads, permissions, renderer recovery, memory and tab cleanup. Cefrium is pre-1.0/public beta. Cross-engine handoff is not implemented. |
 | 9 — Offline pages and Data Saver | Snapshot metadata model exists. | Full resource capture, integrity-checked offline reopen, cache/resource policy and accurate transferred-byte accounting are not implemented. |
 | 10 — Video and media | GeckoView media-session play/pause/stop events gate Android Activity PiP; engine contract forwards PiP transitions to `CompositorController.onPipModeChanged`; browser chrome hides in PiP and manifest enables PiP. | Verify video surface, rotation, background playback, app return, media-session loss and process recovery on real devices. Cross-engine PiP awaits a second engine. |
 
@@ -34,3 +34,14 @@ This document distinguishes source code from CI verification and physical-device
 - Do not claim Cefrium, VPN, Tor, comprehensive ad blocking, full offline resource archives, automatic cloud sync or cross-engine PiP until implemented and tested.
 - Do not upload plaintext browser data or a device-only Keystore key. Cross-device sync must use the user-held recovery passphrase envelope.
 - Keep `main` protected; merge the foundation PR only after required CI passes and remaining review/runtime caveats are clear.
+
+
+## Cefrium integration notes
+
+- Normal tabs use Cefrium 0.22.0; Private and Guest tabs remain on GeckoView.
+- Cefrium uses its default persistent profile for Normal tabs. Private/Guest data remains in GeckoView isolated contexts.
+- Cefrium 0.22.0 requires JDK 25, Gradle 9.7.1, AGP 9.4 and compileSdk 37; CI uses this toolchain.
+- The full SDK variant is used for H.264/AAC playback. The vendor quotes roughly 91 MB per native architecture before delivery optimization.
+- Desktop mode changes Cefrium's user agent; viewport parity needs device validation.
+- Activity and runtime permission results are forwarded. Cefrium download observers and richer Chrome permission/context-menu handlers still need native integration.
+- Do not describe this as production-verified until physical Android testing passes. Cefrium's API is pre-1.0 and may change.

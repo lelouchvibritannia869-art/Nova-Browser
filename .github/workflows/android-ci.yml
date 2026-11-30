@@ -16,12 +16,12 @@ jobs:
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "25"
       - uses: android-actions/setup-android@v4
         with:
           packages: ''
-      - name: Install Android NDK and CMake
-        run: sdkmanager --install "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Install Android SDK, NDK and CMake
+        run: sdkmanager --install "platforms;android-37" "build-tools;37.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
@@ -31,7 +31,7 @@ jobs:
         run: cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 build --release -p nova-core
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.13"
+          gradle-version: "9.7.1"
       - name: Run Android unit tests
         run: gradle --no-daemon :app:testDebugUnitTest
       - name: Build ABI-split debug APKs

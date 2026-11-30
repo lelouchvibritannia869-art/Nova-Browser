@@ -42,10 +42,11 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     @Volatile private var mediaPlaying = false
     var onMediaPlaybackChanged: ((Boolean) -> Unit)? = null
 
-    fun isMediaPlaying(): Boolean = mediaPlaying
+    override fun isMediaPlaying(): Boolean = mediaPlaying
     var onExternalResponse: ((WebResponse) -> Unit)? = null
-    var onPageError: ((String?) -> Unit)? = null
-    var onPageStarted: ((String) -> Unit)? = null
+    override var onPageError: ((String?) -> Unit)? = null
+    override var onPageStarted: ((String) -> Unit)? = null
+    override var onTitleChanged: ((String) -> Unit)? = null
     var onFilePrompt: ((FilePrompt) -> GeckoResult<PromptResponse>?)? = null
     var onCrashRecovered: (() -> Unit)? = null
 
@@ -178,13 +179,13 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
         )
     }
 
-    fun setDesktopMode(enabled: Boolean) {
+    override fun setDesktopMode(enabled: Boolean) {
         desktopMode = enabled
         applyDesktopMode(session)
         session.reload()
     }
 
-    fun setActive(active: Boolean) {
+    override fun setActive(active: Boolean) {
         session.setActive(active)
     }
 
