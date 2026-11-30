@@ -65,4 +65,29 @@ class BrowserSyncSnapshotCodecInstrumentedTest {
             .toString()
         assertThrows(IllegalArgumentException::class.java) { codec().validateVaultSnapshot(unsafe) }
     }
+    @Test
+    fun rejectsCredentialBearingUrlsInBrowserSnapshots() {
+        val bookmark = JSONObject().put("version", 1)
+            .put("bookmarks", JSONArray().put(JSONObject().put("url", "https://alice:secret@example.com/")))
+            .toString()
+        val history = JSONObject().put("version", 1)
+            .put("history", JSONArray().put(JSONObject().put("url", "http://alice:secret@example.com/")))
+            .toString()
+        val tab = JSONObject().put("version", 1)
+            .put("tabs", JSONArray().put(JSONObject().put("url", "https://alice:secret@example.com/")))
+            .toString()
+        listOf(bookmark, history, tab).forEach { snapshot ->
+            assertThrows(IllegalArgumentException::class.java) { codec().validateBrowserSnapshot(snapshot) }
+        }
+    }
+
+    @Test
+    fun acceptsInternationalHostsAndEncodedPathCharacters() {
+        val snapshot = JSONObject().put("version", 1)
+            .put("bookmarks", JSONArray().put(JSONObject().put("url", "https://bücher.de/a|b?q=1|2")))
+            .put("history", JSONArray().put(JSONObject().put("url", "https://my_host.example/path")))
+            .toString()
+        codec().validateBrowserSnapshot(snapshot)
+    }
+
 }
