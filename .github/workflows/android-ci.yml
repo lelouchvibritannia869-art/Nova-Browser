@@ -58,7 +58,7 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -no-metrics
           disable-animations: true
           emulator-boot-timeout: 900
-          script: gradle --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nova.browser.data.OfflineSnapshotRepositoryInstrumentedTest,com.nova.browser.data.BrowserSyncSnapshotCodecInstrumentedTest
+          script: gradle --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nova.browser.data.OfflineSnapshotRepositoryInstrumentedTest,com.nova.browser.data.BrowserSyncSnapshotCodecInstrumentedTest,com.nova.browser.data.NavigationHistoryRepositoryInstrumentedTest
       - name: Build ABI-split debug APKs
         run: gradle --no-daemon :app:assembleDebug
       - name: Report arm64 debug APK size
