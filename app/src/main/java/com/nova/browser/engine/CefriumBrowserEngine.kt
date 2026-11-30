@@ -27,6 +27,8 @@ import java.net.URLConnection
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import org.json.JSONObject
+import org.json.JSONTokener
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 
@@ -397,6 +399,24 @@ class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
         val record = offlineSnapshots.saveSnapshot(state.targetUrl, state.title, state.resources.values.toList(), complete)
         onOfflineCaptureFinished?.invoke(record, if (record == null) "The offline archive could not be verified or saved" else null)
     }
+    override fun extractPageText(callback: (String?) -> Unit) {
+        if (closed) { callback(null); return }
+        val script = "JSON.stringify({title:document.title||'',text:(document.body&&document.body.innerText||'').slice(0,14000)})"
+        runCatching {
+            browser.evaluateJavaScript(script, ValueCallback { raw ->
+                val decoded = runCatching { JSONTokener(raw.orEmpty()).nextValue() }.getOrNull()
+                val payload = when (decoded) {
+                    is JSONObject -> decoded
+                    is String -> runCatching { JSONObject(decoded) }.getOrNull()
+                    else -> null
+                }
+                val title = payload?.optString("title").orEmpty()
+                val text = payload?.optString("text").orEmpty()
+                callback(listOf(title, text).filter { it.isNotBlank() }.joinToString("\n\n").take(16_000).ifBlank { null })
+            })
+        }.onFailure { callback(null) }
+    }
+
     override fun goBack() { safeGetNavigation = false; if (browser.canGoBack()) browser.goBack() }
     override fun goForward() { safeGetNavigation = false; if (browser.canGoForward()) browser.goForward() }
     override fun reload() { safeGetNavigation = false; browser.reload() }
