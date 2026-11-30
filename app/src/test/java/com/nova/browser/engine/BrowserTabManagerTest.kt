@@ -56,4 +56,13 @@ class BrowserTabManagerTest {
         val manager = BrowserTabManager(listOf(tab), "missing")
         assertEquals(tab.id, manager.activeTabId)
     }
+    @Test fun privateAndGuestTabsHaveABoundedCombinedLimit() {
+        val manager = BrowserTabManager()
+        manager.create(TabMode.PRIVATE)
+        manager.create(TabMode.GUEST)
+        assertFalse(manager.canCreate(TabMode.PRIVATE))
+        assertFalse(manager.canCreate(TabMode.GUEST))
+        assertEquals(BrowserTabManager.MAX_EPHEMERAL_TABS, manager.all().count { it.mode != TabMode.NORMAL })
+    }
+
 }
