@@ -45,6 +45,7 @@ import com.nova.browser.data.BookmarkRepository
 import com.nova.browser.data.BrowserSettingsRepository
 import com.nova.browser.data.DownloadRecord
 import com.nova.browser.data.DownloadRepository
+import com.nova.browser.data.DownloadCancelResult
 import com.nova.browser.data.NavigationHistoryRepository
 import com.nova.browser.data.PasswordGenerator
 import com.nova.browser.data.PasswordVaultRepository
@@ -765,9 +766,18 @@ class MainActivity : ComponentActivity() {
                             AlertDialog.Builder(this@MainActivity).setTitle("Cancel download?")
                                 .setMessage("Nova will re-check the transfer before canceling. If Android completes the download between that check and cancellation, the completed file may also be removed. Keep the download if you cannot risk losing it.")
                                 .setPositiveButton("Cancel transfer") { _, _ ->
-                                    if (!downloads.cancelIfActive(record)) {
-                                        downloads.removeRecord(record)
-                                        Toast.makeText(this@MainActivity, "The transfer had already finished or stopped; its file was kept", Toast.LENGTH_LONG).show()
+                                    when (downloads.cancelIfActive(record)) {
+                                        DownloadCancelResult.CANCELLED -> Toast.makeText(this@MainActivity, "Download cancelled", Toast.LENGTH_SHORT).show()
+                                        DownloadCancelResult.ALREADY_FINISHED -> {
+                                            downloads.removeRecord(record)
+                                            Toast.makeText(this@MainActivity, "Download had finished; its file was kept", Toast.LENGTH_LONG).show()
+                                        }
+                                        DownloadCancelResult.STOPPED, DownloadCancelResult.NOT_FOUND -> {
+                                            downloads.removeRecord(record)
+                                            Toast.makeText(this@MainActivity, "No active transfer was found; the file was not removed", Toast.LENGTH_LONG).show()
+                                        }
+                                        DownloadCancelResult.STILL_ACTIVE, DownloadCancelResult.UNKNOWN ->
+                                            Toast.makeText(this@MainActivity, "Android did not confirm cancellation; the transfer remains in the list", Toast.LENGTH_LONG).show()
                                     }
                                     refresh()
                                 }.setNegativeButton("Keep download", null).show()

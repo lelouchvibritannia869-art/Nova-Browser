@@ -78,7 +78,7 @@ class OfflineSnapshotRepository(context: Context) {
             val retained = (all() + record).sortedByDescending { it.createdAt }.take(MAX_SNAPSHOTS)
             val retainedIds = retained.mapTo(mutableSetOf()) { it.id }
             all().filterNot { it.id in retainedIds }.forEach { File(it.archivePath).delete() }
-            persist(retained)
+            check(persist(retained)) { "Failed to persist offline archive metadata" }
             verifiedIds.add(id)
             record
         }.getOrNull().also { if (it == null) { temporary.delete(); target.delete() } }
@@ -161,7 +161,7 @@ class OfflineSnapshotRepository(context: Context) {
         return valid
     }
 
-    private fun persist(records: List<OfflineSnapshotRecord>) {
+    private fun persist(records: List<OfflineSnapshotRecord>): Boolean {
         val array = JSONArray()
         records.takeLast(MAX_SNAPSHOTS).forEach { item ->
             array.put(JSONObject()
@@ -170,7 +170,7 @@ class OfflineSnapshotRepository(context: Context) {
                 .put("createdAt", item.createdAt).put("byteCount", item.byteCount)
                 .put("resourceCount", item.resourceCount).put("hasNoKnownGaps", item.hasNoKnownGaps))
         }
-        prefs.edit().putString(KEY_ITEMS, array.toString()).apply()
+        return prefs.edit().putString(KEY_ITEMS, array.toString()).commit()
     }
 
     private fun JSONObject.toRecord(): OfflineSnapshotRecord? = runCatching {
