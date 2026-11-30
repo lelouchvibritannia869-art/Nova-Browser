@@ -1,0 +1,37 @@
+name: Nova
+options:
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+targets:
+  Nova:
+    type: application
+    platform: iOS
+    sources:
+      - path: NovaApp.swift
+      - path: AddressResolver.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nova.browser.ios
+        PRODUCT_NAME: Nova
+        SWIFT_VERSION: "5.9"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Nova
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        CODE_SIGNING_ALLOWED: NO
+
+  NovaTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Nova
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nova.browser.ios.tests
+        SWIFT_VERSION: "5.9"
+        GENERATE_INFOPLIST_FILE: YES

@@ -1,0 +1,80 @@
+name: Desktop and iOS CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, "rebuild/**", "feature/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Qt desktop (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux
+          - runner: windows-2022
+            platform: windows
+          - runner: macos-14
+            platform: macos
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Linux WebEngine runtime dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2t64 libdbus-1-3 libegl1 libgl1 libnss3 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0
+      - name: Install Qt with WebEngine
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          modules: "qtwebengine"
+          cache: true
+      - name: Configure desktop application
+        run: cmake -S platforms/desktop -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build desktop application
+        run: cmake --build build --config Release --parallel 2
+      - name: Stage Qt runtime deployment
+        run: cmake --install build --prefix dist --config Release
+      - name: Package Linux desktop build
+        if: runner.os == 'Linux'
+        run: tar -czf nova-desktop-linux.tar.gz -C dist .
+      - name: Package Windows desktop build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path dist/* -DestinationPath nova-desktop-windows.zip -Force
+      - name: Package macOS desktop build
+        if: runner.os == 'macOS'
+        run: ditto -c -k --sequesterRsrc --keepParent dist/nova-desktop.app nova-desktop-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nova-desktop-${{ matrix.platform }}
+          path: nova-desktop-${{ matrix.platform }}.*
+          if-no-files-found: error
+
+  ios-simulator:
+    name: iOS WKWebView app and unit tests
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate --spec platforms/ios/project.yml --project platforms/ios/Nova.xcodeproj
+      - name: Run iOS resolver unit tests
+        run: xcodebuild test -project platforms/ios/Nova.xcodeproj -scheme Nova -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+      - name: Build iOS simulator package
+        run: xcodebuild build -project platforms/ios/Nova.xcodeproj -scheme Nova -sdk iphonesimulator -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+      - name: Package iOS simulator app
+        run: ditto -c -k --sequesterRsrc --keepParent build/Build/Products/Release-iphonesimulator/Nova.app nova-ios-simulator.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nova-ios-simulator
+          path: nova-ios-simulator.zip
+          if-no-files-found: error

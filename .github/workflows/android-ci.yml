@@ -3,7 +3,8 @@ name: Android CI
 on:
   pull_request:
   push:
-    branches: [main, "rebuild/**"]
+    branches: [main, "rebuild/**", "feature/**"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -40,6 +41,14 @@ jobs:
           gradle-version: "9.7.1"
       - name: Run Android unit tests
         run: gradle --no-daemon :app:testDebugUnitTest
+      - name: Run Android emulator smoke tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          script: gradle --no-daemon :app:connectedDebugAndroidTest
       - name: Build ABI-split debug APKs
         run: gradle --no-daemon :app:assembleDebug
       - name: Report arm64 APK size
@@ -49,3 +58,42 @@ jobs:
           name: nova-debug-apk-arm64
           path: app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
           if-no-files-found: error
+
+  browserstack-smoke:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: nova-debug-apk-arm64
+          path: artifacts
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Upload APK to BrowserStack
+        id: upload
+        env:
+          BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
+          BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$BROWSERSTACK_USERNAME" || -z "$BROWSERSTACK_ACCESS_KEY" ]]; then
+            echo "::error::Add BROWSERSTACK_USERNAME and BROWSERSTACK_ACCESS_KEY repository secrets before running BrowserStack acceptance."
+            exit 1
+          fi
+          apk="$(find artifacts -name 'app-arm64-v8a-debug.apk' -print -quit)"
+          test -n "$apk"
+          response="$(curl --fail-with-body --silent --show-error -u "$BROWSERSTACK_USERNAME:$BROWSERSTACK_ACCESS_KEY" -X POST "https://api-cloud.browserstack.com/app-automate/upload" -F "file=@$apk")"
+          app_url="$(printf '%s' "$response" | jq -er '.app_url')"
+          echo "app_url=$app_url" >> "$GITHUB_OUTPUT"
+      - name: Install Appium client
+        run: pip install "Appium-Python-Client==4.5.1"
+      - name: Run BrowserStack Android smoke test
+        env:
+          BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
+          BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
+          BROWSERSTACK_APP_URL: ${{ steps.upload.outputs.app_url }}
+        run: python -m unittest discover -s tests/browserstack -v
