@@ -40,6 +40,7 @@ interface BrowserEngine {
     fun isMediaPlaying(): Boolean = false
     fun canSafelyHandoffCurrentPage(): Boolean = false
     fun onHostPause() {}
+    fun onHostStop() { onHostPause() }
     fun onHostResume() {}
     fun onPictureInPictureModeChanged(enabled: Boolean) {}
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean = false

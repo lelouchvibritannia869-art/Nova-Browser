@@ -34,7 +34,9 @@ class AiConversationRepository(context: Context) {
     }
 
     fun clear(tabId: String, persistent: Boolean) {
-        if (persistent) prefs.edit().remove(key(tabId)).apply() else ephemeral.remove(tabId)
+        synchronized(lock(tabId)) {
+            if (persistent) prefs.edit().remove(key(tabId)).apply() else ephemeral.remove(tabId)
+        }
     }
 
     private fun lock(id: String) = id.intern()

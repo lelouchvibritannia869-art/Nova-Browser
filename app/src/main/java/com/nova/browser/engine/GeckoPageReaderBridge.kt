@@ -13,7 +13,7 @@ import java.util.UUID
  */
 object GeckoPageReaderBridge {
     private const val EXTENSION_ID = "nova-page-reader@nova.browser"
-    private const val NATIVE_APP = "nova-page-reader"
+    private const val NATIVE_APP = "nova_page_reader"
     private const val EXTENSION_URI = "resource://android/assets/nova_page_reader/"
     private const val REQUEST_TIMEOUT_MS = 6_000L
     private val handler = Handler(Looper.getMainLooper())

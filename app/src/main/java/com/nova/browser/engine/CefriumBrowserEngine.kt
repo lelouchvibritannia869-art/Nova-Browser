@@ -458,6 +458,12 @@ class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
     override fun onHostPause() {
         if (!browser.isClosed() && !inPictureInPicture) { handler.removeCallbacks(mediaPoll); browser.onPause() }
     }
+    override fun onHostStop() {
+        if (!browser.isClosed()) {
+            handler.removeCallbacks(mediaPoll)
+            browser.onPause()
+        }
+    }
     override fun onHostResume() {
         if (!browser.isClosed()) { browser.onResume(); if (active || inPictureInPicture) scheduleMediaPoll() }
     }

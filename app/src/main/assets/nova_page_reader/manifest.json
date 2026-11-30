@@ -3,7 +3,7 @@
   "name": "Nova internal page reader",
   "version": "1.0.0",
   "applications": { "gecko": { "id": "nova-page-reader@nova.browser" } },
-  "permissions": ["nativeMessaging"],
+  "permissions": ["nativeMessaging", "geckoViewAddons"],
   "background": { "scripts": ["background.js"] },
   "content_scripts": [{ "matches": ["http://*/*", "https://*/*"], "js": ["content.js"], "run_at": "document_idle" }]
 }

@@ -86,6 +86,8 @@ import java.net.URI
 import java.net.URLEncoder
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 class MainActivity : ComponentActivity() {
     private lateinit var browser: BrowserEngine
@@ -118,6 +120,8 @@ class MainActivity : ComponentActivity() {
     private val downloadExecutor = Executors.newSingleThreadExecutor()
     private val accountExecutor = Executors.newSingleThreadExecutor()
     private val aiExecutor = Executors.newSingleThreadExecutor()
+    private val aiConversationGenerations = ConcurrentHashMap<String, AtomicLong>()
+    private fun aiGeneration(tabId: String): Long = aiConversationGenerations.computeIfAbsent(tabId) { AtomicLong(0L) }.get()
     private var memoryPressure = false
     private var desktopMode = false
     private var activeWorkspace = "Default"
@@ -572,7 +576,8 @@ class MainActivity : ComponentActivity() {
                 modelInput.setText(providerSettings.model(provider))
             }
         }
-        fun runPrompt(prompt: String, pageContext: String? = null) {
+        fun runPrompt(prompt: String, pageContext: String? = null, expectedGeneration: Long = aiGeneration(tab.id)) {
+            if (expectedGeneration != aiGeneration(tab.id)) return
             val cleanPrompt = prompt.trim().take(8_000)
             if (cleanPrompt.isBlank()) return
             val provider = selectedProvider()
@@ -591,7 +596,11 @@ class MainActivity : ComponentActivity() {
             aiExecutor.execute {
                 val result = runCatching { AiProviderClient.complete(provider, model, apiKey, historySnapshot, pageContext) }
                 apiKey.fill('\u0000')
-                result.onSuccess { conversations.append(tab.id, AiMessage("assistant", it), persistentHistory) }
+                result.onSuccess { response ->
+                    if (expectedGeneration == aiGeneration(tab.id)) {
+                        conversations.append(tab.id, AiMessage("assistant", response), persistentHistory)
+                    }
+                }
                 runOnUiThread {
                     if (dialog.isShowing) renderConversation()
                     result.exceptionOrNull()?.let { Toast.makeText(this, it.message ?: "AI request failed", Toast.LENGTH_LONG).show() }
@@ -600,18 +609,23 @@ class MainActivity : ComponentActivity() {
         }
         actionButton("Send") { runPrompt(messageInput.text.toString()) }
         actionButton("Summarize page") {
+            val expectedGeneration = aiGeneration(tab.id)
             status.text = "Nova · Reading page for AI summary…"
             browser.extractPageText { pageText ->
                 runOnUiThread {
                     if (pageText.isNullOrBlank()) {
                         status.text = "Nova · Page text unavailable"
                         Toast.makeText(this, "Could not read page text from this engine or page", Toast.LENGTH_LONG).show()
-                    } else runPrompt("Summarize the current page in clear bullet points. Include the main idea, important details and any caveats.", pageText)
+                    } else runPrompt("Summarize the current page in clear bullet points. Include the main idea, important details and any caveats.", pageText, expectedGeneration)
                 }
             }
         }
         actionButton("API key") { showAiKeyPrompt(selectedProvider()) }
-        actionButton("Clear chat") { conversations.clear(tab.id, persistentHistory); renderConversation() }
+        actionButton("Clear chat") {
+            aiConversationGenerations.computeIfAbsent(tab.id) { AtomicLong(0L) }.incrementAndGet()
+            conversations.clear(tab.id, persistentHistory)
+            renderConversation()
+        }
         renderConversation()
         dialog.show()
     }
@@ -1601,6 +1615,11 @@ class MainActivity : ComponentActivity() {
         }
         super.onPause()
     }
+    override fun onStop() {
+        if (::browser.isInitialized) browser.onHostStop()
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         memoryPressure = false
