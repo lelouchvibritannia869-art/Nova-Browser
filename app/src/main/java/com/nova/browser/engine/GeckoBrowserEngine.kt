@@ -41,6 +41,7 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     private var lastUrl: String? = null
     private var desktopMode = false
     @Volatile private var mediaPlaying = false
+    @Volatile private var closed = false
     var onMediaPlaybackChanged: ((Boolean) -> Unit)? = null
 
     override fun isMediaPlaying(): Boolean = mediaPlaying
@@ -195,9 +196,12 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     }
 
     override fun close() {
+        if (closed) return
         mediaPlaying = false
-        onMediaPlaybackChanged?.invoke(false)
-        view.releaseSession()
+        runCatching { onMediaPlaybackChanged?.invoke(false) }
+        // Always attempt to close the session even if detaching the view fails.
+        runCatching { view.releaseSession() }
         session.close()
+        closed = true
     }
 }

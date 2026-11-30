@@ -16,30 +16,35 @@
 
 ## Overview
 
-Nova pairs platform-native shells with a small shared core. On Android it renders with GeckoView today. A `BrowserEngine` abstraction keeps browser logic independent of the rendering engine, so another engine can be integrated and runtime-tested without rewriting the app.
+Nova pairs platform-native shells with a small shared core. Android uses Cefrium 0.22.0 for Normal tabs and GeckoView for isolated Private/Guest tabs. A shared `BrowserEngine` abstraction keeps tab and navigation policy independent of the renderer. Cefrium is pre-1.0; physical-device validation is still required.
 
 ## What works today
 
-- **Android shell** (Kotlin) browsing through GeckoView behind an engine-neutral `BrowserEngine` / `BrowserTab` contract.
+- **Android shell** (Kotlin) with Cefrium-backed Normal tabs and GeckoView-backed Private/Guest tabs behind an engine-neutral `BrowserEngine` / `BrowserTab` contract.
 - **Tabs and sessions**: normal, Private and Guest tab modes; tab switching, rename, groups, workspaces, normal-tab restore and private/guest exclusion from persisted tab descriptors.
 - **Nova start page**: local `data:` start page with search form, quick links and a visible provider selector; opening a new tab does not redirect to an external homepage by default.
-- **Low-memory policy**: up to 50 normal tabs are persisted; inactive Gecko sessions are deactivated and only five live engine sessions are retained. An evicted tab reopens at its last URL.
-- **Local browser library**: searchable bookmarks with folders, searchable/removable history, and a download manager view with DownloadManager progress/status and cancel/open actions.
+- **Low-memory policy**: up to 50 normal tabs are persisted; at most two live engines are retained. An evicted tab reopens at its last committed URL, without its in-page back/forward stack. Failed engine closes are retained for retry rather than deleting their storage context.
+- **Local browser library**: searchable bookmarks with folders, searchable/removable history, and a download manager view with DownloadManager progress/status and open/cancel actions. Cancel rechecks status and warns about Android's narrow completion race; removing a completed item from Nova's list keeps the downloaded file.
 - **Session privacy**: Private and Guest sessions use GeckoView private mode with separate per-mode storage contexts. A process-wide registry tracks Activity owners and live tabs. Retired context IDs remain in a durable cleanup journal and cleanup is reissued on later launches; GeckoView exposes no completion callback, so Nova does not claim independently verified erasure. Private/Guest tabs are not persisted as normal tabs or written to normal navigation history.
 - **Shared Rust core** (`nova-core`): URL resolution and conservative top-level engine-handoff validation, exposed through a narrow C ABI and an Android JNI bridge.
 - **Navigation policy and suggestions** with unit tests.
 - **Early desktop (Qt) and iOS (SwiftUI) shells** and a shared web home/navigation prototype.
+- **Offline pages (Cefrium Normal tabs)**: reload-based GET resource capture, local ZIP archive, SHA-256 verification and offline-only replay. Capture is capped at 24 MiB/512 resources and may be partial for lazy/dynamic sites.
+- **Data Saver (Cefrium Normal tabs)**: blocks images, media and prefetches; displays actual received-byte counts and blocked-request counts separately.
+- **Privacy controls**: GeckoView native protections; Cefrium EasyList/YouTube filters, JavaScript GPC signals, best-effort entropy reduction and secure DNS modes.
+- **Account and sync**: manual Supabase sync for normal browsing data and unlocked vault credentials, encrypted with a user-held recovery passphrase. Email OTP requires a valid SMTP provider; sync is not automatic.
+- **Password vault**: Android Keystore-backed AES-GCM storage, device-credential unlock, password generation and Autofill integration.
 - **CI**: Android debug build and unit tests, Rust and web tests, repository structure check.
 
-Not implemented yet: Cefrium engine, Tor routing, VPN, extensions (intentionally excluded), production-grade content blocking, complete offline snapshots, measured Data Saver, cross-device sync, password vault and AI assistant. See the [roadmap](docs/ROADMAP.md).
+Still incomplete or not production-verified: physical-device acceptance for both engines, complete offline coverage (GeckoView/lazy resources), GeckoView Data Saver, reverse Gecko-to-Cefrium handoff, verified OTP delivery, automatic sync, VPN/Tor routing, AI assistant and production-grade security/performance acceptance. Browser extensions remain intentionally excluded. See the [roadmap](docs/ROADMAP.md).
 
-Phase 1–4 implementation is in the current PR. Automated Rust/web/Android tests and APK assembly are being rerun on the latest changes. Physical-device launch and interaction tests are still required; automated build success is not represented as a device test.
+The current PR contains the Android foundation and subsequent phase work. CI is being rerun on the latest changes. Physical-device launch, privacy isolation, media/PiP, file chooser, offline and download tests are still required; automated build success is not represented as a device test.
 
 ## Platforms
 
 | Platform | Shell | Engine |
 | --- | --- | --- |
-| Android | Kotlin app, C++ JNI bridge, shared Rust core | GeckoView |
+| Android | Kotlin app, C++ JNI bridge, shared Rust core | Cefrium (Normal), GeckoView (Private/Guest) |
 | Windows / Linux / macOS | Qt Widgets desktop shell | Qt WebEngine |
 | iOS | SwiftUI shell | WKWebView |
 
@@ -81,7 +86,7 @@ python tools/validate_repo.py     # repository structure check
 ## Project layout
 
 ```text
-app/                 Android app (Kotlin, GeckoView) and JNI/CMake glue
+app/                 Android app (Kotlin, Cefrium + GeckoView) and JNI/CMake glue
 crates/nova-core/    Shared Rust core: URL resolution and navigation-policy primitives
 native/              C++ integration boundary for native adapters
 platforms/desktop/   Qt desktop shell (CMake)
@@ -95,7 +100,7 @@ docs/                Architecture and roadmap
 
 - **Honest claims.** Documentation describes implemented behavior only. Anything else is labeled planned.
 - **Engine-neutral.** Browser logic talks to an abstraction, never directly to an engine.
-- **Local-first.** Browsing data stays on the device. Cloud sync is not implemented.
+- **Local-first.** Browsing data stays on the device by default. Optional sync is manual and encrypted with a user-held recovery passphrase; offline archives and downloads are not synced.
 - **Conservative handoff.** Only safe top-level HTTP(S) GET navigations without embedded credentials may move between engines. POST bodies and unsupported schemes stay put or are rejected.
 - **Small trusted core.** Shared policy lives in a portable Rust crate with no UI or platform APIs.
 

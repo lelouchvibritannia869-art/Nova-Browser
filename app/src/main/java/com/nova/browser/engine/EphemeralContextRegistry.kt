@@ -18,6 +18,8 @@ object EphemeralContextRegistry {
     private var privateId: String? = null
     private var guestId: String? = null
     private val tabCounts = mutableMapOf<TabMode, Int>()
+    private data class FailedSession(val engine: BrowserEngine, val mode: TabMode)
+    private val failedSessions = mutableListOf<FailedSession>()
 
     @Synchronized
     fun acquire(context: Context) {
@@ -36,6 +38,9 @@ object EphemeralContextRegistry {
             tabCounts.clear()
             initialized = true
             persistActive(context)
+            if (failedSessions.isNotEmpty()) retryFailedSessions(context)
+        } else if (ownerCount == 0 && failedSessions.isNotEmpty()) {
+            retryFailedSessions(context)
         }
         ownerCount++
     }
@@ -67,10 +72,21 @@ object EphemeralContextRegistry {
     }
 
     @Synchronized
+    fun retainFailedSession(engine: BrowserEngine, mode: TabMode) {
+        if (failedSessions.none { it.engine === engine }) failedSessions += FailedSession(engine, mode)
+    }
+
+    @Synchronized
     fun releaseOwner(context: Context) {
         if (ownerCount > 0) ownerCount--
         if (ownerCount > 0) return
         if (!initialized) return
+        // A failed close may leave a GeckoSession alive. Keep its context ID and
+        // tab count until a later Activity can successfully close that session.
+        if (failedSessions.isNotEmpty() || tabCounts.values.any { it > 0 }) {
+            persistActive(context)
+            return
+        }
 
         val pending = LinkedHashSet<String>().apply {
             addAll(prefs(context).getStringSet(KEY_PENDING, emptySet()).orEmpty())
@@ -100,6 +116,18 @@ object EphemeralContextRegistry {
         attemptCleanup(context, oldId)
         if (mode == TabMode.PRIVATE) privateId = newId("private") else guestId = newId("guest")
         persistActive(context)
+    }
+
+    private fun retryFailedSessions(context: Context) {
+        val iterator = failedSessions.iterator()
+        while (iterator.hasNext()) {
+            val failed = iterator.next()
+            runCatching { failed.engine.setActive(false) }
+            if (runCatching { failed.engine.close() }.isSuccess) {
+                iterator.remove()
+                if (failed.mode != TabMode.NORMAL) unregisterTab(context, failed.mode)
+            }
+        }
     }
 
     private fun attemptPendingCleanup(context: Context) {

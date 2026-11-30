@@ -315,16 +315,30 @@ class MainActivity : ComponentActivity() {
         while (engines.size > MAX_LIVE_ENGINES) {
             val candidate = engines.keys.filter { it != activeId }
                 .minByOrNull { id -> tabManager.find(id)?.lastAccessedAt ?: Long.MIN_VALUE } ?: break
-            engines.remove(candidate)?.let { old ->
-                old.setActive(false)
-                runCatching { old.close() }
+            val old = engines[candidate] ?: continue
+            runCatching { old.setActive(false) }
+            if (runCatching { old.close() }.isSuccess) {
+                engines.remove(candidate, old)
+            } else {
+                runCatching { old.setActive(true) }
+                Toast.makeText(this, "Nova kept this tab's engine alive because it did not close cleanly", Toast.LENGTH_LONG).show()
+                break
             }
         }
     }
 
     private fun closeTab(id: String) {
         val closingMode = tabManager.find(id)?.mode ?: TabMode.NORMAL
-        engines.remove(id)?.close()
+        val engine = engines[id]
+        if (engine != null) {
+            runCatching { engine.setActive(false) }
+            if (runCatching { engine.close() }.isFailure) {
+                runCatching { engine.setActive(true) }
+                Toast.makeText(this, "The browser engine could not close safely. The tab was kept; try closing it again.", Toast.LENGTH_LONG).show()
+                return
+            }
+            engines.remove(id, engine)
+        }
         val next = tabManager.close(id)
         EphemeralContextRegistry.unregisterTab(this, closingMode)
         if (next == null) {
@@ -1168,10 +1182,19 @@ class MainActivity : ComponentActivity() {
 
     private fun restartLiveSessionsForPrivacyChange() {
         val activeId = tabManager.activeTabId ?: return
-        engines.values.toList().forEach { engine -> runCatching { engine.close() } }
-        engines.clear()
+        val failed = mutableListOf<String>()
+        engines.entries.toList().forEach { (id, engine) ->
+            runCatching { engine.setActive(false) }
+            if (runCatching { engine.close() }.isSuccess) engines.remove(id, engine) else failed += id
+        }
+        if (activeId in failed) {
+            runCatching { engines[activeId]?.setActive(true) }
+            Toast.makeText(this, "Privacy settings were saved, but the active engine could not restart safely. Close and reopen this tab to apply them.", Toast.LENGTH_LONG).show()
+            return
+        }
         browserContainer.removeAllViews()
         selectTab(activeId)
+        if (failed.isNotEmpty()) Toast.makeText(this, "Some background tabs could not restart and were kept open", Toast.LENGTH_LONG).show()
     }
     private fun chooseSearchProvider() {
         val providers = SearchProvider.values()
@@ -1277,8 +1300,24 @@ class MainActivity : ComponentActivity() {
         persistTabs()
         pendingFilePrompt?.let { prompt -> pendingFileResult?.complete(prompt.dismiss()) }
         pendingFilePrompt = null; pendingFileResult = null
-        engines.values.toList().forEach { runCatching { it.close() } }; engines.clear()
-        if (::tabManager.isInitialized) tabManager.all().filter { it.mode != TabMode.NORMAL }
+        val tabs = if (::tabManager.isInitialized) tabManager.all() else emptyList()
+        val failedTabIds = mutableSetOf<String>()
+        tabs.forEach { tab ->
+            val engine = engines.remove(tab.id) ?: return@forEach
+            runCatching { engine.setActive(false) }
+            if (runCatching { engine.close() }.isFailure) {
+                failedTabIds += tab.id
+                EphemeralContextRegistry.retainFailedSession(engine, tab.mode)
+            }
+        }
+        engines.values.toList().forEach { engine ->
+            runCatching { engine.setActive(false) }
+            if (runCatching { engine.close() }.isFailure) {
+                EphemeralContextRegistry.retainFailedSession(engine, TabMode.NORMAL)
+            }
+        }
+        engines.clear()
+        tabs.filter { it.mode != TabMode.NORMAL && it.id !in failedTabIds }
             .forEach { EphemeralContextRegistry.unregisterTab(this, it.mode) }
         EphemeralContextRegistry.releaseOwner(this)
         downloadExecutor.shutdown()

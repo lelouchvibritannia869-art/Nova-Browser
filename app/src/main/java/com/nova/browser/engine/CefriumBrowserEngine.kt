@@ -445,11 +445,11 @@ class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
         captureState = null
         resourceOwners.clear()
         if (closed) return
-        closed = true
         handler.removeCallbacksAndMessages(null)
         mediaPlaying = false
-        onMediaPlaybackChanged?.invoke(false)
+        runCatching { onMediaPlaybackChanged?.invoke(false) }
         if (!browser.isClosed()) browser.close()
+        closed = true
     }
 
     private fun mimeTypeForUrl(url: String, isMainFrame: Boolean): String {
