@@ -1,14 +1,12 @@
 name: Android Release
-
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5
@@ -19,9 +17,8 @@ jobs:
       - name: Accept Android SDK licenses
         shell: bash
         run: |
-          set +o pipefail
-          yes | sdkmanager --licenses
           set -o pipefail
+          yes | sdkmanager --licenses
       - name: Install Android SDK, NDK and CMake
         run: sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
       - uses: dtolnay/rust-toolchain@stable
@@ -36,6 +33,19 @@ jobs:
           gradle-version: "9.7.1"
       - name: Build ABI-split release APKs
         run: gradle --no-daemon :app:assembleRelease
+      - name: Enforce 250 MiB per-APK size budget
+        shell: bash
+        run: |
+          set -euo pipefail
+          max_bytes=$((250 * 1024 * 1024))
+          mapfile -t apks < <(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print | sort)
+          if (( ${#apks[@]} == 0 )); then echo "::error::No release APKs were produced."; exit 1; fi
+          for apk in "${apks[@]}"; do
+            size_bytes="$(stat -c '%s' "$apk")"
+            size_mib="$(awk -v n="$size_bytes" 'BEGIN { printf "%.2f", n / 1048576 }')"
+            echo "$apk: $size_mib MiB ($size_bytes bytes)"
+            if (( size_bytes > max_bytes )); then echo "::error::$apk exceeds the 250 MiB APK limit."; exit 1; fi
+          done
       - name: Detect signing configuration
         id: signing
         env:
@@ -50,7 +60,7 @@ jobs:
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Android signing secrets are not configured. This run will publish unsigned release APKs, not store-ready packages."
+            echo "::warning::Signing secrets are absent; this run will publish unsigned APKs, not store-ready packages."
           fi
       - name: Sign release APKs
         if: steps.signing.outputs.signed == 'true'
@@ -62,13 +72,16 @@ jobs:
         run: |
           set -euo pipefail
           for apk in app/build/outputs/apk/release/*.apk; do
-            signed="${apk%.apk}-signed.apk"
+            case "$apk" in
+              *-unsigned.apk) signed="${apk%-unsigned.apk}.apk" ;;
+              *) signed="${apk%.apk}-signed.apk" ;;
+            esac
             apksigner sign --ks "$RUNNER_TEMP/nova-release.jks" --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out "$signed" "$apk"
             apksigner verify --verbose "$signed"
+            rm "$apk"
           done
       - name: Create SHA-256 release manifest
-        run: |
-          find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+        run: find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: nova-android-release-${{ steps.signing.outputs.signed }}

@@ -1,14 +1,11 @@
 name: Desktop and iOS CI
-
 on:
   pull_request:
   push:
     branches: [main]
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   desktop:
     name: Qt desktop (${{ matrix.platform }})
@@ -52,7 +49,6 @@ jobs:
           name: nova-desktop-${{ matrix.platform }}
           path: nova-desktop-${{ matrix.platform }}.*
           if-no-files-found: error
-
   macos-platforms:
     name: macOS desktop and iOS Simulator
     runs-on: macos-15
@@ -80,7 +76,7 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate Xcode project
-        run: xcodegen generate --spec platforms/ios/project.yml --project platforms/ios/Nova.xcodeproj
+        run: xcodegen generate --spec platforms/ios/project.yml
       - name: Run iOS resolver unit tests
         run: xcodebuild test -project platforms/ios/Nova.xcodeproj -scheme Nova -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO
       - name: Build iOS simulator package

@@ -13,18 +13,14 @@
 static QUrl resolveInput(const QString &raw) {
     const QString text = raw.trimmed();
     if (text.isEmpty()) return {};
-
     const QUrl candidate = QUrl::fromUserInput(text);
+    if (candidate.isValid() && !candidate.userInfo().isEmpty()) return {};
     const QString scheme = candidate.scheme().toLower();
     if (candidate.isValid() && !candidate.host().isEmpty() &&
-        (scheme == QStringLiteral("http") || scheme == QStringLiteral("https")) &&
-        candidate.userInfo().isEmpty()) {
-        return candidate;
-    }
-
+        (scheme == QStringLiteral("http") || scheme == QStringLiteral("https"))) return candidate;
     QUrl search(QStringLiteral("https://www.google.com/search"));
     QUrlQuery query;
-    query.addQueryItem(QStringLiteral("q"), text);
+    query.addQueryItem(QStringLiteral("q"), QString::fromLatin1(QUrl::toPercentEncoding(text)));
     search.setQuery(query);
     return search;
 }
@@ -34,10 +30,8 @@ int main(int argc, char **argv) {
     QMainWindow window;
     window.setWindowTitle(QStringLiteral("Nova"));
     window.resize(1280, 820);
-
     auto *view = new QWebEngineView(&window);
     view->settings()->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, false);
-
     auto *toolbar = window.addToolBar(QStringLiteral("Navigation"));
     toolbar->setMovable(false);
     auto *back = toolbar->addAction(QStringLiteral("Back"));
@@ -55,43 +49,30 @@ int main(int argc, char **argv) {
     progress->setTextVisible(false);
     progress->setVisible(false);
     toolbar->addWidget(progress);
-
     auto *status = window.statusBar();
     QObject::connect(back, &QAction::triggered, view, &QWebEngineView::back);
     QObject::connect(forward, &QAction::triggered, view, &QWebEngineView::forward);
     QObject::connect(reload, &QAction::triggered, view, &QWebEngineView::reload);
-    QObject::connect(home, &QAction::triggered, view, [view]() {
-        view->load(QUrl(QStringLiteral("https://www.google.com")));
-    });
+    QObject::connect(home, &QAction::triggered, view, [view]() { view->load(QUrl(QStringLiteral("https://www.google.com"))); });
     const auto navigate = [view, address, status]() {
         const QUrl target = resolveInput(address->text());
-        if (!target.isValid()) {
-            status->showMessage(QStringLiteral("Enter a URL or search term"), 4000);
-            return;
-        }
+        if (!target.isValid()) { status->showMessage(QStringLiteral("Enter a valid URL or search term"), 4000); return; }
         view->load(target);
     };
     QObject::connect(go, &QAction::triggered, &window, navigate);
     QObject::connect(address, &QLineEdit::returnPressed, &window, navigate);
-    QObject::connect(view, &QWebEngineView::urlChanged, address,
-                     [address](const QUrl &url) { address->setText(url.toString()); });
-    QObject::connect(view, &QWebEngineView::titleChanged, &window,
-                     [&window](const QString &title) {
-        window.setWindowTitle((title.isEmpty() ? QStringLiteral("Nova") :
-            title + QStringLiteral(" — Nova")));
+    QObject::connect(view, &QWebEngineView::urlChanged, address, [address](const QUrl &url) { address->setText(url.toString()); });
+    QObject::connect(view, &QWebEngineView::titleChanged, &window, [&window](const QString &title) {
+        window.setWindowTitle(title.isEmpty() ? QStringLiteral("Nova") : title + QStringLiteral(" — Nova"));
     });
     QObject::connect(view, &QWebEngineView::loadStarted, &window, [status, progress]() {
-        status->showMessage(QStringLiteral("Loading…"));
-        progress->setVisible(true);
+        status->showMessage(QStringLiteral("Loading…")); progress->setVisible(true);
     });
     QObject::connect(view, &QWebEngineView::loadProgress, progress, &QProgressBar::setValue);
-    QObject::connect(view, &QWebEngineView::loadFinished, &window,
-                     [status, progress](bool ok) {
+    QObject::connect(view, &QWebEngineView::loadFinished, &window, [status, progress](bool ok) {
         progress->setVisible(false);
-        status->showMessage(ok ? QStringLiteral("Ready") :
-            QStringLiteral("Page failed to load"), 5000);
+        status->showMessage(ok ? QStringLiteral("Ready") : QStringLiteral("Page failed to load"), 5000);
     });
-
     window.setCentralWidget(view);
     view->load(QUrl(QStringLiteral("https://www.google.com")));
     window.show();
