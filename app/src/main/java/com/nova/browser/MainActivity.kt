@@ -287,7 +287,7 @@ class MainActivity : ComponentActivity() {
         selectTab(tab.id)
     }
 
-    /** Keep at most five live Gecko sessions; older background tabs reopen at their last URL. */
+    /** Keep at most two live engines; Cefrium's Chromium process tree is memory-intensive. */
     private fun enforceLiveEngineBudget(activeId: String) {
         while (engines.size > MAX_LIVE_ENGINES) {
             val candidate = engines.keys.filter { it != activeId }
@@ -1085,7 +1085,7 @@ class MainActivity : ComponentActivity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private companion object {
-        const val MAX_LIVE_ENGINES = 5
+        const val MAX_LIVE_ENGINES = 2
         const val NOVA_HOME_URL = "nova://home"
     }
 }
