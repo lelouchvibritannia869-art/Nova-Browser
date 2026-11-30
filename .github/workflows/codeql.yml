@@ -28,7 +28,11 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
       - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses
+        shell: bash
+        run: |
+          set +o pipefail
+          yes | sdkmanager --licenses
+          set -o pipefail
       - name: Install Android SDK, NDK and CMake
         run: sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
       - name: Set up Gradle 9.7.1
