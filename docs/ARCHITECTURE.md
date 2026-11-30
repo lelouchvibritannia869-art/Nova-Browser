@@ -1,0 +1,48 @@
+# Nova architecture
+
+## Language choices
+
+The language list is a recommendation, not a restriction. Use the best-supported language and native API for each component:
+
+- Rust: portable URL resolution, navigation policy and future shared non-UI logic.
+- C++: Android JNI boundary, native integration and Qt desktop shell.
+- Kotlin: Android lifecycle, GeckoView sessions, UI and local browser data.
+- Swift: native iOS shell and WKWebView integration.
+- HTML/CSS/JavaScript: shared browser home/navigation UI where it improves cross-platform reuse.
+- Python: repository validation and development automation only.
+
+## Android
+
+The Android application uses a dual-engine `BrowserEngine` abstraction. Normal tabs prefer Cefrium 0.22.0; Private and Guest tabs use GeckoView with isolated per-mode storage contexts. Rust is linked through CMake and a narrow C ABI/JNI bridge. Cefrium is pre-1.0 and adds a large native payload; this branch is not yet production-verified on physical devices.
+
+Normal tabs use Cefrium's persistent profile. Private and Guest modes create Gecko sessions with `GeckoSessionSettings.Builder.usePrivateMode(true)` and distinct per-mode storage context IDs. A process-wide registry shares those IDs across Activity instances and counts live tabs/owners. If an engine close fails, the engine is retained by the registry and retried when a later Activity acquires the contexts; the context is not retired while that session remains live. Pending IDs are stored before cleanup is requested and retried at the next process launch. GeckoView exposes `clearDataForSessionContext` as a void API with no completion callback, so a successful return is not independent proof of erasure. Private and Guest tab descriptors are not persisted and their URLs are not written to normal browsing history. Inactive sessions are marked inactive; a two-live-engine budget closes least-recently-used background engines only after a successful close. Those evicted tabs are recreated at their last committed URL, so their in-page back/forward stack is not retained.
+
+## Start page and search
+
+Android's default homepage is the internal `nova://home` sentinel. `NovaHomePage` renders a self-contained `data:text/html;base64` document inside the active Gecko session, so opening a new tab does not navigate to an external search engine. The form action is selected from the user's configured provider; the toolbar also exposes a provider selector beside the address field. The native address bar supplies local history/bookmark suggestions. The local start page is excluded from normal navigation history.
+
+## Persistence
+
+Normal tabs, their active selection, workspace and group labels are stored locally. Private/Guest tabs are filtered out before persistence. History, bookmarks, settings and download metadata use separate local stores. History is engine-neutral and stores the engine identifier alongside each entry. Manual Supabase sync supports bookmarks, history, normal tabs, settings and unlocked vault credentials inside a user-held PBKDF2-HMAC-SHA256 + AES-256-GCM recovery envelope. It is not automatic; email OTP delivery needs a valid SMTP provider. Downloads, Private/Guest tabs and offline archives are excluded. The recovery passphrase is not stored by Nova.
+
+## Browser library
+
+Bookmarks support folders, filtering, rename, move and deletion. History supports text search, per-entry removal and clear-all. Downloads use Android DownloadManager for queue/progress/status and MediaStore for Cefrium response bodies. Download byte progress is read from DownloadManager; it is not estimated. Cancel rechecks the transfer status before calling DownloadManager.remove; Android still has a narrow completion race, which the UI warns about. Removing a completed item from Nova's list does not delete its file.
+
+## Engine handoff
+
+Only safe top-level GET requests with HTTP(S) URLs and no embedded credentials may be handed to another engine. Cefrium-to-Gecko handoff is implemented for eligible Normal-tab navigation. POST bodies, cookies, form state, unsupported schemes and credential-bearing URLs are never transferred. Reverse Gecko-to-Cefrium handoff remains unavailable because the Gecko adapter does not reliably expose the navigation method.
+
+## Offline pages and Data Saver
+
+Offline capture is exposed for Cefrium Normal tabs. Nova reloads the current safe-GET page, captures response bodies observed by the Cefrium resource interceptor, and stores a local ZIP archive with a URL manifest and SHA-256 integrity hash. Offline replay serves only saved GET/HEAD resources; missing HTTP(S) resources return 504 instead of falling through to the network. Archives are private to the app and are not cloud-synced. Capture is limited to resources requested during the reload and a short settle window, capped at 24 MiB/512 resources, and may omit lazy or later dynamic resources, service workers, login state and POST-backed content. A no-known-gaps label means no failed/blocked requests were observed; it is not proof of complete site coverage.
+
+The opt-in Data Saver blocks IMAGE, MEDIA and PREFETCH resources on Cefrium Normal tabs. It preserves main documents, scripts, stylesheets, fonts and XHR/fetch. The displayed transferred-byte count uses Cefrium's resource-completion received-byte values; blocked-request counts are shown separately and are not presented as estimated bytes saved. GeckoView tabs do not yet apply this policy.
+
+## Privacy and engine-specific behavior
+
+GeckoView provides native tracking/fingerprinting controls and DoH-first or strict resolver modes. Cefrium uses EasyList/YouTube filtering, JavaScript GPC signals, best-effort JavaScript entropy reduction and automatic/strict secure-DNS modes. Cefrium does not attach Sec-GPC to every request and its fingerprinting controls are not equivalent to GeckoView native protection. Nova does not currently provide a system-wide VPN or Tor routing.
+
+## Platform limits
+
+Desktop currently uses a Qt WebEngine starter; iOS uses a WKWebView starter; Android uses Cefrium for Normal tabs and GeckoView for Private/Guest tabs. Their APIs and capabilities differ. Shared policy does not imply identical rendering, DRM, privacy, PiP or media capabilities. The current arm64 debug APK is approximately 294 MB, above the earlier 100 MB goal; dynamic engine delivery or a packaging change is needed rather than assuming minification alone will solve it.

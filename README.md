@@ -1,2 +1,125 @@
-# Nova-Browser
-Nova Browser — a privacy-focused Android browser with a dual-engine architecture.
+<div align="center">
+
+# Nova Browser
+
+**A privacy-focused, engine-neutral browser. Android first.**
+
+[![Android CI](https://github.com/lelouchvibritannia869-art/Nova-Browser/actions/workflows/android-ci.yml/badge.svg)](https://github.com/lelouchvibritannia869-art/Nova-Browser/actions/workflows/android-ci.yml)
+[![Shared Core CI](https://github.com/lelouchvibritannia869-art/Nova-Browser/actions/workflows/core-ci.yml/badge.svg)](https://github.com/lelouchvibritannia869-art/Nova-Browser/actions/workflows/core-ci.yml)
+[![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg)](LICENSE)
+![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange)
+![Android 10+](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)
+
+</div>
+
+> **Status: pre-alpha.** Nova is an active foundation, not yet a feature-complete browser. This README describes only what the code does today. Planned work lives in the [roadmap](docs/ROADMAP.md).
+
+## Overview
+
+Nova pairs platform-native shells with a small shared core. Android uses Cefrium 0.22.0 for Normal tabs and GeckoView for isolated Private/Guest tabs. A shared `BrowserEngine` abstraction keeps tab and navigation policy independent of the renderer. Cefrium is pre-1.0; physical-device validation is still required.
+
+## What works today
+
+- **Android shell** (Kotlin) with Cefrium-backed Normal tabs and GeckoView-backed Private/Guest tabs behind an engine-neutral `BrowserEngine` / `BrowserTab` contract.
+- **Tabs and sessions**: normal, Private and Guest tab modes; tab switching, rename, groups, workspaces, normal-tab restore and private/guest exclusion from persisted tab descriptors.
+- **Nova start page**: local `data:` start page with search form, quick links and a visible provider selector; opening a new tab does not redirect to an external homepage by default.
+- **Low-memory policy**: up to 50 normal tabs are persisted; at most two live engines are retained. An evicted tab reopens at its last committed URL, without its in-page back/forward stack. Failed engine closes are retained for retry rather than deleting their storage context.
+- **Local browser library**: searchable bookmarks with folders, searchable/removable history, and a download manager view with DownloadManager progress/status and open/cancel actions. Cancel rechecks status and warns about Android's narrow completion race; removing a completed item from Nova's list keeps the downloaded file.
+- **Session privacy**: Private and Guest sessions use GeckoView private mode with separate per-mode storage contexts. A process-wide registry tracks Activity owners and live tabs. Retired context IDs remain in a durable cleanup journal and cleanup is reissued on later launches; GeckoView exposes no completion callback, so Nova does not claim independently verified erasure. Private/Guest tabs are not persisted as normal tabs or written to normal navigation history.
+- **Shared Rust core** (`nova-core`): URL resolution and conservative top-level engine-handoff validation, exposed through a narrow C ABI and an Android JNI bridge.
+- **Navigation policy and suggestions** with unit tests.
+- **Early desktop (Qt) and iOS (SwiftUI) shells** and a shared web home/navigation prototype.
+- **Offline pages (Cefrium Normal tabs)**: reload-based GET resource capture, local ZIP archive, SHA-256 verification and offline-only replay. Capture is capped at 24 MiB/512 resources and may be partial for lazy/dynamic sites.
+- **Data Saver (Cefrium Normal tabs)**: blocks images, media and prefetches; displays actual received-byte counts and blocked-request counts separately.
+- **Privacy controls**: GeckoView native protections; Cefrium EasyList/YouTube filters, JavaScript GPC signals, best-effort entropy reduction and secure DNS modes.
+- **Account and sync**: manual Supabase sync for normal browsing data and unlocked vault credentials, encrypted with a user-held recovery passphrase. Email OTP requires a valid SMTP provider; sync is not automatic.
+- **Password vault**: Android Keystore-backed AES-GCM storage, device-credential unlock, password generation and Autofill integration.
+- **CI**: Android debug build and unit tests, Rust and web tests, repository structure check.
+
+Still incomplete or not production-verified: physical-device acceptance for both engines, complete offline coverage (GeckoView/lazy resources), GeckoView Data Saver, reverse Gecko-to-Cefrium handoff, verified OTP delivery, automatic sync, VPN/Tor routing, AI assistant and production-grade security/performance acceptance. Browser extensions remain intentionally excluded. See the [roadmap](docs/ROADMAP.md).
+
+The current PR contains the Android foundation and subsequent phase work. CI is being rerun on the latest changes. Physical-device launch, privacy isolation, media/PiP, file chooser, offline and download tests are still required; automated build success is not represented as a device test.
+
+## Platforms
+
+| Platform | Shell | Engine |
+| --- | --- | --- |
+| Android | Kotlin app, C++ JNI bridge, shared Rust core | Cefrium (Normal), GeckoView (Private/Guest) |
+| Windows / Linux / macOS | Qt Widgets desktop shell | Qt WebEngine |
+| iOS | SwiftUI shell | WKWebView |
+
+Engines are platform-specific. Nova does not claim identical rendering, extension support or feature parity across platforms.
+
+## Quick start (Android)
+
+**Requirements:** JDK 17, Android SDK 36, NDK 27.2.12479018, CMake 3.22.1, Gradle 8.13, Rust (stable) and `cargo-ndk`.
+
+```bash
+git clone https://github.com/lelouchvibritannia869-art/Nova-Browser.git
+cd Nova-Browser
+
+# Rust targets for the three supported ABIs
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+cargo install cargo-ndk --locked
+
+# Build the shared core, then the debug APKs
+cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 build --release -p nova-core
+gradle :app:assembleDebug
+```
+
+The commands mirror [`android-ci.yml`](.github/workflows/android-ci.yml). APKs are split per ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`) and land in `app/build/outputs/apk/debug/`.
+
+### Run the tests
+
+```bash
+cargo test --workspace            # Rust core
+npm --prefix web test             # web prototype
+gradle :app:testDebugUnitTest     # Android unit tests
+python tools/validate_repo.py     # repository structure check
+```
+
+### Desktop and iOS
+
+- **Desktop:** install Qt 6 with Widgets and WebEngineWidgets, configure `platforms/desktop` with CMake, then build the generated project.
+- **iOS:** add `platforms/ios/NovaApp.swift` to an Xcode iOS App target. iOS uses WKWebView, as Apple's platform rules require.
+
+## Project layout
+
+```text
+app/                 Android app (Kotlin, Cefrium + GeckoView) and JNI/CMake glue
+crates/nova-core/    Shared Rust core: URL resolution and navigation-policy primitives
+native/              C++ integration boundary for native adapters
+platforms/desktop/   Qt desktop shell (CMake)
+platforms/ios/       SwiftUI shell (WKWebView)
+web/                 Shared home/navigation prototype (HTML, CSS, JavaScript)
+tools/               Repository validation and dev automation (Python, not shipped)
+docs/                Architecture and roadmap
+```
+
+## Design principles
+
+- **Honest claims.** Documentation describes implemented behavior only. Anything else is labeled planned.
+- **Engine-neutral.** Browser logic talks to an abstraction, never directly to an engine.
+- **Local-first.** Browsing data stays on the device by default. Optional sync is manual and encrypted with a user-held recovery passphrase; offline archives and downloads are not synced.
+- **Conservative handoff.** Only safe top-level HTTP(S) GET navigations without embedded credentials may move between engines. POST bodies and unsupported schemes stay put or are rejected.
+- **Small trusted core.** Shared policy lives in a portable Rust crate with no UI or platform APIs.
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first and follow the [Code of Conduct](CODE_OF_CONDUCT.md). For bugs and ideas, [open an issue](https://github.com/lelouchvibritannia869-art/Nova-Browser/issues/new/choose).
+
+## Security
+
+Please do not report vulnerabilities in public issues. Follow [SECURITY.md](SECURITY.md) to report them privately.
+
+## License
+
+Nova Browser is licensed under the [Mozilla Public License 2.0](LICENSE). Third-party components such as GeckoView, Qt and their dependencies keep their own licenses. Nova is an independent project and is not affiliated with or endorsed by Mozilla.

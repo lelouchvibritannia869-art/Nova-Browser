@@ -1,0 +1,101 @@
+# Nova Browser roadmap
+
+Status changes only after implementation and automated checks. A passing build is not a substitute for runtime verification on a physical device.
+
+## Phase 1 — Build stability and architecture
+
+**Status: CI complete; physical-device launch verification pending.**
+
+- Android/Kotlin app (`com.nova.browser`), minSdk 29 / targetSdk 36.
+- Rust shared core, C ABI, Android JNI/CMake bridge.
+- Android builds for `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
+- JDK 17, Android SDK 36, NDK 27 and CMake build configuration.
+- GitHub Actions for Android APK, Rust and web tests.
+
+## Phase 2 — Core browsing
+
+**Status: implementation and CI complete; physical-device behavior pending.**
+
+- Local Nova start page with quick links, address bar, visible search-provider selector, URL/search resolution, four providers and local history/bookmark suggestions.
+- Back, forward, reload, home and desktop-site mode.
+- File uploads, downloads, share sheet and download notifications.
+- Page-load failure feedback and Gecko content-process recovery.
+- Conservative Rust navigation policy; no claim of a second Android engine.
+
+## Phase 3 — Tabs and sessions
+
+**Status: implementation added; CI verification pending.**
+
+- Multiple independently owned Gecko sessions and tab switching.
+- Normal, Private and Guest tab modes; private/guest sessions use GeckoView private mode.
+- Normal-tab persistence and restoration (up to 50 normal tabs); private/guest descriptors are never persisted.
+- Tab rename, groups and named workspaces with workspace filtering.
+- Separate ephemeral Private and Guest Gecko storage contexts, managed by a process-wide owner/tab registry; cleanup requests are retried on next launch if the GeckoView call throws or the process stops before returning. GeckoView provides no completion callback, so physical erasure is not independently verified.
+- Inactive-session deactivation and a five-live-session LRU budget for lower-memory devices. Evicted tabs reopen at their last URL; their in-page back/forward stack is not retained.
+
+## Phase 4 — Bookmarks, history and downloads
+
+**Status: implementation added; CI verification pending.**
+
+- Bookmark search, folders, rename, move and delete.
+- History search, per-entry removal and clear-all.
+- Download list with DownloadManager status, measured byte progress, open and cancel/remove actions.
+- Homepage and search-provider settings editor.
+
+## Phase 5 — Password vault and security
+
+**Status: implementation added; real Android Autofill validation pending.**
+
+- Android Keystore AES-GCM local vault, device-credential unlock, manual save, password generation, HTTPS origin normalization and Android Autofill datasets/SaveInfo callback.
+- Verify on current Android versions with real login forms, password managers and accessibility services.
+
+## Phase 6 — Account and cloud sync
+
+**Status: manual encrypted sync implemented; delivery and multi-device acceptance pending.**
+
+- Supabase email OTP, secure token storage/refresh, recoverable PBKDF2-HMAC-SHA256 + AES-256-GCM recovery-passphrase envelope, manual upload/restore and optimistic-concurrency conflict choice.
+- The configured SMTP host is a placeholder, so OTP delivery is not verified. Sync is manual, not automatic; downloads/offline archives are excluded. The user-held recovery passphrase cannot be recovered by Nova.
+
+## Phase 7 — Nova Shield and privacy controls
+
+**Status: core engine enforcement implemented; parity and device validation pending.**
+
+- GeckoView native tracking protection, GPC and fingerprinting settings; secure DNS with DoH-first or strict custom-resolver modes. Cefrium uses EasyList/YouTube rules, JavaScript GPC signals, best-effort entropy reduction and secure DNS.
+- Cefrium does not yet attach Sec-GPC to every request and its fingerprinting controls are not equivalent to GeckoView native protection. Data Saver's image/media/prefetch blocking is a separate opt-in setting. This is not a VPN or Tor.
+
+## Phase 8 — Multiple Android engines
+
+**Status: Cefrium 0.22.0 integrated for Normal tabs; runtime acceptance pending.**
+
+- Normal tabs prefer Cefrium; Private/Guest use isolated GeckoView contexts. Shared engine lifecycle, tab visibility, desktop mode, navigation and history contract is in place.
+- Cefrium-to-Gecko handoff is limited to safe top-level GET navigation; POST bodies/cookies/form state are never replayed. Reverse GeckoView-to-Cefrium handoff is unavailable. Cefrium is pre-1.0 and its full SDK adds substantial APK size.
+
+## Phase 9 — Offline pages and Data Saver
+
+**Status: Cefrium Normal-tab implementation added; complete-site and device validation pending.**
+
+- Reload-based GET resource capture, local ZIP archives, manifest, SHA-256 integrity verification and offline replay of saved resources without network fallback.
+- Data Saver blocks images, media and prefetches on Cefrium and displays actual received bytes from Cefrium's resource-completion callbacks. Blocked request counts are not presented as byte savings.
+- Lazy/dynamic resources, service workers, authenticated POST state and GeckoView snapshots are not covered. Capture is capped at 24 MiB and can be partial.
+
+## Phase 10 — Video and media
+
+**Status: GeckoView media-session and Cefrium media-detection/PiP hooks implemented; device acceptance pending.**
+
+- GeckoView forwards media-session state; Cefrium polls active page video/audio elements and preserves page visibility through PiP transitions.
+- Validate actual video surfaces, rotation, background playback, return-to-app, media-session loss and process recovery on Android devices. Cross-origin iframe media can be missed by Cefrium polling.
+
+## Phase 11 — Desktop and iOS
+
+Planned: packaged Windows/Linux/macOS Qt WebEngine builds and a packaged iOS WKWebView app, with platform capability differences documented.
+
+## Phase 12 — Release quality
+
+Planned: physical-device and BrowserStack regression tests, 4 GB RAM performance, security and recovery testing, signing, reproducible release builds and release documentation.
+
+## Architecture rules
+
+- Choose languages per component; the proposed language list is guidance, not a constraint.
+- No extensions are planned or to be reintroduced.
+- No VPN/Tor or second-engine claims without real routing/integration and tests.
+- Protect `main`; implement on feature branches and merge only after required checks and review pass.

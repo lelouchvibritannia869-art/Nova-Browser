@@ -1,0 +1,51 @@
+plugins {
+    id("com.android.application")
+    id("com.cefrium") version "0.22.0"
+}
+android {
+    namespace = "com.nova.browser"
+    compileSdk = 37
+    ndkVersion = "27.2.12479018"
+    buildFeatures { buildConfig = true }
+    defaultConfig {
+        buildConfigField("String", "SUPABASE_URL", "\"https://ycgubmykjhikjyfbgycp.supabase.co\"")
+        buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_ZF96tMq70_feRUTBZ2fV2A_XTM04aEP\"")
+        applicationId = "com.nova.browser"
+        minSdk = 29
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.1.0-rebuild"
+        externalNativeBuild { cmake { cppFlags += "-std=c++20" } }
+    }
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = false
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+        debug { applicationIdSuffix = ".debug"; versionNameSuffix = "-debug" }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
+    packaging { jniLibs { useLegacyPackaging = true } }
+}
+dependencies {
+    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.appcompat:appcompat:1.7.1")
+    implementation("com.google.android.material:material:1.13.0")
+    implementation("org.mozilla.geckoview:geckoview:149.0.20260330092855")
+    implementation("com.cefrium:cefrium-sdk:0.22.0")
+    implementation("androidx.mediarouter:mediarouter:1.7.0")
+    implementation("androidx.browser:browser:1.8.0")
+    testImplementation("junit:junit:4.13.2")
+}
