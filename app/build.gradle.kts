@@ -1,51 +1,55 @@
-name: Android CI
-
-on:
-  pull_request:
-  push:
-    branches: [main, "rebuild/**"]
-
-permissions:
-  contents: read
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "25"
-      - uses: android-actions/setup-android@v4
-        with:
-          packages: ''
-      - name: Accept Android SDK licenses
-        shell: bash
-        run: |
-          set +o pipefail
-          yes | sdkmanager --licenses
-          set -o pipefail
-      - name: Install Android SDK, NDK and CMake
-        run: sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
-      - name: Build shared Rust core for Android ABIs
-        run: cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 build --release -p nova-core
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "9.7.1"
-      - name: Run Android unit tests
-        run: gradle --no-daemon :app:testDebugUnitTest
-      - name: Build ABI-split debug APKs
-        run: gradle --no-daemon :app:assembleDebug
-      - name: Report arm64 APK size
-        run: du -h app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: nova-debug-apk-arm64
-          path: app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
-          if-no-files-found: error
+plugins {
+    id("com.android.application")
+    id("com.cefrium") version "0.22.0"
+}
+android {
+    namespace = "com.nova.browser"
+    compileSdk = 37
+    ndkVersion = "27.2.12479018"
+    buildFeatures { buildConfig = true }
+    defaultConfig {
+        buildConfigField("String", "SUPABASE_URL", "\"https://ycgubmykjhikjyfbgycp.supabase.co\"")
+        buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_ZF96tMq70_feRUTBZ2fV2A_XTM04aEP\"")
+        applicationId = "com.nova.browser"
+        minSdk = 29
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.1.0-rebuild"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        externalNativeBuild { cmake { cppFlags += "-std=c++20" } }
+    }
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = false
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+        debug { applicationIdSuffix = ".debug"; versionNameSuffix = "-debug" }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
+    packaging { jniLibs { useLegacyPackaging = true } }
+}
+dependencies {
+    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.appcompat:appcompat:1.7.1")
+    implementation("com.google.android.material:material:1.13.0")
+    implementation("org.mozilla.geckoview:geckoview:149.0.20260330092855")
+    implementation("com.cefrium:cefrium-sdk:0.22.0")
+    implementation("androidx.mediarouter:mediarouter:1.7.0")
+    implementation("androidx.browser:browser:1.8.0")
+    testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+}
