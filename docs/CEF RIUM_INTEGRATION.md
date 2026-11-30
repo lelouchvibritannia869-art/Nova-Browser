@@ -22,3 +22,7 @@ The full SDK is used for H.264/AAC codec support. The vendor reports roughly 91 
 ## Privacy parity
 
 Nova applies the configured DoH endpoint to Cefrium in strict mode (RFC 8484 URI template); unlike GeckoView's DoH-first mode, Cefrium does not fall back to the system resolver if the endpoint fails. Global Privacy Control, fingerprinting protection and GeckoView's native tracking-protection setting are not yet mirrored in Cefrium, so those protections are not active on Normal Chromium tabs. Cefrium's component updater remains enabled for security-data freshness and contacts update.googleapis.com with component metadata and a random component identifier, not browsing URLs or typed data.
+
+## Shared Android Application Zygote
+
+GeckoView and Cefrium both declare an application-level zygote preload class. Nova resolves the manifest collision with NovaZygotePreload, which invokes both vendor preload hooks so neither engine loses its preload initialization on Android versions that use Application Zygotes.

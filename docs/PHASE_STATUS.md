@@ -49,3 +49,5 @@ This document distinguishes source code from CI verification and physical-device
 - Cefrium secure DNS is configured from Nova settings using RFC 8484 templates. Its strict mode has no system-DNS fallback; the GeckoView resolver retains DoH-first fallback behavior.
 - Cefrium's component updater remains enabled by default to keep certificate-revocation and other security data current; it makes a maintenance request to update.googleapis.com carrying component versions and a random per-component install identifier, not browsing URLs or typed data.
 - Nova's GeckoView-only GPC, fingerprinting protection and native tracking-protection settings are not yet enforced by Cefrium. Do not describe Nova Shield as engine-parity complete.
+
+- Android manifest integration uses one NovaZygotePreload dispatcher to invoke both GeckoView and Cefrium preload hooks, resolving their conflicting android:zygotePreloadName declarations without disabling either engine's preloading.

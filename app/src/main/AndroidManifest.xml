@@ -1,6 +1,6 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:allowBackup="false" android:label="Nova" android:theme="@style/AppTheme" android:usesCleartextTraffic="false">
+    <application android:zygotePreloadName="com.nova.browser.NovaZygotePreload" tools:replace="android:zygotePreloadName" android:allowBackup="false" android:label="Nova" android:theme="@style/AppTheme" android:usesCleartextTraffic="false">
         <service
             android:name=".security.NovaAutofillService"
             android:label="Nova Password Vault"
