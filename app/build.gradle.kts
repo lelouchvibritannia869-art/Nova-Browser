@@ -6,7 +6,10 @@ android {
     namespace = "com.nova.browser"
     compileSdk = 36
     ndkVersion = "27.2.12479018"
+    buildFeatures { buildConfig = true }
     defaultConfig {
+        buildConfigField("String", "SUPABASE_URL", "\"https://ycgubmykjhikjyfbgycp.supabase.co\"")
+        buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_ZF96tMq70_feRUTBZ2fV2A_XTM04aEP\"")
         applicationId = "com.nova.browser"
         minSdk = 29
         targetSdk = 36

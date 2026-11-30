@@ -50,6 +50,7 @@ import com.nova.browser.data.PasswordGenerator
 import com.nova.browser.data.PasswordVaultRepository
 import com.nova.browser.data.VaultCredential
 import com.nova.browser.data.SearchProvider
+import com.nova.browser.data.SupabaseAuthRepository
 import com.nova.browser.data.TabRepository
 import com.nova.browser.engine.BrowserTab
 import com.nova.browser.engine.BrowserTabManager
@@ -72,6 +73,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var settings: BrowserSettingsRepository
     private lateinit var downloads: DownloadRepository
     private lateinit var passwordVault: PasswordVaultRepository
+    private lateinit var accountAuth: SupabaseAuthRepository
     private var vaultDialog: AlertDialog? = null
     private lateinit var vaultAuthLauncher: ActivityResultLauncher<Intent>
     private lateinit var tabRepository: TabRepository
@@ -90,6 +92,7 @@ class MainActivity : ComponentActivity() {
     private var pendingFilePrompt: FilePrompt? = null
     private var pendingFileResult: GeckoResult<PromptResponse>? = null
     private val downloadExecutor = Executors.newSingleThreadExecutor()
+    private val accountExecutor = Executors.newSingleThreadExecutor()
     private var desktopMode = false
     private var activeWorkspace = "Default"
     private var currentUrl = NOVA_HOME_URL
@@ -108,6 +111,7 @@ class MainActivity : ComponentActivity() {
         settings = BrowserSettingsRepository(this)
         downloads = DownloadRepository(this)
         passwordVault = PasswordVaultRepository(this)
+        accountAuth = SupabaseAuthRepository(this)
         tabRepository = TabRepository(this)
         EphemeralContextRegistry.acquire(this)
         window.statusBarColor = Color.rgb(16, 16, 16)
@@ -301,6 +305,7 @@ class MainActivity : ComponentActivity() {
             menu.add("History").setOnMenuItemClickListener { showHistory(); true }
             menu.add("Downloads").setOnMenuItemClickListener { showDownloads(); true }
             menu.add("Password vault").setOnMenuItemClickListener { openPasswordVault(); true }
+            menu.add("Nova account / sync").setOnMenuItemClickListener { showNovaAccount(); true }
             menu.add("Add bookmark").setOnMenuItemClickListener { addCurrentBookmark(); true }
             menu.add("Group current tab").setOnMenuItemClickListener { promptGroupCurrent(); true }
             menu.add("Move to workspace").setOnMenuItemClickListener { promptWorkspaceCurrent(); true }
@@ -719,6 +724,67 @@ class MainActivity : ComponentActivity() {
         Toast.makeText(this, "$label copied. Clear your clipboard when finished.", Toast.LENGTH_LONG).show()
     }
 
+    private fun showNovaAccount() {
+        accountExecutor.execute {
+            val result = runCatching { accountAuth.refreshSession() }
+            runOnUiThread {
+                val session = result.getOrNull()
+                if (session != null) {
+                    AlertDialog.Builder(this).setTitle("Nova account")
+                        .setMessage("Signed in as ${session.email}\n\nCloud sync is not enabled until encrypted sync and recovery are configured.")
+                        .setPositiveButton("Sign out") { _, _ ->
+                            accountExecutor.execute {
+                                val signedOut = runCatching { accountAuth.signOut() }
+                                runOnUiThread { Toast.makeText(this, if (signedOut.isSuccess) "Signed out" else "Local session cleared", Toast.LENGTH_SHORT).show() }
+                            }
+                        }.setNegativeButton("Close", null).show()
+                } else showNovaEmailPrompt()
+            }
+        }
+    }
+
+    private fun showNovaEmailPrompt() {
+        val input = EditText(this).apply {
+            hint = "Email address"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this).setTitle("Sign in to Nova")
+            .setMessage("Nova will send a six-digit verification code to your email.")
+            .setView(input)
+            .setPositiveButton("Send code") { _, _ ->
+                val email = input.text.toString().trim()
+                accountExecutor.execute {
+                    val sent = runCatching { accountAuth.requestEmailCode(email) }
+                    runOnUiThread {
+                        if (sent.isSuccess) showNovaCodePrompt(email)
+                        else Toast.makeText(this, sent.exceptionOrNull()?.message ?: "Could not send the code", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun showNovaCodePrompt(email: String) {
+        val input = EditText(this).apply {
+            hint = "Six-digit code"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this).setTitle("Verify email")
+            .setMessage("Enter the code sent to $email")
+            .setView(input)
+            .setPositiveButton("Verify") { _, _ ->
+                val code = input.text.toString()
+                accountExecutor.execute {
+                    val verified = runCatching { accountAuth.verifyEmailCode(email, code) }
+                    runOnUiThread {
+                        if (verified.isSuccess) Toast.makeText(this, "Signed in as ${verified.getOrNull()?.email}", Toast.LENGTH_LONG).show()
+                        else Toast.makeText(this, verified.exceptionOrNull()?.message ?: "Verification failed", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
     private fun showSettings() {
         val current = settings.read()
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
@@ -848,6 +914,7 @@ class MainActivity : ComponentActivity() {
             .forEach { EphemeralContextRegistry.unregisterTab(this, it.mode) }
         EphemeralContextRegistry.releaseOwner(this)
         downloadExecutor.shutdown()
+        accountExecutor.shutdown()
         super.onDestroy()
     }
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
