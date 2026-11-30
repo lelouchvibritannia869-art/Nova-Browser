@@ -1,0 +1,91 @@
+name: Six-hour Nova source backup email
+
+on:
+  schedule:
+    - cron: "30 22,4,10,16 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nova-six-hour-email-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+    steps:
+      - name: Check out latest Nova source
+        uses: actions/checkout@v4
+        with:
+          ref: rebuild/android-foundation
+          fetch-depth: 1
+
+      - name: Prepare exact GitHub source ZIP link
+        id: backup
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHA="$(git rev-parse HEAD)"
+          STAMP="$(date -u +'%Y%m%dT%H%M%SZ')"
+          ZIP_URL="https://github.com/${GITHUB_REPOSITORY}/archive/${SHA}.zip"
+          {
+            echo "commit_sha=${SHA}"
+            echo "created_utc=${STAMP}"
+            echo "zip_url=${ZIP_URL}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "Prepared source ZIP link for commit ${SHA}."
+
+      - name: Email the current GitHub source ZIP link
+        if: env.GMAIL_APP_PASSWORD != ''
+        env:
+          COMMIT_SHA: ${{ steps.backup.outputs.commit_sha }}
+          CREATED_UTC: ${{ steps.backup.outputs.created_utc }}
+          ZIP_URL: ${{ steps.backup.outputs.zip_url }}
+        run: |
+          python3 <<'PY'
+          import os, smtplib
+          from email.message import EmailMessage
+
+          sender = recipient = "saharohan870@gmail.com"
+          password = os.environ["GMAIL_APP_PASSWORD"].replace(" ", "")
+
+          message = EmailMessage()
+          message["From"] = sender
+          message["To"] = recipient
+          message["Subject"] = (
+              f"Nova Browser source ZIP — {os.environ['COMMIT_SHA'][:12]} "
+              f"— {os.environ['CREATED_UTC']}"
+          )
+          message.set_content("\n".join([
+              "Your scheduled Nova Browser source backup is ready.",
+              "",
+              "Download the ZIP directly from GitHub:",
+              os.environ["ZIP_URL"],
+              "",
+              "Repository: lelouchvibritannia869-art/Nova-Browser",
+              "Source branch: rebuild/android-foundation",
+              f"Commit: {os.environ['COMMIT_SHA']}",
+              f"Created (UTC): {os.environ['CREATED_UTC']}",
+              "",
+              "This is GitHub's ZIP archive for the exact commit above. "
+              "It contains the tracked repository source; Git history is not included.",
+              "",
+              "Automated Nova Browser backup.",
+          ]))
+
+          with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=45) as smtp:
+              smtp.login(sender, password)
+              smtp.send_message(message)
+          print(f"Backup email with GitHub ZIP link sent to {recipient}.")
+          PY
+
+      - name: Warn if Gmail secret is missing
+        if: env.GMAIL_APP_PASSWORD == ''
+        run: |
+          echo "::error::GMAIL_APP_PASSWORD is missing. No email was sent."
+          exit 1
