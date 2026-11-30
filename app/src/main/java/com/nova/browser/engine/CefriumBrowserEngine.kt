@@ -421,6 +421,7 @@ class CefriumBrowserEngine(activity: Activity) : BrowserEngine {
     override fun onPictureInPictureModeChanged(enabled: Boolean) {
         inPictureInPicture = enabled
         if (!browser.isClosed()) {
+            if (enabled) browser.onResume()
             browser.setPageVisible(active || enabled)
             if (enabled) scheduleMediaPoll()
             else {
