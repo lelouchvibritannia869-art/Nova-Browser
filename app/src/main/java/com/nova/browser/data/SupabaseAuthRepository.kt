@@ -1,5 +1,7 @@
 package com.nova.browser.data
 
+import com.nova.browser.BuildConfig
+
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
