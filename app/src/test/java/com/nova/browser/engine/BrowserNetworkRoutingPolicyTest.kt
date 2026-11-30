@@ -29,4 +29,71 @@ class BrowserNetworkRoutingPolicyTest {
         val normal = BrowserNetworkRoutingPolicy.select(TabMode.NORMAL, oneVpnEnabled = false, engineOverride = EngineType.GECKO)
         assertEquals(BrowserNetworkPlan(EngineType.GECKO, BrowserNetworkRoute.DIRECT), normal)
     }
+    @Test
+    fun ephemeralEnginesAreNotEvictedWhileTheirTabsRemainOpen() {
+        assertEquals(false, BrowserEngineEvictionPolicy.canEvict(TabMode.GUEST, isActive = false))
+        assertEquals(false, BrowserEngineEvictionPolicy.canEvict(TabMode.PRIVATE, isActive = false))
+        assertEquals(true, BrowserEngineEvictionPolicy.canEvict(TabMode.NORMAL, isActive = false))
+        assertEquals(false, BrowserEngineEvictionPolicy.canEvict(TabMode.NORMAL, isActive = true))
+    }
+
+    @Test
+    fun activeProxyHostRemainsTrustedUntilProfileSwitchSucceeds() {
+        val previous = "old-nova-node.cloudburstcdn.com"
+        val next = "new-nova-node.cloudtimecdn.com"
+        OneVpnProxyProvider.setActiveProfileHost(previous)
+        assertEquals(true, OneVpnProxyProvider.isKnownHost(previous))
+        OneVpnProxyProvider.replaceActiveProfileHost(previous, next)
+        assertEquals(true, OneVpnProxyProvider.isKnownHost(next))
+        assertEquals(false, OneVpnProxyProvider.isKnownHost(previous))
+        assertEquals(true, OneVpnProxyProvider.isActiveProfileHost(next))
+        OneVpnProxyProvider.clearActiveProfileHost()
+        assertEquals(false, OneVpnProxyProvider.isActiveProfileHost(next))
+    }
+
+    @Test
+    fun torProbeRunsOnWorkerAndReturnsOnCallbackExecutor() {
+        val callerThread = Thread.currentThread()
+        val worker = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "tor-probe-worker") }
+        val callbackExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "tor-probe-callback") }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val probeThread = java.util.concurrent.atomic.AtomicReference<Thread>()
+        val callbackThread = java.util.concurrent.atomic.AtomicReference<Thread>()
+        try {
+            TorProxyAvailability.checkAsync(worker, callbackExecutor, probe = {
+                probeThread.set(Thread.currentThread())
+                true
+            }) { ready ->
+                assertEquals(true, ready)
+                callbackThread.set(Thread.currentThread())
+                latch.countDown()
+            }
+            assertEquals(true, latch.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(false, probeThread.get() === callerThread)
+            assertEquals("tor-probe-callback", callbackThread.get().name)
+        } finally {
+            worker.shutdownNow()
+            callbackExecutor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun torProbeFailureReturnsUnavailable() {
+        val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val callbackExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val result = java.util.concurrent.atomic.AtomicReference<Boolean>()
+        try {
+            TorProxyAvailability.checkAsync(worker, callbackExecutor, probe = { false }) { ready ->
+                result.set(ready)
+                latch.countDown()
+            }
+            assertEquals(true, latch.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(false, result.get())
+        } finally {
+            worker.shutdownNow()
+            callbackExecutor.shutdownNow()
+        }
+    }
+
 }
