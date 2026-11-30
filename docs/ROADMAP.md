@@ -87,11 +87,21 @@ Status changes only after implementation and automated checks. A passing build i
 
 ## Phase 11 — Desktop and iOS
 
-Planned: packaged Windows/Linux/macOS Qt WebEngine builds and a packaged iOS WKWebView app, with platform capability differences documented.
+**Status: implementation added; cross-platform CI and simulator acceptance pending.**
+
+- Qt WebEngine desktop packaging for Windows, Linux and macOS, including runtime deployment and platform artifacts.
+- XcodeGen SwiftUI/WKWebView iOS app target with a separate HTTP(S)-only address resolver and unit tests.
+- iOS Simulator build/archive is unsigned; device distribution still requires Apple Developer signing assets.
 
 ## Phase 12 — Release quality
 
-Planned: physical-device and BrowserStack regression tests, 4 GB RAM performance, security and recovery testing, signing, reproducible release builds and release documentation.
+**Status: automated acceptance workflows added; CI and physical-device acceptance pending.**
+
+- Android emulator instrumentation covers offline snapshot replay/resource integrity and encrypted sync snapshot codec validation.
+- A separately dispatched BrowserStack App Automate workflow covers Activity launch and address-bar rendering; it requires BrowserStack credentials and runs only from protected `main`.
+- Android ABI-split release APKs are built in CI and each APK is checked against a 250 MiB ceiling. The manual release workflow creates SHA-256 manifests and signs only when the Android keystore secrets are configured; it runs only from protected `main`.
+- CodeQL remains enabled. Dependency Review is deferred because the repository dependency graph is unavailable.
+- Remaining acceptance: successful current CI, BrowserStack run, physical Android 10+ / 4 GB device testing, install/upgrade checks, iOS signing and reproducible signed release outputs.
 
 ## Architecture rules
 

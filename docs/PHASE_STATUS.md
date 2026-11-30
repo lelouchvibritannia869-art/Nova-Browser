@@ -1,6 +1,6 @@
 # Nova Browser — verified phase status
 
-Last audited: 2026-11-30. Active source branch: `rebuild/android-foundation`.
+Last audited: 2026-11-30. Phase 1–10 baseline: `main`; cross-platform/release acceptance PR: #24.
 
 This document distinguishes source code from CI verification and physical-device acceptance. A successful APK build does not prove real-device behavior.
 
@@ -16,12 +16,14 @@ This document distinguishes source code from CI verification and physical-device
 | 8 — Multiple engines | Cefrium 0.22.0 surface renderer is wired for Normal tabs; GeckoView remains the renderer for Private and Guest tabs. A shared BrowserEngine contract routes navigation, tab visibility, host lifecycle, desktop user-agent mode and navigation history. Engine-selection unit tests cover all three tab modes. | CI must validate the JDK 25 / Gradle 9.7.1 / AGP 9.4 / compileSdk 37 toolchain and all ABI APKs. Real-device validation remains for startup, media, file chooser, downloads, permissions, renderer recovery, memory and tab cleanup. Cefrium is pre-1.0/public beta. Reverse GeckoView-to-Cefrium handoff remains unavailable. |
 | 9 — Offline pages and Data Saver | Cefrium normal tabs now capture GET response bodies through the resource interceptor, package the captured page/resources into a ZIP archive with a SHA-256 integrity hash, and replay only saved GET resources without network fallback. Data Saver blocks IMAGE, MEDIA and PREFETCH requests on Cefrium and reports Cefrium-reported received bytes plus blocked-request counts. | Capture is limited to resources requested during a reload and a short network-idle settle window; lazy/dynamic resources, service-worker state, authenticated POST state and GeckoView pages are not archived. The 24 MB capture cap can produce a partial archive. Device verification of offline reopen, resource completeness and byte totals remains. |
 | 10 — Video and media | GeckoView media-session play/pause/stop events and Cefrium active-page video/audio detection feed the shared Activity PiP path; engine lifecycle hooks forward PiP transitions to each renderer. Browser chrome hides in PiP and the manifest enables PiP. | Verify both renderer surfaces, rotation, background playback, app return, media-session loss and process recovery on real devices. Cefrium polling can miss inaccessible cross-origin frames. |
+| 11 — Desktop and iOS | Qt WebEngine desktop packaging for Windows/Linux/macOS; XcodeGen SwiftUI/WKWebView iOS app target, HTTP(S) resolver tests and iOS Simulator archive workflow. | Platform CI must pass on all runners. iOS archive is unsigned; physical iOS distribution requires Apple signing assets. Cross-platform feature parity is not claimed. |
+| 12 — Release quality | Android offline/sync instrumentation, manual BrowserStack launch/address-bar smoke workflow, ABI-split release build, SHA-256 manifest and 250 MiB per-APK size gate are implemented. Release signing is restricted to `main`. | Verify latest Android emulator/release-size and desktop/iOS CI. BrowserStack requires its two repository secrets; signed Android releases require the four keystore secrets. Physical Android 10+/4 GB performance, real device install/upgrade and iOS signing remain. Dependency Review remains disabled while the repository dependency graph is unavailable. |
 
 ## Repository protection
 
 - Repository rulesets block branch deletion and non-fast-forward updates across all branches.
 - Separate rulesets block both deletion and updates of all tags.
-- Pull requests are required for branches other than the active `rebuild/android-foundation` maintenance branch. That branch is protected against deletion/force-push and is excluded only from the PR-only rule so authorized maintenance commits can be pushed.
+- Pull requests are required for branches other than the active `rebuild/android-foundation` maintenance branch and the temporary PR #24 source branch. Both exceptions are protected against deletion/force-push; remove the PR #24 exception after it merges.
 - `main` retains its required status checks and conversation-resolution protection.
 - Secret scanning and push protection are enabled; private vulnerability reporting is enabled.
 - A dedicated CodeQL workflow scans Java/Kotlin on pushes and PRs to `main`, plus weekly, using a manual Gradle 8.13 Kotlin compilation with Android SDK 36 and CodeQL Action v4. Default setup remains unavailable because `main` currently has no recognized source-language files. Rust is not covered by CodeQL.
