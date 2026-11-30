@@ -28,6 +28,8 @@ interface BrowserEngine {
     fun goBack()
     fun goForward() {}
     fun reload()
+    /** Returns visible page text only after an explicit user request. */
+    fun extractPageText(callback: (String?) -> Unit) { callback(null) }
     fun setActive(active: Boolean) {}
     fun setDesktopMode(enabled: Boolean) {}
     fun isMediaPlaying(): Boolean = false
