@@ -324,7 +324,7 @@ class MainActivity : ComponentActivity() {
             if (runCatching { old.close() }.isSuccess) {
                 engines.remove(candidate, old)
             } else {
-                runCatching { old.setActive(true) }
+                // Keep an evicted background engine inactive if native close failed.
                 Toast.makeText(this, "Nova kept this tab's engine alive because it did not close cleanly", Toast.LENGTH_LONG).show()
                 break
             }
@@ -335,9 +335,10 @@ class MainActivity : ComponentActivity() {
         val closingMode = tabManager.find(id)?.mode ?: TabMode.NORMAL
         val engine = engines[id]
         if (engine != null) {
+            val wasActive = tabManager.activeTabId == id
             runCatching { engine.setActive(false) }
             if (runCatching { engine.close() }.isFailure) {
-                runCatching { engine.setActive(true) }
+                runCatching { engine.setActive(wasActive) }
                 Toast.makeText(this, "The browser engine could not close safely. The tab was kept; try closing it again.", Toast.LENGTH_LONG).show()
                 return
             }
@@ -1198,10 +1199,12 @@ class MainActivity : ComponentActivity() {
         val failed = mutableListOf<String>()
         engines.entries.toList().forEach { (id, engine) ->
             runCatching { engine.setActive(false) }
-            if (runCatching { engine.close() }.isSuccess) engines.remove(id, engine) else failed += id
+            if (runCatching { engine.close() }.isSuccess) engines.remove(id, engine) else {
+                failed += id
+                if (id == activeId) runCatching { engine.setActive(true) }
+            }
         }
         if (activeId in failed) {
-            runCatching { engines[activeId]?.setActive(true) }
             Toast.makeText(this, "Privacy settings were saved, but the active engine could not restart safely. Close and reopen this tab to apply them.", Toast.LENGTH_LONG).show()
             return
         }
