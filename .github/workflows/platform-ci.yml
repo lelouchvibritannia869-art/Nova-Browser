@@ -37,11 +37,11 @@ jobs:
           modules: "qtwebengine qtwebchannel qtpositioning"
           cache: true
       - name: Configure desktop application
-        run: cmake -S platforms/desktop -B build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S platforms/desktop -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}/dist"
       - name: Build desktop application
         run: cmake --build build --config Release --parallel 2
       - name: Stage Qt runtime deployment
-        run: cmake --install build --prefix dist --config Release
+        run: cmake --install build --config Release
       - name: Package Linux desktop build
         if: runner.os == 'Linux'
         run: tar -czf nova-desktop-linux.tar.gz -C dist .
