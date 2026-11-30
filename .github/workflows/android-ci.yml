@@ -52,16 +52,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          runner_user="$(id -un)"
+          runner_group="$(id -gn)"
+          kvm_ready=false
           if [[ -e /dev/kvm ]]; then
-            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+            printf 'KERNEL=="kvm", OWNER="%s", GROUP="%s", MODE="0600", OPTIONS+="static_node=kvm"\n' "$runner_user" "$runner_group" | sudo tee /etc/udev/rules.d/99-kvm-runner.rules >/dev/null
             sudo udevadm control --reload-rules
             sudo udevadm trigger --name-match=kvm || true
+            if sudo chown "$runner_user:$runner_group" /dev/kvm && sudo chmod 600 /dev/kvm; then
+              kvm_ready=true
+            fi
           fi
-          if [[ -r /dev/kvm && -w /dev/kvm ]]; then
-            echo "KVM is available to the runner; hardware acceleration can be used."
+          if [[ "$kvm_ready" == true && -r /dev/kvm && -w /dev/kvm ]]; then
+            echo "KVM is available only to the current runner account; hardware acceleration can be used."
           else
             echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
-            echo "::warning::KVM is unavailable or inaccessible. Enabling the Android Emulator 37+ TCG software-emulation fallback."
+            echo "::warning::KVM is unavailable or could not be scoped to the runner account. Enabling the Android Emulator 37+ TCG software-emulation fallback."
           fi
       - name: Run offline and sync instrumentation tests on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
