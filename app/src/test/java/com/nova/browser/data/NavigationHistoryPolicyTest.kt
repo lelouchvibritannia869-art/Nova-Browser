@@ -10,6 +10,12 @@ class NavigationHistoryPolicyTest {
         assertEquals("http://example.com/", NavigationHistoryPolicy.normalizeUrl("HTTP://example.com/"))
     }
 
+    @Test fun acceptsPreviouslySupportedCharactersAndHostNames() {
+        assertEquals("https://example.com/a?x=1|2", NavigationHistoryPolicy.normalizeUrl("https://example.com/a?x=1|2"))
+        assertEquals("https://my_host.example/", NavigationHistoryPolicy.normalizeUrl("https://my_host.example/"))
+        assertEquals("https://bücher.de/", NavigationHistoryPolicy.normalizeUrl("https://bücher.de/"))
+    }
+
     @Test fun rejectsNonWebAndCredentialBearingUrls() {
         assertNull(NavigationHistoryPolicy.normalizeUrl("javascript:alert(1)"))
         assertNull(NavigationHistoryPolicy.normalizeUrl("file:///etc/passwd"))

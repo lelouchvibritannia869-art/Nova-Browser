@@ -114,9 +114,9 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
                 error: WebRequestError
             ): GeckoResult<String>? {
                 onPageError?.invoke(uri)
-                // Let GeckoView render its native network/error page instead of replacing
-                // the failed navigation with a misleading, empty about:blank document.
-                return null
+                // GeckoView 149 halts the load for a null or HTTP(S) override URI.
+                // Return a small local document so the user sees an actionable error page.
+                return GeckoResult.fromValue(GeckoErrorPage.dataUri())
             }
 
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
