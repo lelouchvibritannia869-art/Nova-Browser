@@ -41,6 +41,7 @@ class CefriumBrowserEngine(
 ) : BrowserEngine {
     private val browser: CefriumBrowser
     private val profile: CefriumProfile
+    private val proxyOwnerId = java.util.UUID.randomUUID().toString()
     @Volatile private var activeVpnHost: String? = null
     @Volatile private var activeVpnGeneration: Long = 0L
     var onProxyFailure: ((Int) -> Unit)? = null
@@ -104,7 +105,7 @@ class CefriumBrowserEngine(
 
     init {
         val settings = BrowserSettingsRepository(activity).read()
-        dataSaverEnabled = settings.dataSaver
+        dataSaverEnabled = BrowserNetworkRoutingPolicy.shouldApplyDataSaver(settings.dataSaver, networkRoute)
         val dnsMode = when {
             !settings.secureDnsEnabled -> CefriumSecureDnsMode.OFF
             settings.secureDnsStrict -> CefriumSecureDnsMode.SECURE
@@ -129,7 +130,12 @@ class CefriumBrowserEngine(
             CefriumBrowser.createWithSurface(activity)
         }
         profile = browser.getProfile()
-        configureNetworkRoute()
+        try {
+            configureNetworkRoute()
+        } catch (failure: Throwable) {
+            runCatching { if (!browser.isClosed()) browser.close() }
+            throw failure
+        }
         browser.setResourceInterceptor(object : CefriumResourceInterceptor {
             override fun shouldBlockRequest(request: CefriumBrowser.ResourceRequest): Boolean {
                 if (offlineSnapshotId != null) return false
@@ -307,6 +313,11 @@ class CefriumBrowserEngine(
                 item: CefriumBrowser.DownloadItem,
                 callback: CefriumBrowser.BeforeDownloadCallback
             ) {
+                if (networkRoute == BrowserNetworkRoute.TOR) {
+                    callback.cancel()
+                    onDownloadFailed?.invoke(item.url.orEmpty())
+                    return
+                }
                 val base = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: activity.filesDir
                 val directory = File(base, "Nova").apply { mkdirs() }
                 val suggested = item.suggestedName.orEmpty().ifBlank { "nova-download" }
@@ -328,7 +339,7 @@ class CefriumBrowserEngine(
             BrowserNetworkRoute.DIRECT -> {
                 profile.setProxyErrorListener(null)
                 profile.clearProxy()
-                OneVpnProxyProvider.clearActiveProfileHost()
+                // A direct-profile engine must not revoke another live engine's proxy trust.
                 profile.setWebRtcIpHandlingPolicy(CefriumProfile.WEBRTC_DEFAULT)
             }
             BrowserNetworkRoute.ONE_VPN -> {
@@ -339,7 +350,7 @@ class CefriumBrowserEngine(
                 check(profile.setWebRtcIpHandlingPolicy(CefriumProfile.WEBRTC_DISABLE_NON_PROXIED_UDP)) {
                     "Cefrium could not disable WebRTC paths that bypass the 1VPN proxy"
                 }
-                activeVpnGeneration = OneVpnProxyProvider.setActiveProfileHost(activeVpnHost)
+                activeVpnGeneration = OneVpnProxyProvider.setActiveProfileHost(proxyOwnerId, activeVpnHost)
                 profile.setProxyErrorListener { _, _, error, mainFrame ->
                     if (mainFrame) handler.post { if (!closed) onProxyFailure?.invoke(error) }
                 }
@@ -348,7 +359,7 @@ class CefriumBrowserEngine(
                         if (!closed && host != activeVpnHost) {
                             val previousHost = activeVpnHost
                             val nextGeneration = OneVpnProxyProvider.updateActiveProfileHost(
-                                previousHost, host, activeVpnGeneration
+                                proxyOwnerId, previousHost, host, activeVpnGeneration
                             ) { profile.setProxy("https://$host:443") }
                             if (nextGeneration != null) {
                                 activeVpnHost = host
@@ -564,7 +575,7 @@ class CefriumBrowserEngine(
         mediaPlaying = false
         runCatching { onMediaPlaybackChanged?.invoke(false) }
         if (networkRoute == BrowserNetworkRoute.ONE_VPN) {
-            OneVpnProxyProvider.clearActiveProfileHost(activeVpnGeneration)
+            OneVpnProxyProvider.clearActiveProfileHost(proxyOwnerId, activeVpnGeneration)
         }
         if (!browser.isClosed()) browser.close()
         closed = true

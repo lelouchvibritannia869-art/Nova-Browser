@@ -72,10 +72,19 @@ class TabRepository(context: Context) {
             persisted: List<BrowserTab>,
             removedIds: Set<String> = emptySet()
         ): List<BrowserTab> {
-            val incoming = current.filter { it.mode == TabMode.NORMAL }
-            val incomingIds = incoming.map { it.id }.toSet()
-            val retained = persisted.filter { it.mode == TabMode.NORMAL && it.id !in incomingIds && it.id !in removedIds }
-            return (incoming + retained).distinctBy { it.id }
+            val incoming = current.filter { it.mode == TabMode.NORMAL }.associateBy { it.id }
+            val stored = persisted.filter { it.mode == TabMode.NORMAL }.associateBy { it.id }
+            val ids = (incoming.keys + stored.keys).filterNot { it in removedIds }
+            return ids.mapNotNull { id ->
+                val local = incoming[id]
+                val saved = stored[id]
+                when {
+                    local == null -> saved
+                    saved == null -> local
+                    saved.lastAccessedAt > local.lastAccessedAt -> saved
+                    else -> local
+                }
+            }
         }
     }
 }

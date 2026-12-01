@@ -39,6 +39,7 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.core.content.ContextCompat
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.widget.PopupMenu
@@ -239,12 +240,9 @@ class MainActivity : ComponentActivity() {
 
     private fun registerBrowserSyncReceiver() {
         val filter = android.content.IntentFilter(BrowserSyncSignals.ACTION_BROWSER_SYNC_APPLIED)
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(browserSyncReceiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(browserSyncReceiver, filter)
-        }
+        ContextCompat.registerReceiver(
+            this, browserSyncReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         browserSyncReceiverRegistered = true
     }
 
@@ -1094,8 +1092,13 @@ class MainActivity : ComponentActivity() {
         val folder = EditText(this).apply { hint = "Folder"; setText("Bookmarks") }
         box.addView(title); box.addView(folder)
         AlertDialog.Builder(this).setTitle("Save bookmark").setView(box).setPositiveButton("Save") { _, _ ->
-            val saved = bookmarks.add(currentUrl, title.text.toString(), folder.text.toString())
-            Toast.makeText(this, if (saved == null) "Only HTTP(S) pages can be bookmarked" else "Bookmark saved", Toast.LENGTH_SHORT).show()
+            val result = runCatching { bookmarks.add(currentUrl, title.text.toString(), folder.text.toString()) }
+            val message = when {
+                result.isFailure -> "Bookmark was not saved"
+                result.getOrNull() == null -> "Only HTTP(S) pages can be bookmarked"
+                else -> "Bookmark saved"
+            }
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         }.setNegativeButton("Cancel", null).show()
     }
 
@@ -1124,14 +1127,24 @@ class MainActivity : ComponentActivity() {
         refresh()
     }
 
+    private fun reportBookmarkEdit(edit: () -> Unit) {
+        val saved = runCatching(edit).isSuccess
+        Toast.makeText(this, if (saved) "Bookmark updated" else "Bookmark edit was not saved", Toast.LENGTH_SHORT).show()
+    }
+
     private fun showBookmarkActions(bookmark: Bookmark) {
         val actions = arrayOf("Open", "Rename", "Move to folder", "Delete")
         AlertDialog.Builder(this).setTitle(bookmark.title).setItems(actions) { _, which -> when (which) {
             0 -> navigate(bookmark.url)
-            1 -> promptText("Bookmark title", bookmark.title) { bookmarks.updateTitle(bookmark.id, it) }
-            2 -> promptText("Folder name", bookmark.folder) { bookmarks.moveToFolder(bookmark.id, it) }
-            3 -> AlertDialog.Builder(this).setMessage("Delete this bookmark?").setPositiveButton("Delete") { _, _ -> bookmarks.remove(bookmark.id) }
-                .setNegativeButton("Cancel", null).show()
+            1 -> promptText("Bookmark title", bookmark.title) { value ->
+                reportBookmarkEdit { bookmarks.updateTitle(bookmark.id, value) }
+            }
+            2 -> promptText("Folder name", bookmark.folder) { value ->
+                reportBookmarkEdit { bookmarks.moveToFolder(bookmark.id, value) }
+            }
+            3 -> AlertDialog.Builder(this).setMessage("Delete this bookmark?").setPositiveButton("Delete") { _, _ ->
+                reportBookmarkEdit { bookmarks.remove(bookmark.id) }
+            }.setNegativeButton("Cancel", null).show()
         } }.show()
     }
 

@@ -31,36 +31,43 @@ internal object OneVpnProxyProvider {
     const val PASSWORD = "ptkx3fqg6v7n"
 
     @Volatile private var knownHosts: List<String> = fallbackHosts
-    @Volatile private var activeProfileHost: String? = null
-    @Volatile private var activeProfileGeneration: Long = 0L
+    private data class ActiveProfile(val host: String, val generation: Long)
+    private val activeProfiles = mutableMapOf<String, ActiveProfile>()
+    private val profileGenerations = mutableMapOf<String, Long>()
     private val refreshLock = Any()
     private val refreshCallbacks = mutableListOf<(String) -> Unit>()
     private var refreshRunning = false
 
     @Synchronized
-    fun setActiveProfileHost(host: String?): Long {
-        activeProfileHost = host?.trim()?.trimEnd('.')?.lowercase()?.takeIf { it.isNotBlank() }
-        activeProfileGeneration += 1L
-        return activeProfileGeneration
+    fun setActiveProfileHost(ownerId: String, host: String?): Long {
+        val normalized = host?.trim()?.trimEnd('.')?.lowercase()?.takeIf { it.isNotBlank() }
+            ?: error("A proxy host is required")
+        val generation = (profileGenerations[ownerId] ?: 0L) + 1L
+        profileGenerations[ownerId] = generation
+        activeProfiles[ownerId] = ActiveProfile(normalized, generation)
+        return generation
     }
 
-    /** Atomically validate the owning profile generation and apply the proxy before publishing its host. */
+    /** Update only the owning engine; other live engines retain their trusted hosts. */
     @Synchronized
-    fun updateActiveProfileHost(previous: String?, next: String, expectedGeneration: Long, applyProxy: () -> Boolean): Long? {
+    fun updateActiveProfileHost(ownerId: String, previous: String?, next: String, expectedGeneration: Long, applyProxy: () -> Boolean): Long? {
+        val current = activeProfiles[ownerId] ?: return null
         val normalizedPrevious = previous?.trim()?.trimEnd('.')?.lowercase()
         val normalizedNext = next.trim().trimEnd('.').lowercase()
-        if (activeProfileGeneration != expectedGeneration || activeProfileHost != normalizedPrevious) return null
+        if (current.generation != expectedGeneration || current.host != normalizedPrevious) return null
         if (!runCatching(applyProxy).getOrDefault(false)) return null
-        activeProfileHost = normalizedNext
-        activeProfileGeneration += 1L
-        return activeProfileGeneration
+        val generation = expectedGeneration + 1L
+        profileGenerations[ownerId] = generation
+        activeProfiles[ownerId] = ActiveProfile(normalizedNext, generation)
+        return generation
     }
 
     @Synchronized
-    fun clearActiveProfileHost(expectedGeneration: Long? = null): Boolean {
-        if (expectedGeneration != null && activeProfileGeneration != expectedGeneration) return false
-        activeProfileHost = null
-        activeProfileGeneration += 1L
+    fun clearActiveProfileHost(ownerId: String, expectedGeneration: Long? = null): Boolean {
+        val current = activeProfiles[ownerId] ?: return false
+        if (expectedGeneration != null && current.generation != expectedGeneration) return false
+        activeProfiles.remove(ownerId)
+        profileGenerations[ownerId] = current.generation + 1L
         return true
     }
 
@@ -70,7 +77,7 @@ internal object OneVpnProxyProvider {
         val normalized = host.substringBefore(':').trim().trimEnd('.').lowercase()
         return knownHosts.any { it.equals(normalized, ignoreCase = true) } ||
             fallbackHosts.any { it.equals(normalized, ignoreCase = true) } ||
-            activeProfileHost.equals(normalized, ignoreCase = true)
+            synchronized(this) { activeProfiles.values.any { it.host.equals(normalized, ignoreCase = true) } }
     }
 
     /** Refresh hostnames off the UI thread; every engine awaiting this shared request is notified. */

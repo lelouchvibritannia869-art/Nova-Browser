@@ -22,6 +22,22 @@ class TabRepositoryMergePolicyTest {
     }
 
     @Test
+    fun newerPersistedTabWinsOverStaleActivitySnapshot() {
+        val stale = tab("same-tab").copy(url = "https://old.example", lastAccessedAt = 100L)
+        val synced = tab("same-tab").copy(url = "https://synced.example", lastAccessedAt = 200L)
+        val merged = TabRepository.mergeTabSnapshots(listOf(stale), listOf(synced))
+        assertEquals("https://synced.example", merged.single().url)
+    }
+
+    @Test
+    fun newerLocalTabEditWinsOverPersistedSnapshot() {
+        val local = tab("same-tab").copy(url = "https://local.example", lastAccessedAt = 300L)
+        val saved = tab("same-tab").copy(url = "https://saved.example", lastAccessedAt = 200L)
+        val merged = TabRepository.mergeTabSnapshots(listOf(local), listOf(saved))
+        assertEquals("https://local.example", merged.single().url)
+    }
+
+    @Test
     fun explicitUserCloseRemovesOnlyTheClosedTab() {
         val merged = TabRepository.mergeTabSnapshots(
             current = listOf(tab("remaining-tab")),

@@ -19,6 +19,9 @@ data class BrowserNetworkPlan(
  * - Private tabs remain on their isolated GeckoView path.
  */
 object BrowserNetworkRoutingPolicy {
+    fun shouldApplyDataSaver(enabled: Boolean, route: BrowserNetworkRoute): Boolean =
+        enabled && route != BrowserNetworkRoute.TOR
+
     fun select(
         mode: TabMode,
         oneVpnEnabled: Boolean,

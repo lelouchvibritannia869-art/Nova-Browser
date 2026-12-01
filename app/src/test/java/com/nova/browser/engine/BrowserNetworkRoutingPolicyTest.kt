@@ -25,6 +25,14 @@ class BrowserNetworkRoutingPolicyTest {
     }
 
     @Test
+    fun dataSaverDoesNotInterceptGuestTorResources() {
+        assertEquals(false, BrowserNetworkRoutingPolicy.shouldApplyDataSaver(true, BrowserNetworkRoute.TOR))
+        assertEquals(true, BrowserNetworkRoutingPolicy.shouldApplyDataSaver(true, BrowserNetworkRoute.DIRECT))
+        assertEquals(true, BrowserNetworkRoutingPolicy.shouldApplyDataSaver(true, BrowserNetworkRoute.ONE_VPN))
+        assertEquals(false, BrowserNetworkRoutingPolicy.shouldApplyDataSaver(false, BrowserNetworkRoute.DIRECT))
+    }
+
+    @Test
     fun manualEngineOverrideStillWorksWhenVpnIsOff() {
         val normal = BrowserNetworkRoutingPolicy.select(TabMode.NORMAL, oneVpnEnabled = false, engineOverride = EngineType.GECKO)
         assertEquals(BrowserNetworkPlan(EngineType.GECKO, BrowserNetworkRoute.DIRECT), normal)
@@ -41,14 +49,15 @@ class BrowserNetworkRoutingPolicyTest {
     fun activeProxyHostRemainsTrustedUntilProfileSwitchSucceeds() {
         val previous = "old-nova-node.cloudburstcdn.com"
         val next = "new-nova-node.cloudtimecdn.com"
-        val generation = OneVpnProxyProvider.setActiveProfileHost(previous)
+        val owner = "engine-a"
+        val generation = OneVpnProxyProvider.setActiveProfileHost(owner, previous)
         assertEquals(true, OneVpnProxyProvider.isKnownHost(previous))
-        val nextGeneration = OneVpnProxyProvider.updateActiveProfileHost(previous, next, generation) { true }
+        val nextGeneration = OneVpnProxyProvider.updateActiveProfileHost(owner, previous, next, generation) { true }
         assertEquals(true, nextGeneration != null)
         assertEquals(true, OneVpnProxyProvider.isKnownHost(next))
         assertEquals(false, OneVpnProxyProvider.isKnownHost(previous))
-        assertEquals(null, OneVpnProxyProvider.updateActiveProfileHost(previous, "stale-nova-node.cloudburstcdn.com", generation) { true })
-        OneVpnProxyProvider.clearActiveProfileHost()
+        assertEquals(null, OneVpnProxyProvider.updateActiveProfileHost(owner, previous, "stale-nova-node.cloudburstcdn.com", generation) { true })
+        OneVpnProxyProvider.clearActiveProfileHost(owner)
     }
 
     @Test
@@ -98,12 +107,15 @@ class BrowserNetworkRoutingPolicyTest {
 
     @Test
     fun closingAnOldVpnEngineCannotClearAReplacementProfile() {
-        val oldGeneration = OneVpnProxyProvider.setActiveProfileHost("old-nova-node.cloudburstcdn.com")
-        val newGeneration = OneVpnProxyProvider.setActiveProfileHost("new-nova-node.cloudtimecdn.com")
-        assertEquals(false, OneVpnProxyProvider.clearActiveProfileHost(oldGeneration))
+        val oldGeneration = OneVpnProxyProvider.setActiveProfileHost("engine-a", "old-nova-node.cloudburstcdn.com")
+        val newGeneration = OneVpnProxyProvider.setActiveProfileHost("engine-b", "new-nova-node.cloudtimecdn.com")
+        assertEquals(false, OneVpnProxyProvider.clearActiveProfileHost("engine-a", oldGeneration + 1L))
+        assertEquals(true, OneVpnProxyProvider.isKnownHost("old-nova-node.cloudburstcdn.com"))
         assertEquals(true, OneVpnProxyProvider.isKnownHost("new-nova-node.cloudtimecdn.com"))
-        assertEquals(true, OneVpnProxyProvider.clearActiveProfileHost(newGeneration))
+        assertEquals(true, OneVpnProxyProvider.clearActiveProfileHost("engine-b", newGeneration))
         assertEquals(false, OneVpnProxyProvider.isKnownHost("new-nova-node.cloudtimecdn.com"))
+        assertEquals(true, OneVpnProxyProvider.isKnownHost("old-nova-node.cloudburstcdn.com"))
+        OneVpnProxyProvider.clearActiveProfileHost("engine-a", oldGeneration)
     }
 
 }
