@@ -134,7 +134,7 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
                     lastUrl = uri
                     GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
                     GeckoPageReaderBridge.unregisterSession(session)
-                    GeckoPageReaderBridge.registerSession(newSession, pageReaderOwnerId)
+                    GeckoPageReaderBridge.registerSession(nextSession, pageReaderOwnerId)
                     view.releaseSession()
                     session.close()
                     this@GeckoBrowserEngine.session = nextSession
