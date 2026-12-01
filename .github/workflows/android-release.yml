@@ -1,0 +1,94 @@
+name: Android Release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    # Never expose signing secrets to a manually dispatched feature/unreviewed ref.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: android-actions/setup-android@v4
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          set +o pipefail
+          yes | sdkmanager --licenses
+          set -o pipefail
+      - name: Install Android SDK, NDK and CMake
+        run: sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Build shared Rust core
+        run: cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 build --release -p nova-core
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.7.1"
+      - name: Build ABI-split release APKs
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Detect signing configuration
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEY_ALIAS" && -n "$ANDROID_KEYSTORE_PASSWORD" && -n "$ANDROID_KEY_PASSWORD" ]]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/nova-release.jks"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Signing secrets are absent; this run will publish unsigned APKs, not store-ready packages."
+          fi
+      - name: Sign release APKs
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for apk in app/build/outputs/apk/release/*.apk; do
+            case "$apk" in
+              *-unsigned.apk) signed="${apk%-unsigned.apk}.apk" ;;
+              *) signed="${apk%.apk}-signed.apk" ;;
+            esac
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$RUNNER_TEMP/nova-release.jks" --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out "$signed" "$apk"
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose "$signed"
+            rm "$apk"
+          done
+      - name: Enforce 250 MiB per-APK size budget
+        shell: bash
+        run: |
+          set -euo pipefail
+          max_bytes=$((250 * 1024 * 1024))
+          mapfile -t apks < <(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print | sort)
+          if (( ${#apks[@]} == 0 )); then echo "::error::No release APKs were produced."; exit 1; fi
+          for apk in "${apks[@]}"; do
+            size_bytes="$(stat -c '%s' "$apk")"
+            size_mib="$(awk -v n="$size_bytes" 'BEGIN { printf "%.2f", n / 1048576 }')"
+            echo "$apk: $size_mib MiB ($size_bytes bytes)"
+            if (( size_bytes > max_bytes )); then echo "::error::$apk exceeds the 250 MiB APK limit."; exit 1; fi
+          done
+      - name: Create SHA-256 release manifest
+        run: find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nova-android-release-${{ steps.signing.outputs.signed }}
+          path: |
+            app/build/outputs/apk/release/*.apk
+            SHA256SUMS.txt
+          if-no-files-found: error

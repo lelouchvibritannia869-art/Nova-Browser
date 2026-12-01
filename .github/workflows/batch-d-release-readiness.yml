@@ -1,0 +1,93 @@
+name: Batch D Release Readiness
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - '.github/workflows/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance-record:
+    name: Validate Phase 1–12 acceptance record
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+      - name: Validate Phase 1–12 acceptance record
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          status = Path("docs/PHASE_STATUS.md").read_text(encoding="utf-8")
+          acceptance = Path("docs/PHASE_6_12_ACCEPTANCE.md").read_text(encoding="utf-8")
+          roadmap = Path("docs/ROADMAP.md").read_text(encoding="utf-8")
+          batch_d = Path("docs/BATCH_D_FINAL_VERIFICATION.md").read_text(encoding="utf-8")
+          phase_numbers = []
+          for line in status.splitlines():
+              if not line.lstrip().startswith("|"):
+                  continue
+              first_cell = line.strip().strip("|").split("|", 1)[0].strip()
+              match = re.match(r"^(\d+)\s+—\s+", first_cell)
+              if match:
+                  phase_numbers.append(int(match.group(1)))
+          expected = list(range(1, 13))
+          if sorted(phase_numbers) != expected:
+              missing = sorted(set(expected) - set(phase_numbers))
+              duplicates = sorted({number for number in phase_numbers if phase_numbers.count(number) > 1})
+              unexpected = sorted(set(phase_numbers) - set(expected))
+              raise SystemExit(
+                  "PHASE_STATUS.md must contain each Phase 1–12 row exactly once; "
+                  f"missing={missing}, duplicates={duplicates}, unexpected={unexpected}"
+              )
+          for token, source in [("250 MiB", acceptance), ("BrowserStack", acceptance), ("VPN", roadmap), ("Private/Guest", acceptance)]:
+              if token not in source:
+                  raise SystemExit(f"Acceptance record is missing required disclosure: {token}")
+          for token in ["automated", "physical-device", "BrowserStack", "signing"]:
+              if token.lower() not in batch_d.lower():
+                  raise SystemExit(f"Batch D record is missing gate category: {token}")
+          print("Phase 1–12 rows and release-gate disclosures are present.")
+          PY
+
+  credential-readiness:
+    # Secrets are never exposed to pull-request code. Check their presence only
+    # during an explicit dispatch from the protected main branch.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    name: Report external credential readiness
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Report external credential readiness
+        env:
+          BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
+          BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          report() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          if [[ -n "$BROWSERSTACK_USERNAME" && -n "$BROWSERSTACK_ACCESS_KEY" ]]; then
+            report "- BrowserStack credentials: configured (smoke run still required)."
+          else
+            report "- BrowserStack credentials: BLOCKED — add BROWSERSTACK_USERNAME and BROWSERSTACK_ACCESS_KEY."
+            echo "::warning::BrowserStack smoke cannot run until both repository secrets are configured."
+          fi
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEY_ALIAS" && -n "$ANDROID_KEYSTORE_PASSWORD" && -n "$ANDROID_KEY_PASSWORD" ]]; then
+            report "- Android signing credentials: configured (signed artifact verification still required)."
+          else
+            report "- Android signing credentials: BLOCKED — add all four Android signing secrets."
+            echo "::warning::A signed Android release cannot be verified until all four signing secrets are configured."
+          fi
+          report "- Physical-device acceptance: requires a real Android 10+ / 4 GB device; CI does not mark this passed."
+          report "- SMTP OTP and two-device sync: require live Supabase SMTP configuration and two authenticated devices."
+          report "- Media/PiP, Autofill and offline completeness: require real-device acceptance."
+          report "- This job reports readiness only; it never treats missing credentials or device tests as passed."

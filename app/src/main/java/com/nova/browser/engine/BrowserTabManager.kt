@@ -8,21 +8,29 @@ class BrowserTabManager(initialTabs: List<BrowserTab> = emptyList(), activeId: S
     fun active(): BrowserTab? = tabs.firstOrNull { it.id == activeTabId }
     fun find(id: String): BrowserTab? = tabs.firstOrNull { it.id == id }
     fun count(): Int = tabs.size
-    fun canCreate(mode: TabMode = TabMode.NORMAL): Boolean =
-        mode != TabMode.NORMAL || normalTabs().size < MAX_NORMAL_TABS
+    fun canCreate(mode: TabMode = TabMode.NORMAL): Boolean = when (mode) {
+        TabMode.NORMAL -> normalTabs().size < MAX_NORMAL_TABS
+        TabMode.PRIVATE, TabMode.GUEST -> tabs.count { it.mode != TabMode.NORMAL } < MAX_EPHEMERAL_TABS
+    }
     fun create(mode: TabMode = TabMode.NORMAL, url: String = "nova://home", title: String = "New tab"): BrowserTab {
-        require(canCreate(mode)) { "Maximum of $MAX_NORMAL_TABS normal tabs reached" }
+        require(canCreate(mode)) {
+            if (mode == TabMode.NORMAL) "Maximum of $MAX_NORMAL_TABS normal tabs reached"
+            else "Maximum of $MAX_EPHEMERAL_TABS Private/Guest tabs reached"
+        }
         val tab = BrowserTab(url = url, title = title, mode = mode); tabs.add(tab); activeTabId = tab.id; return tab
     }
 
-    companion object { const val MAX_NORMAL_TABS = 50 }
+    companion object { const val MAX_NORMAL_TABS = 50; const val MAX_EPHEMERAL_TABS = 2 }
     fun select(id: String): Boolean {
         val index = tabs.indexOfFirst { it.id == id }; if (index < 0) return false
-        tabs[index] = tabs[index].copy(lastAccessedAt = System.currentTimeMillis()); activeTabId = id; return true
+        tabs[index] = tabs[index].copy(lastAccessedAt = maxOf(System.currentTimeMillis(), tabs[index].lastAccessedAt)); activeTabId = id; return true
     }
     fun update(id: String, transform: (BrowserTab) -> BrowserTab): BrowserTab? {
         val index = tabs.indexOfFirst { it.id == id }; if (index < 0) return null
-        return transform(tabs[index]).also { tabs[index] = it }
+        val previous = tabs[index]
+        return transform(previous).copy(
+            lastAccessedAt = maxOf(System.currentTimeMillis(), previous.lastAccessedAt + 1L)
+        ).also { tabs[index] = it }
     }
     fun rename(id: String, title: String): Boolean {
         val clean = title.trim().take(160); if (clean.isEmpty()) return false

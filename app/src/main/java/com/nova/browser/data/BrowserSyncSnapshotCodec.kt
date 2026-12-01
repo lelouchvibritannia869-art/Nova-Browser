@@ -10,6 +10,24 @@ import org.json.JSONObject
 import java.net.URI
 import java.util.UUID
 
+/** Shared lock for browser-state reads, sync apply, and user edits across repository instances. */
+internal val BROWSER_STATE_LOCK = Any()
+
+internal object BrowserSyncLocalSettingsPolicy {
+    /** Privacy and network-routing preferences stay on this device and never conflict through cloud sync. */
+    fun preserveDevicePrivacy(local: BrowserSettings, synced: BrowserSettings): BrowserSettings = synced.copy(
+        dataSaver = local.dataSaver,
+        trackingProtection = local.trackingProtection,
+        clearCookiesOnExit = local.clearCookiesOnExit,
+        secureDnsEnabled = local.secureDnsEnabled,
+        secureDnsUrl = local.secureDnsUrl,
+        globalPrivacyControl = local.globalPrivacyControl,
+        fingerprintingProtection = local.fingerprintingProtection,
+        secureDnsStrict = local.secureDnsStrict,
+        oneVpnEnabled = local.oneVpnEnabled
+    )
+}
+
 /** Converts normal browsing state to/from a JSON payload that must be encrypted before upload. */
 class BrowserSyncSnapshotCodec(context: Context) {
     private val bookmarks = BookmarkRepository(context)
@@ -18,7 +36,7 @@ class BrowserSyncSnapshotCodec(context: Context) {
     private val tabs = TabRepository(context)
     private val vault = PasswordVaultRepository(context)
 
-    fun exportBrowserSnapshot(): String {
+    fun exportBrowserSnapshot(): String = synchronized(BROWSER_STATE_LOCK) {
         val bookmarkJson = JSONArray().apply { bookmarks.all().forEach { item ->
             put(JSONObject().put("id", item.id).put("url", item.url).put("title", item.title)
                 .put("folder", item.folder).put("createdAt", item.createdAt))
@@ -38,12 +56,8 @@ class BrowserSyncSnapshotCodec(context: Context) {
             .put("bookmarks", bookmarkJson).put("history", historyJson)
             .put("tabs", tabJson).put("activeTabId", tabs.restoreActiveId())
             .put("settings", JSONObject().put("homePage", current.homePage)
-                .put("searchProvider", current.searchProvider.name).put("darkMode", current.darkMode)
-                .put("dataSaver", current.dataSaver).put("trackingProtection", current.trackingProtection)
-                .put("clearCookiesOnExit", current.clearCookiesOnExit)
-                .put("secureDnsEnabled", current.secureDnsEnabled).put("secureDnsUrl", current.secureDnsUrl)
-                .put("globalPrivacyControl", current.globalPrivacyControl)
-                .put("fingerprintingProtection", current.fingerprintingProtection).put("secureDnsStrict", current.secureDnsStrict)).toString()
+                .put("homePageTheme", current.homePageTheme.name)
+                .put("searchProvider", current.searchProvider.name).put("darkMode", current.darkMode)).toString()
     }
 
     fun exportVaultSnapshot(): String {
@@ -88,8 +102,35 @@ class BrowserSyncSnapshotCodec(context: Context) {
         }
     }
 
-    fun importBrowserSnapshot(raw: String) {
+    fun importBrowserSnapshot(raw: String) = synchronized(BROWSER_STATE_LOCK) {
         validateBrowserSnapshot(raw)
+        val previous = exportBrowserSnapshot()
+        try {
+            applyBrowserSnapshot(raw)
+        } catch (error: Throwable) {
+            runCatching { applyBrowserSnapshot(previous) }.onFailure(error::addSuppressed)
+            throw error
+        }
+    }
+
+    /** Restores browser state and the password vault as one rollback-protected operation. */
+    fun importSnapshots(browserRaw: String, vaultRaw: String) = synchronized(BROWSER_STATE_LOCK) {
+        check(vault.isUnlocked()) { "Unlock the password vault before restoring synced passwords" }
+        validateBrowserSnapshot(browserRaw)
+        validateVaultSnapshot(vaultRaw)
+        val previousBrowser = exportBrowserSnapshot()
+        val previousVault = exportVaultSnapshot()
+        try {
+            applyBrowserSnapshot(browserRaw)
+            importVaultSnapshot(vaultRaw)
+        } catch (error: Throwable) {
+            runCatching { applyBrowserSnapshot(previousBrowser) }.onFailure(error::addSuppressed)
+            runCatching { importVaultSnapshot(previousVault) }.onFailure(error::addSuppressed)
+            throw error
+        }
+    }
+
+    private fun applyBrowserSnapshot(raw: String) {
         val root = JSONObject(raw)
         require(root.getInt("version") == BROWSER_VERSION) { "Unsupported browser sync version" }
         val bookmarkItems = mutableListOf<Bookmark>()
@@ -124,19 +165,19 @@ class BrowserSyncSnapshotCodec(context: Context) {
         }
         val prefs = root.optJSONObject("settings") ?: JSONObject()
         val home = prefs.optString("homePage", "nova://home").takeIf { it == "nova://home" || isHttp(it) } ?: "nova://home"
-        val nextSettings = BrowserSettings(
+        // VPN routing is device-local: a snapshot from another device must never
+        // silently turn this device's 1VPN route off or on.
+        val localSettings = settings.read()
+        val syncedSettings = BrowserSettings(
             homePage = home,
+            homePageTheme = HomePageTheme.from(prefs.optString("homePageTheme", HomePageTheme.KALI_DRAGON.name)),
             searchProvider = runCatching { SearchProvider.valueOf(prefs.optString("searchProvider", "GOOGLE")) }.getOrDefault(SearchProvider.GOOGLE),
-            darkMode = prefs.optBoolean("darkMode", true), dataSaver = prefs.optBoolean("dataSaver", false),
-            trackingProtection = prefs.optBoolean("trackingProtection", true), clearCookiesOnExit = prefs.optBoolean("clearCookiesOnExit", false),
-            secureDnsEnabled = prefs.optBoolean("secureDnsEnabled", false),
-            secureDnsUrl = prefs.optString("secureDnsUrl", DEFAULT_SECURE_DNS_URL).takeIf { isHttps(it) } ?: DEFAULT_SECURE_DNS_URL,
-            globalPrivacyControl = prefs.optBoolean("globalPrivacyControl", true),
-            fingerprintingProtection = prefs.optBoolean("fingerprintingProtection", false), secureDnsStrict = prefs.optBoolean("secureDnsStrict", false))
+            darkMode = prefs.optBoolean("darkMode", true))
+        val nextSettings = BrowserSyncLocalSettingsPolicy.preserveDevicePrivacy(localSettings, syncedSettings)
         bookmarks.replaceAll(bookmarkItems)
         history.replaceAll(historyItems)
         settings.update { nextSettings }
-        tabs.save(tabItems, root.optString("activeTabId").takeIf { it.isNotBlank() })
+        tabs.replaceAll(tabItems, root.optString("activeTabId").takeIf { it.isNotBlank() })
     }
 
     fun importVaultSnapshot(raw: String) {
@@ -156,11 +197,12 @@ class BrowserSyncSnapshotCodec(context: Context) {
         vault.replaceAll(items)
     }
 
-    private fun isHttp(url: String): Boolean = runCatching {
-        val uri = URI(url); uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()
-    }.getOrDefault(false)
+    private fun isHttp(url: String): Boolean = NavigationHistoryPolicy.normalizeUrl(url) != null
     private fun isHttpOrHome(url: String) = url == "nova://home" || isHttp(url)
     private fun isHttps(url: String): Boolean = runCatching { URI(url).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null } }.getOrDefault(false)
 
-    private companion object { const val BROWSER_VERSION = 1; const val VAULT_VERSION = 1 }
+    private companion object {
+        const val BROWSER_VERSION = 1
+        const val VAULT_VERSION = 1
+    }
 }

@@ -1,71 +1,52 @@
 # Nova Browser — verified phase status
 
-Last audited: 2026-11-30. Active source branch: `rebuild/android-foundation`.
-
-This document distinguishes source code from CI verification and physical-device acceptance. A successful APK build does not prove real-device behavior.
+Last audited: 2026-12-01. This document separates source implementation, automated validation and physical-device acceptance. A green build is not a substitute for testing on the target phone.
 
 | Phase | Implemented in source | Remaining verification / work |
 |---|---|---|
-| 1 — Build and architecture | Android/Kotlin shell, Rust core, JNI/CMake integration and three-ABI Android build workflow. Baseline Android/Rust/web checks passed on an earlier foundation commit. | Re-run Android unit tests and ABI APK build on the latest commit; install/launch and memory-test on Android 10+ and the 4 GB target device. |
-| 2 — Core browsing | GeckoView navigation, start page, search providers, suggestions, file prompts, downloads, sharing and failure feedback. Shared URL-keyed history is used by the browser. | Complete GeckoView and lazy/dynamic-resource archive coverage; validate Cefrium per-page received-byte accounting and safe GET-only Cefrium-to-Gecko handoff on devices. Physical navigation, upload/download and accessibility regression tests. |
-| 3 — Tabs and sessions | Normal/Private/Guest descriptors, switching, groups/workspaces, persistence exclusions and a low-memory session budget. | Device verification of storage isolation, cleanup/retry, session restoration and memory behavior. |
-| 4 — Bookmarks, history and downloads | Local repositories and UI; normal tabs/history/bookmarks/download records are available to manual encrypted sync. | Migration, large-history, interrupted-download and Android storage behavior tests. Downloaded files themselves are not cloud-synced. |
-| 5 — Password vault and security | Android Keystore AES-GCM vault, device-credential unlock, manual save, password generator, HTTPS origin normalization, Android Autofill datasets and SaveInfo save callback. | Latest Android CI plus real Android Autofill framework tests across login forms/accessibility services. |
-| 6 — Account and cloud sync | Supabase email-OTP UI/client, Keystore-encrypted session storage, refresh-token rotation and sign-out. Manual sync exports/imports bookmarks, history, normal tabs, settings and unlocked vault credentials. Browser/vault payloads use a recoverable PBKDF2-HMAC-SHA256 + AES-256-GCM envelope; cloud upload uses the user-scoped optimistic-concurrency RPC and explicit upload-vs-restore conflict choice. | Email OTP delivery requires a valid SMTP provider; the configured host is a placeholder, so delivery is not verified. Sync is manual, not automatic. Downloads and offline snapshots are excluded. Physical multi-device restore/conflict testing remains. The recovery passphrase is not stored by Nova and cannot be recovered if lost. |
-| 7 — Nova Shield and privacy | GeckoView native tracking protection, Global Privacy Control signaling and fingerprinting protection are user-configurable. Added DNS-over-HTTPS using GeckoView's trusted resolver in `TRR_MODE_FIRST` (DoH first, system DNS fallback); private tabs keep fingerprinting protection enabled. | Verify DNS behavior and tracker/fingerprinting block events on-device. This is not a comprehensive ad blocker, per-site JavaScript/cookie control suite, VPN or Tor. |
-| 8 — Multiple engines | Cefrium 0.22.0 surface renderer is wired for Normal tabs; GeckoView remains the renderer for Private and Guest tabs. A shared BrowserEngine contract routes navigation, tab visibility, host lifecycle, desktop user-agent mode and navigation history. Engine-selection unit tests cover all three tab modes. | CI must validate the JDK 25 / Gradle 9.7.1 / AGP 9.4 / compileSdk 37 toolchain and all ABI APKs. Real-device validation remains for startup, media, file chooser, downloads, permissions, renderer recovery, memory and tab cleanup. Cefrium is pre-1.0/public beta. Reverse GeckoView-to-Cefrium handoff remains unavailable. |
-| 9 — Offline pages and Data Saver | Cefrium normal tabs now capture GET response bodies through the resource interceptor, package the captured page/resources into a ZIP archive with a SHA-256 integrity hash, and replay only saved GET resources without network fallback. Data Saver blocks IMAGE, MEDIA and PREFETCH requests on Cefrium and reports Cefrium-reported received bytes plus blocked-request counts. | Capture is limited to resources requested during a reload and a short network-idle settle window; lazy/dynamic resources, service-worker state, authenticated POST state and GeckoView pages are not archived. The 24 MB capture cap can produce a partial archive. Device verification of offline reopen, resource completeness and byte totals remains. |
-| 10 — Video and media | GeckoView media-session play/pause/stop events and Cefrium active-page video/audio detection feed the shared Activity PiP path; engine lifecycle hooks forward PiP transitions to each renderer. Browser chrome hides in PiP and the manifest enables PiP. | Verify both renderer surfaces, rotation, background playback, app return, media-session loss and process recovery on real devices. Cefrium polling can miss inaccessible cross-origin frames. |
+| 1 — Build and architecture | Android/Kotlin shell, Rust core, JNI/CMake bridge and ABI-split Android builds. | Install/launch and performance-test on Android 10+ and the 4 GB target device. |
+| 2 — Core browsing | Local Nova start page, search provider selector, local history/bookmark suggestions, navigation, downloads, sharing and failure feedback. | Physical navigation, file chooser, upload/download and accessibility regression tests. |
+| 3 — Tabs and sessions | Normal, Private and Guest modes; Private uses an isolated GeckoView context; Guest uses a Cefrium incognito/in-memory profile with Orbot Tor routing; persisted normal tabs; engine eviction and cleanup retries. | Verify storage isolation, session restore, cleanup/retry and memory behavior on device. |
+| 4 — Bookmarks, history and downloads | Local repositories and UI; shared cross-engine history; normal-tab browser state participates in encrypted sync. Downloaded files are not cloud-synced. | Large-history, interrupted-download and Android storage tests. |
+| 5 — Password vault and security | Android Keystore AES-GCM vault, device-credential unlock, manual save/generator, HTTPS origin validation and Android Autofill datasets/SaveInfo callback. | Test Autofill with real login forms and Android Autofill framework on device. |
+| 6 — Account and cloud sync | Supabase email OTP client, encrypted recovery-passphrase bundle, optimistic concurrency, conflict choice and opt-in WorkManager browser-only sync about every six hours. Automatic sync now keeps a per-account SHA-256 deletion baseline so deleted bookmarks/history/tabs are not resurrected; browser and vault restore uses rollback on failure. Auto-sync credentials are saved only after a successful upload/restore. | Verify SMTP delivery and restore/conflict behavior on two physical devices. WorkManager timing is best-effort. Downloads/offline archives are excluded. Existing installs need a successful manual sync to seed the new deletion baseline. |
+| 7 — Nova Shield | GeckoView native tracking protection, GPC/fingerprinting preferences and secure DNS; Cefrium best-effort filtering, GPC signals and DoH modes; browser-scoped 1VPN HTTPS proxy for regular Cefrium tabs; Orbot Tor routing for Guest only. | Validate each route on device. 1VPN is not Android-wide VPNService; Private Gecko sessions are direct, and Guest Tor requires Orbot. Full DNS/WebRTC/per-site privacy parity is not claimed. |
+| 8 — Multiple engines | Cefrium for Normal and Guest tabs (Guest uses an incognito/in-memory profile plus Orbot); GeckoView for Private tabs; safe GET-only Cefrium-to-Gecko fallback with activation-result checking and rollback; shared history and lifecycle. Protected routes fail closed on proxy errors and block loopback destinations; proxy errors are dispatched by failing browser identity. Gecko page-reader session registrations are rolled back on failed setup/replacement. | Physical validation. Reverse Gecko-to-Cefrium handoff is not implemented; Cefrium remains pre-1.0. |
+| 9 — Offline pages and Data Saver | Cefrium GET resource archives, SHA-256 integrity, offline-only replay, partial-response exclusion, body-free HEAD replay and measured received bytes. Offline capture now triggers a bounded lazy-resource scroll before finalizing. | Lazy/dynamic resources may still be missed; service workers, authenticated POST pages and GeckoView pages are not archived. Capture can be partial; verify on device. Data Saver remains Cefrium Normal-tab only. |
+| 10 — Video and PiP | GeckoView media-session events and Cefrium page media detection feed shared PiP lifecycle. | Verify real playback, rotation, backgrounding, PiP entry/exit and recovery on device. |
+| 11 — Desktop and iOS | Qt WebEngine desktop packaging and SwiftUI/WKWebView iOS starter with resolver tests and platform CI. | Cross-platform CI and physical platform acceptance; iOS archive is unsigned and not App Store ready. Feature parity is not claimed. |
+| 12 — Release quality | Android unit/instrumentation tests, ABI-split debug/release, 250 MiB per-APK gate, CodeQL, shared-core CI, platform CI and manual BrowserStack smoke workflow. | Latest full CI, BrowserStack, signing and physical-device acceptance. Signed Android release requires keystore secrets. |
 
-## Repository protection
+## Batch C — AI and memory
 
-- Repository rulesets block branch deletion and non-fast-forward updates across all branches.
-- Separate rulesets block both deletion and updates of all tags.
-- Pull requests are required for branches other than the active `rebuild/android-foundation` maintenance branch. That branch is protected against deletion/force-push and is excluded only from the PR-only rule so authorized maintenance commits can be pushed.
-- `main` retains its required status checks and conversation-resolution protection.
-- Secret scanning and push protection are enabled; private vulnerability reporting is enabled.
-- A dedicated CodeQL workflow scans Java/Kotlin on pushes and PRs to `main`, plus weekly, using a manual Gradle 8.13 Kotlin compilation with Android SDK 36 and CodeQL Action v4. Default setup remains unavailable because `main` currently has no recognized source-language files. Rust is not covered by CodeQL.
-- Dependabot weekly version-update PRs are configured for Gradle, Cargo and GitHub Actions. Automated security-update alerts/fixes remain disabled in repository settings.
+- Providers: ChatGPT, Claude, Perplexity, Grok, Gemini, DeepSeek and Kimi; models are editable.
+- User-supplied API keys are AES-GCM encrypted with Android Keystore and sent only to the selected provider.
+- AI chat history is per tab. Normal-tab history persists locally; Private/Guest history is memory-only.
+- Page text is extracted only after the user requests a summary. Cefrium uses its page evaluator; GeckoView page reading is allowed only when exactly one GeckoSession is registered; requests fail closed while multiple Gecko sessions are open, preventing same-URL cross-session text leakage under the pinned GeckoView 149 API. Page text is sent to the selected provider and is treated as untrusted input.
+- Devices with 5 GB physical RAM or less, including 4 GB phones, retain one live native engine; larger devices may retain two. Android memory-pressure callbacks reduce the cap to one.
 
-## Non-negotiable project constraints
+## Supabase verification
 
-- Continue this rebuild; do not create another repository or rewrite history.
-- Keep Nova branding and do not reintroduce browser extensions.
-- Do not claim production-verified dual-engine behavior, VPN/Tor, comprehensive ad blocking, complete-site offline archives, automatic cloud sync or production-verified cross-engine PiP until physical acceptance tests pass.
-- Do not upload plaintext browser data or a device-only Keystore key. Cross-device sync must use the user-held recovery passphrase envelope.
-- Keep `main` protected; merge the foundation PR only after required CI passes and remaining review/runtime caveats are clear.
+The connected `Nova Browser` Supabase project is active and already has `public.nova_sync_state`, `public.nova_encrypted_vault`, owner-scoped RLS policies, authenticated table grants and the `nova_upload_sync_bundle` RPC. The RPC uses the expected bundle format and optimistic-concurrency timestamp. Supabase security and performance advisors returned no lints. The repository migration is retained as a reproducible baseline for fresh projects; it was not reapplied to the already-provisioned project.
 
+## Remaining release gates
 
-## Cefrium integration notes
+- SMTP provider configuration and email OTP delivery.
+- BrowserStack smoke run and physical Android 10+/4 GB device checks.
+- Android release signing secrets and signed artifact verification.
+- Real two-device encrypted sync and conflict acceptance.
+- Real video/PiP, Autofill, offline archive completeness and download behavior.
+- Android-wide VPNService integration, reverse engine handoff, GeckoView offline capture and full per-site privacy parity remain future work.
 
-- Normal tabs use Cefrium 0.22.0; Private and Guest tabs remain on GeckoView.
-- Cefrium uses its default persistent profile for Normal tabs. Private/Guest data remains in GeckoView isolated contexts.
-- Cefrium 0.22.0 requires JDK 25, Gradle 9.7.1, AGP 9.4 and compileSdk 37; CI uses this toolchain.
-- The full SDK variant is used for H.264/AAC playback. The vendor quotes roughly 91 MB per native architecture before delivery optimization.
-- Desktop mode changes Cefrium's user agent; viewport parity needs device validation.
-- Activity and runtime permission results are forwarded. Cefrium downloads are routed through Nova's download repository and MediaStore. Richer Chrome-style permission/context-menu handlers still need native integration.
-- Do not describe this as production-verified until physical Android testing passes. Cefrium's API is pre-1.0 and may change.
+`main` remains protected. Changes must pass required PR checks before merge.
 
-- Cefrium secure DNS is configured from Nova settings using RFC 8484 templates. Its strict mode has no system-DNS fallback; the GeckoView resolver retains DoH-first fallback behavior.
-- Cefrium's component updater remains enabled by default to keep certificate-revocation and other security data current; it makes a maintenance request to update.googleapis.com carrying component versions and a random per-component install identifier, not browsing URLs or typed data.
-- Cefrium now applies EasyList/YouTube filtering, JavaScript GPC signals and best-effort JavaScript entropy reduction, but does not attach Sec-GPC to every request and does not match GeckoView's native tracking/fingerprinting protection. Do not describe Nova Shield as engine-parity complete.
+## Batch A/B code changes in the current release-candidate PR
 
-- Android manifest integration uses one NovaZygotePreload dispatcher to invoke both GeckoView and Cefrium preload hooks, resolving their conflicting android:zygotePreloadName declarations without disabling either engine's preloading.
-
-## Cefrium parity follow-up (0.22.0)
-
-- Normal tabs load EasyList and YouTube ad rules, with Cefrium's native per-browser ad-block switch tied to Nova's tracker-protection preference.
-- Cefrium exposes navigator.globalPrivacyControl and navigator.doNotTrack at document start when GPC is enabled. It does not currently attach the standardized Sec-GPC HTTP header to every request.
-- Cefrium's fingerprinting preference applies conservative JavaScript entropy reduction (hardwareConcurrency and deviceMemory). This is best-effort and is not equivalent to GeckoView's native fingerprinting protection.
-- Secure DNS has two explicit modes: automatic (DoH when the system resolver offers it, with system fallback) and strict custom resolver (custom DoH only, fail-closed). GeckoView uses TRR first or TRR-only respectively; Cefrium uses AUTOMATIC or SECURE.
-- Cefrium downloads are routed through Nova's download callback, copied into public Downloads/Nova, and registered in Nova's downloads list.
-- Cefrium exposes explicit GET-only handoff to GeckoView. Top-level POST navigation and redirects originating from POST invalidate handoff eligibility; back/forward and reload are conservatively marked unsafe. No POST body, cookies or form state are transferred. Reverse GeckoView-to-Cefrium handoff remains unavailable because the current GeckoView adapter does not expose the request method reliably.
-- Cefrium PiP eligibility checks active HTML video/audio elements (including muted video) in addition to audible media state. Detection polls the active page and is not guaranteed for media inside inaccessible cross-origin frames.
-- Physical-device validation is still required; do not mark dual-engine support production-verified until PiP, downloads, DoH and media playback are tested on Android devices.
-
-## Offline archive and Data Saver implementation notes
-
-- Offline capture is currently exposed only for Normal tabs using Cefrium. It reloads the current HTTP(S) page and records GET response bodies observed by `CefriumResourceInterceptor`; the page and captured resources are stored in a local ZIP archive with a manifest and SHA-256 integrity check.
-- Offline replay serves only URLs present in that archive. Missing HTTP(S) resources return an offline error instead of silently reaching the network. Non-GET requests are rejected.
-- Capture is bounded to 24 MiB of response bodies and a 1.5-second post-load settle period. A capture with failed/blocked requests is labeled partial; a no-known-gaps label only means no such failures were observed during capture, not that every lazy or dynamic resource was discovered. Sites that rely on lazy loading, later fetches, service workers, login state or POST form submissions may not work offline. Archives are device-local and excluded from cloud sync.
-- Data Saver blocks images, audio/video media and prefetches in Cefrium normal tabs. Its byte figure uses Cefrium's `onResourceLoadComplete` received-byte values; blocked-request counts are shown separately and are not converted into estimated bytes saved. GeckoView tabs do not yet apply this Data Saver policy.
+- Automatic sync now persists per-account deletion fingerprints for bookmarks, history and normal tabs, applies those markers before cloud upload, and acknowledges only the snapshot confirmed in the cloud. The journal stores hashes rather than URLs/titles.
+- Browser snapshot application and combined browser/password-vault restore attempt rollback if any repository write fails.
+- Auto-sync recovery credentials are persisted only after the selected upload or restore succeeds.
+- AI page summaries are bound to the originating tab/engine/navigation and are disabled for Guest/Tor and 1VPN routes whose proxy is not inherited by provider API calls.
+- Protected Cefrium routes fail closed after proxy errors and reject localhost/loopback destinations. Tab engine creation/activation failures roll back without silently switching to a direct route.
+- Deferred cloud-tab refresh no longer writes stale in-memory tabs back to storage; UI tab-save failures are reported without crashing.
+- Offline capture makes a bounded attempt to trigger lazy-loaded images/frames. This improves coverage but does not make archives complete for every dynamic site or engine.
+- These are source changes pending the current PR's CI/review results; they do not replace BrowserStack, physical-device, Supabase SMTP or release-signing acceptance.

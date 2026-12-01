@@ -1,101 +1,63 @@
 # Nova Browser roadmap
 
-Status changes only after implementation and automated checks. A passing build is not a substitute for runtime verification on a physical device.
+Status changes only after source implementation and automated checks. Physical-device acceptance is tracked separately.
 
-## Phase 1 — Build stability and architecture
+## Priority 0 — finish the current feature stack
 
-**Status: CI complete; physical-device launch verification pending.**
+- Complete and merge Batch A, B and C plus the Phase 6–12 acceptance integration through a small number of reviewed PRs.
+- Keep `main` protected; do not bypass required checks or branch rules.
+- Re-run Android unit/instrumentation, ABI release-size, CodeQL, shared-core and desktop/iOS CI on the final head.
 
-- Android/Kotlin app (`com.nova.browser`), minSdk 29 / targetSdk 36.
-- Rust shared core, C ABI, Android JNI/CMake bridge.
-- Android builds for `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
-- JDK 17, Android SDK 36, NDK 27 and CMake build configuration.
-- GitHub Actions for Android APK, Rust and web tests.
+## Priority 1 — release acceptance
 
-## Phase 2 — Core browsing
+- Test install, cold start, search, tabs, file chooser, downloads, Autofill, Private/Guest isolation, offline pages, Data Saver, media and PiP on the 4 GB Android target.
+- Verify email OTP delivery with a real SMTP provider.
+- Run BrowserStack launch/address-bar smoke and a real two-device sync/restore/conflict test.
+- Configure Android signing secrets and verify a signed release artifact.
+- Validate desktop packages and the iOS Simulator build; configure Apple signing before device distribution.
 
-**Status: implementation and CI complete; physical-device behavior pending.**
+## Priority 2 — privacy and engine gaps
 
-- Local Nova start page with quick links, address bar, visible search-provider selector, URL/search resolution, four providers and local history/bookmark suggestions.
-- Back, forward, reload, home and desktop-site mode.
-- File uploads, downloads, share sheet and download notifications.
-- Page-load failure feedback and Gecko content-process recovery.
-- Conservative Rust navigation policy; no claim of a second Android engine.
+- Extend browser-scoped 1VPN to Android VPNService only after provider/server integration, credential handling and DNS/WebRTC leak validation; do not label secure DNS as a VPN.
+- Improve Cefrium/Gecko per-site cookie, JavaScript, tracker and GPC parity; verify `Sec-GPC` behavior on every request.
+- Add GeckoView offline capture or clearly keep offline save limited to Cefrium until a resource-complete path exists.
+- Add reverse GeckoView-to-Cefrium handoff only when request-method safety can be proven.
+- Expand offline coverage for lazy/dynamic resources and service-worker content without replaying unsafe requests.
 
-## Phase 3 — Tabs and sessions
+## Priority 3 — AI and browser experience
 
-**Status: implementation added; CI verification pending.**
+- Keep model names editable and update defaults only after provider API verification.
+- Add request cancellation, provider error recovery, usage display where provider APIs expose reliable usage, and API-key rotation UX.
+- Keep page text extraction on-demand, treat it as untrusted content, and never persist Private/Guest conversations.
+- Preserve local-only search suggestions by default; any online suggestions must be opt-in with clear query-sharing disclosure.
 
-- Multiple independently owned Gecko sessions and tab switching.
-- Normal, Private and Guest tab modes; private/guest sessions use GeckoView private mode.
-- Normal-tab persistence and restoration (up to 50 normal tabs); private/guest descriptors are never persisted.
-- Tab rename, groups and named workspaces with workspace filtering.
-- Separate ephemeral Private and Guest Gecko storage contexts, managed by a process-wide owner/tab registry; cleanup requests are retried on next launch if the GeckoView call throws or the process stops before returning. GeckoView provides no completion callback, so physical erasure is not independently verified.
-- Inactive-session deactivation and a five-live-session LRU budget for lower-memory devices. Evicted tabs reopen at their last URL; their in-page back/forward stack is not retained.
+## Priority 4 — platform quality
 
-## Phase 4 — Bookmarks, history and downloads
+- Expand desktop/iOS shells only with tests and platform-specific UX; do not claim Android feature parity.
+- Continue memory profiling on 4 GB devices and keep the native-engine cap conservative under memory pressure.
+- Add real-device regression automation only when the target device and credentials are configured.
 
-**Status: implementation added; CI verification pending.**
+## Explicit non-claims
 
-- Bookmark search, folders, rename, move and delete.
-- History search, per-entry removal and clear-all.
-- Download list with DownloadManager status, measured byte progress, open and cancel/remove actions.
-- Homepage and search-provider settings editor.
+Nova provides 1VPN only as a browser-scoped HTTPS proxy for regular Cefrium tabs and Guest-only Tor routing through Orbot; it does not provide Android-wide VPNService or guarantee complete DNS/WebRTC/per-site privacy parity. It also does not provide complete offline copies for every engine, reverse engine handoff, or production-verified media behavior on every Android device.
 
-## Phase 5 — Password vault and security
 
-**Status: implementation added; real Android Autofill validation pending.**
+## Batch A/B and C follow-up (2026-12-01)
+- Added selectable Nova start-page themes (Kali-inspired dark dragon mark, Midnight, Light); theme is part of the encrypted browser settings snapshot.
+- Settings writes now use a checked synchronous commit so a failed save is reported instead of being silently accepted.
+- Added regression tests for protected-route localhost/IPv4/IPv6 loopback blocking. Tor and 1VPN still require on-device DNS/WebRTC leak testing; these tests do not prove anonymity or system-wide VPN coverage.
+- Split-screen is intentionally not enabled on the 4 GB target profile: the current memory policy keeps one live engine on low-memory devices. Per-site controls remain scoped to normal Cefrium tabs; Gecko Private/Guest per-site parity is not claimed.
 
-- Android Keystore AES-GCM local vault, device-credential unlock, manual save, password generation, HTTPS origin normalization and Android Autofill datasets/SaveInfo callback.
-- Verify on current Android versions with real login forms, password managers and accessibility services.
 
-## Phase 6 — Account and cloud sync
+## Batch C reliability update (2026-12-01)
+- Cloud snapshots now sync appearance and homepage preferences, while Data Saver, tracker protection, DNS, GPC, fingerprinting and VPN routing remain device-local. Older snapshots may contain these fields, but imports ignore them and preserve each device's current privacy choices.
+- Snapshot imports already use rollback-protected apply; the automatic worker already persists hashed deletion baselines and reapplies deletion markers across runs. Regression tests cover the deletion-marker behavior.
+- Guest/Tor tabs no longer receive a Gecko fallback offer; fallback stays limited to eligible normal tabs.
+- iOS scheme configuration already associates NovaTests with the Nova scheme; no duplicate change was needed.
 
-**Status: manual encrypted sync implemented; delivery and multi-device acceptance pending.**
 
-- Supabase email OTP, secure token storage/refresh, recoverable PBKDF2-HMAC-SHA256 + AES-256-GCM recovery-passphrase envelope, manual upload/restore and optimistic-concurrency conflict choice.
-- The configured SMTP host is a placeholder, so OTP delivery is not verified. Sync is manual, not automatic; downloads/offline archives are excluded. The user-held recovery passphrase cannot be recovered by Nova.
+## Batch C AI reliability update (2026-12-01)
+- AI provider requests now have an explicit Cancel control. Cancelling disconnects the active HTTP connection, prevents a cancelled response from being appended, and is triggered when clearing chat, closing the AI dialog, closing the tab, or destroying the activity.
+- Added unit tests for request cancellation and device-local privacy settings during cloud restore.
 
-## Phase 7 — Nova Shield and privacy controls
-
-**Status: core engine enforcement implemented; parity and device validation pending.**
-
-- GeckoView native tracking protection, GPC and fingerprinting settings; secure DNS with DoH-first or strict custom-resolver modes. Cefrium uses EasyList/YouTube rules, JavaScript GPC signals, best-effort entropy reduction and secure DNS.
-- Cefrium does not yet attach Sec-GPC to every request and its fingerprinting controls are not equivalent to GeckoView native protection. Data Saver's image/media/prefetch blocking is a separate opt-in setting. This is not a VPN or Tor.
-
-## Phase 8 — Multiple Android engines
-
-**Status: Cefrium 0.22.0 integrated for Normal tabs; runtime acceptance pending.**
-
-- Normal tabs prefer Cefrium; Private/Guest use isolated GeckoView contexts. Shared engine lifecycle, tab visibility, desktop mode, navigation and history contract is in place.
-- Cefrium-to-Gecko handoff is limited to safe top-level GET navigation; POST bodies/cookies/form state are never replayed. Reverse GeckoView-to-Cefrium handoff is unavailable. Cefrium is pre-1.0 and its full SDK adds substantial APK size.
-
-## Phase 9 — Offline pages and Data Saver
-
-**Status: Cefrium Normal-tab implementation added; complete-site and device validation pending.**
-
-- Reload-based GET resource capture, local ZIP archives, manifest, SHA-256 integrity verification and offline replay of saved resources without network fallback.
-- Data Saver blocks images, media and prefetches on Cefrium and displays actual received bytes from Cefrium's resource-completion callbacks. Blocked request counts are not presented as byte savings.
-- Lazy/dynamic resources, service workers, authenticated POST state and GeckoView snapshots are not covered. Capture is capped at 24 MiB and can be partial.
-
-## Phase 10 — Video and media
-
-**Status: GeckoView media-session and Cefrium media-detection/PiP hooks implemented; device acceptance pending.**
-
-- GeckoView forwards media-session state; Cefrium polls active page video/audio elements and preserves page visibility through PiP transitions.
-- Validate actual video surfaces, rotation, background playback, return-to-app, media-session loss and process recovery on Android devices. Cross-origin iframe media can be missed by Cefrium polling.
-
-## Phase 11 — Desktop and iOS
-
-Planned: packaged Windows/Linux/macOS Qt WebEngine builds and a packaged iOS WKWebView app, with platform capability differences documented.
-
-## Phase 12 — Release quality
-
-Planned: physical-device and BrowserStack regression tests, 4 GB RAM performance, security and recovery testing, signing, reproducible release builds and release documentation.
-
-## Architecture rules
-
-- Choose languages per component; the proposed language list is guidance, not a constraint.
-- No extensions are planned or to be reintroduced.
-- No VPN/Tor or second-engine claims without real routing/integration and tests.
-- Protect `main`; implement on feature branches and merge only after required checks and review pass.
+- Engine construction no longer registers an engine as a side effect. The active-tab path publishes it only after the view is attached; the explicit engine handoff keeps its own rollback path.

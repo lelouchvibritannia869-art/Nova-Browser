@@ -2,6 +2,11 @@ package com.nova.browser.data
 
 import android.content.Context
 
+enum class HomePageTheme(val label: String) {
+    KALI_DRAGON("Kali black dragon"), MIDNIGHT("Midnight"), LIGHT("Light");
+    companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: KALI_DRAGON }
+}
+
 enum class SearchProvider(val label: String, val template: String) {
     GOOGLE("Google", "https://www.google.com/search?q="),
     DUCKDUCKGO("DuckDuckGo", "https://duckduckgo.com/?q="),
@@ -11,6 +16,7 @@ enum class SearchProvider(val label: String, val template: String) {
 
 data class BrowserSettings(
     val homePage: String = "nova://home",
+    val homePageTheme: HomePageTheme = HomePageTheme.KALI_DRAGON,
     val searchProvider: SearchProvider = SearchProvider.GOOGLE,
     val darkMode: Boolean = true,
     val dataSaver: Boolean = false,
@@ -20,7 +26,8 @@ data class BrowserSettings(
     val secureDnsUrl: String = DEFAULT_SECURE_DNS_URL,
     val globalPrivacyControl: Boolean = true,
     val fingerprintingProtection: Boolean = false,
-    val secureDnsStrict: Boolean = false
+    val secureDnsStrict: Boolean = false,
+    val oneVpnEnabled: Boolean = false
 )
 
 const val DEFAULT_SECURE_DNS_URL = "https://cloudflare-dns.com/dns-query"
@@ -28,8 +35,9 @@ const val DEFAULT_SECURE_DNS_URL = "https://cloudflare-dns.com/dns-query"
 class BrowserSettingsRepository(context: Context) {
     private val prefs = context.getSharedPreferences("nova_browser_settings", Context.MODE_PRIVATE)
 
-    fun read() = BrowserSettings(
+    fun read() = synchronized(BROWSER_STATE_LOCK) { BrowserSettings(
         homePage = prefs.getString("homePage", "nova://home") ?: "nova://home",
+        homePageTheme = HomePageTheme.from(prefs.getString("homePageTheme", HomePageTheme.KALI_DRAGON.name)),
         searchProvider = runCatching {
             SearchProvider.valueOf(prefs.getString("searchProvider", SearchProvider.GOOGLE.name)!!)
         }.getOrDefault(SearchProvider.GOOGLE),
@@ -42,16 +50,18 @@ class BrowserSettingsRepository(context: Context) {
             ?.takeIf { isValidSecureDnsUrl(it) } ?: DEFAULT_SECURE_DNS_URL,
         globalPrivacyControl = prefs.getBoolean("globalPrivacyControl", true),
         fingerprintingProtection = prefs.getBoolean("fingerprintingProtection", false),
-        secureDnsStrict = prefs.getBoolean("secureDnsStrict", false)
-    )
+        secureDnsStrict = prefs.getBoolean("secureDnsStrict", false),
+        oneVpnEnabled = prefs.getBoolean("oneVpnEnabled", false)
+    ) }
 
     private fun isValidSecureDnsUrl(value: String): Boolean = runCatching {
         java.net.URI(value).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null }
     }.getOrDefault(false)
 
-    fun update(transform: (BrowserSettings) -> BrowserSettings): BrowserSettings {
+    fun update(transform: (BrowserSettings) -> BrowserSettings): BrowserSettings = synchronized(BROWSER_STATE_LOCK) {
         val next = transform(read())
-        prefs.edit().putString("homePage", next.homePage)
+        check(prefs.edit().putString("homePage", next.homePage)
+            .putString("homePageTheme", next.homePageTheme.name)
             .putString("searchProvider", next.searchProvider.name)
             .putBoolean("darkMode", next.darkMode)
             .putBoolean("dataSaver", next.dataSaver)
@@ -61,7 +71,8 @@ class BrowserSettingsRepository(context: Context) {
             .putString("secureDnsUrl", next.secureDnsUrl)
             .putBoolean("globalPrivacyControl", next.globalPrivacyControl)
             .putBoolean("fingerprintingProtection", next.fingerprintingProtection)
-            .putBoolean("secureDnsStrict", next.secureDnsStrict).apply()
-        return next
+            .putBoolean("secureDnsStrict", next.secureDnsStrict)
+            .putBoolean("oneVpnEnabled", next.oneVpnEnabled).commit()) { "Could not save Nova browser settings" }
+        next
     }
 }

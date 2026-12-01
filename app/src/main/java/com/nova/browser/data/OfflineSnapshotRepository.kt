@@ -8,9 +8,11 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.FilterInputStream
 import java.net.URI
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -20,7 +22,7 @@ class OfflineSnapshotRepository(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("nova_offline_snapshots", Context.MODE_PRIVATE)
     private val directory = File(appContext.filesDir, "offline-snapshots").apply { mkdirs() }
-    private val verifiedIds = ConcurrentHashMap.newKeySet<String>()
+    private val verifiedIds = ConcurrentHashMap<String, VerifiedArchive>()
 
     @Synchronized
     fun saveSnapshot(
@@ -32,7 +34,7 @@ class OfflineSnapshotRepository(context: Context) {
         val pageUrl = normalizeUrl(originalUrl) ?: return null
         val unique = resources.asSequence()
             .mapNotNull { item -> normalizeUrl(item.url)?.let { it to item.copy(url = it) } }
-            .filter { (_, item) -> item.statusCode in 200..299 }
+            .filter { (_, item) -> OfflineSnapshotPolicy.isSuccessfulResourceStatus(item.statusCode) }
             .distinctBy { it.first }
             .toList()
         if (unique.none { it.first == pageUrl } || unique.isEmpty() || unique.size > MAX_ARCHIVE_RESOURCES) return null
@@ -79,7 +81,7 @@ class OfflineSnapshotRepository(context: Context) {
             val retainedIds = retained.mapTo(mutableSetOf()) { it.id }
             all().filterNot { it.id in retainedIds }.forEach { File(it.archivePath).delete() }
             check(persist(retained)) { "Failed to persist offline archive metadata" }
-            verifiedIds.add(id)
+            verifiedIds[id] = archiveStamp(target)
             record
         }.getOrNull().also { if (it == null) { temporary.delete(); target.delete() } }
     }
@@ -152,12 +154,29 @@ class OfflineSnapshotRepository(context: Context) {
         }
     }
 
+    private data class VerifiedArchive(val byteCount: Long, val modifiedAtNanos: Long)
+
+    private fun archiveStamp(file: File) = VerifiedArchive(file.length(), modifiedAtNanos(file))
+
+    private fun modifiedAtNanos(file: File): Long = runCatching {
+        Files.getLastModifiedTime(file.toPath()).to(TimeUnit.NANOSECONDS)
+    }.getOrDefault(file.lastModified())
+
     private fun verify(record: OfflineSnapshotRecord): Boolean {
-        if (record.id in verifiedIds) return true
         val file = File(record.archivePath)
-        val valid = file.isFile && file.length() == record.byteCount &&
-            runCatching { sha256File(file).equals(record.sha256, ignoreCase = true) }.getOrDefault(false)
-        if (valid) verifiedIds.add(record.id)
+        if (!file.isFile || file.length() != record.byteCount) {
+            verifiedIds.remove(record.id)
+            return false
+        }
+        val modifiedAt = modifiedAtNanos(file)
+        val cached = verifiedIds[record.id]
+        if (cached != null && cached.byteCount == file.length() && cached.modifiedAtNanos == modifiedAt) {
+            return true
+        }
+        val valid = runCatching {
+            sha256File(file).equals(record.sha256, ignoreCase = true)
+        }.getOrDefault(false)
+        if (valid) verifiedIds[record.id] = archiveStamp(file) else verifiedIds.remove(record.id)
         return valid
     }
 

@@ -6,6 +6,11 @@ import android.view.View
 enum class EngineType { CEFRIUM, GECKO }
 enum class TabMode { NORMAL, PRIVATE, GUEST }
 
+object PictureInPicturePolicy {
+    fun canEnter(mode: TabMode?, mediaPlaying: Boolean): Boolean =
+        mode == TabMode.NORMAL && mediaPlaying
+}
+
 data class NavigationRecord(
     val url: String,
     val title: String,
@@ -28,11 +33,14 @@ interface BrowserEngine {
     fun goBack()
     fun goForward() {}
     fun reload()
+    /** Returns visible page text only after an explicit user request. */
+    fun extractPageText(callback: (String?) -> Unit) { callback(null) }
     fun setActive(active: Boolean) {}
     fun setDesktopMode(enabled: Boolean) {}
     fun isMediaPlaying(): Boolean = false
     fun canSafelyHandoffCurrentPage(): Boolean = false
     fun onHostPause() {}
+    fun onHostStop() { onHostPause() }
     fun onHostResume() {}
     fun onPictureInPictureModeChanged(enabled: Boolean) {}
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean = false

@@ -15,8 +15,9 @@ data class RemoteSyncSnapshot(val bundle: EncryptedSyncBundle, val updatedAt: St
 class SupabaseSyncRepository(context: Context) {
     private val auth = SupabaseAuthRepository(context)
 
-    fun download(): RemoteSyncSnapshot? {
+    fun download(expectedUserId: String? = null): RemoteSyncSnapshot? {
         val session = auth.refreshSession() ?: throw IllegalStateException("Sign in to Nova before syncing")
+        if (expectedUserId != null && session.userId != expectedUserId) throw AccountChangedException()
         val response = request("GET", "rest/v1/nova_sync_state?select=snapshot,updated_at&limit=1", null, session.accessToken)
         val rows = JSONArray(response)
         if (rows.length() == 0) return null
@@ -25,8 +26,9 @@ class SupabaseSyncRepository(context: Context) {
     }
 
     /** expectedUpdatedAt must be the timestamp returned by download(), or null for first upload. */
-    fun upload(bundle: EncryptedSyncBundle, expectedUpdatedAt: String?): String {
+    fun upload(bundle: EncryptedSyncBundle, expectedUpdatedAt: String?, expectedUserId: String? = null): String {
         val session = auth.refreshSession() ?: throw IllegalStateException("Sign in to Nova before syncing")
+        if (expectedUserId != null && session.userId != expectedUserId) throw AccountChangedException()
         val body = JSONObject().put("p_bundle", bundle.toJson())
             .put("p_expected_updated_at", expectedUpdatedAt?.let { it as Any } ?: JSONObject.NULL)
         val response = request("POST", "rest/v1/rpc/nova_upload_sync_bundle", body, session.accessToken)
@@ -61,4 +63,5 @@ class SupabaseSyncRepository(context: Context) {
     }
 
     class SyncConflictException : IOException("Cloud data changed on another device. Download and compare before retrying.")
+    class AccountChangedException : IOException("The signed-in Nova account changed during automatic sync")
 }
