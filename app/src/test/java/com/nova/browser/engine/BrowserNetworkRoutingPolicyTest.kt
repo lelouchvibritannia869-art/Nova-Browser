@@ -41,14 +41,15 @@ class BrowserNetworkRoutingPolicyTest {
     fun activeProxyHostRemainsTrustedUntilProfileSwitchSucceeds() {
         val previous = "old-nova-node.cloudburstcdn.com"
         val next = "new-nova-node.cloudtimecdn.com"
-        val generation = OneVpnProxyProvider.setActiveProfileHost(previous)
+        val engineId = "routing-test-engine"
+        val generation = OneVpnProxyProvider.setActiveProfileHost(engineId, previous)
         assertEquals(true, OneVpnProxyProvider.isKnownHost(previous))
-        val nextGeneration = OneVpnProxyProvider.updateActiveProfileHost(previous, next, generation) { true }
+        val nextGeneration = OneVpnProxyProvider.updateActiveProfileHost(engineId, previous, next, generation) { true }
         assertEquals(true, nextGeneration != null)
         assertEquals(true, OneVpnProxyProvider.isKnownHost(next))
         assertEquals(false, OneVpnProxyProvider.isKnownHost(previous))
-        assertEquals(null, OneVpnProxyProvider.updateActiveProfileHost(previous, "stale-nova-node.cloudburstcdn.com", generation) { true })
-        OneVpnProxyProvider.clearActiveProfileHost()
+        assertEquals(null, OneVpnProxyProvider.updateActiveProfileHost(engineId, previous, "stale-nova-node.cloudburstcdn.com", generation) { true })
+        OneVpnProxyProvider.clearActiveProfileHost(engineId, nextGeneration)
     }
 
     @Test
@@ -98,11 +99,13 @@ class BrowserNetworkRoutingPolicyTest {
 
     @Test
     fun closingAnOldVpnEngineCannotClearAReplacementProfile() {
-        val oldGeneration = OneVpnProxyProvider.setActiveProfileHost("old-nova-node.cloudburstcdn.com")
-        val newGeneration = OneVpnProxyProvider.setActiveProfileHost("new-nova-node.cloudtimecdn.com")
-        assertEquals(false, OneVpnProxyProvider.clearActiveProfileHost(oldGeneration))
+        val oldEngineId = "old-engine"
+        val newEngineId = "new-engine"
+        val oldGeneration = OneVpnProxyProvider.setActiveProfileHost(oldEngineId, "old-nova-node.cloudburstcdn.com")
+        val newGeneration = OneVpnProxyProvider.setActiveProfileHost(newEngineId, "new-nova-node.cloudtimecdn.com")
+        assertEquals(true, OneVpnProxyProvider.clearActiveProfileHost(oldEngineId, oldGeneration))
         assertEquals(true, OneVpnProxyProvider.isKnownHost("new-nova-node.cloudtimecdn.com"))
-        assertEquals(true, OneVpnProxyProvider.clearActiveProfileHost(newGeneration))
+        assertEquals(true, OneVpnProxyProvider.clearActiveProfileHost(newEngineId, newGeneration))
         assertEquals(false, OneVpnProxyProvider.isKnownHost("new-nova-node.cloudtimecdn.com"))
     }
 
