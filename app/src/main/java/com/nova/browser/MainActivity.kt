@@ -1987,14 +1987,18 @@ class MainActivity : ComponentActivity() {
             card.addView(TextView(this).apply {
                 text = title
                 textSize = 15f
+                includeFontPadding = false
+                gravity = android.view.Gravity.START
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setTextColor(primaryText)
             })
             card.addView(TextView(this).apply {
                 text = description
                 textSize = 12f
+                includeFontPadding = false
+                gravity = android.view.Gravity.START
                 setTextColor(secondaryText)
-                setPadding(0, dp(3), 0, dp(10))
+                setPadding(0, dp(5), 0, dp(12))
             })
             card.content()
             val params = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
@@ -2006,13 +2010,17 @@ class MainActivity : ComponentActivity() {
             wrap.addView(TextView(this).apply {
                 text = label
                 textSize = 12f
+                includeFontPadding = false
+                gravity = android.view.Gravity.START
                 setTextColor(secondaryText)
-                setPadding(dp(2), dp(3), 0, dp(4))
+                setPadding(dp(2), dp(4), 0, dp(6))
             })
             val edit = EditText(this).apply {
                 this.hint = hint
                 setText(value)
                 textSize = 14f
+                includeFontPadding = false
+                gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
                 setTextColor(primaryText)
                 setHintTextColor(secondaryText)
                 setSingleLine(true)
@@ -2039,8 +2047,10 @@ class MainActivity : ComponentActivity() {
             wrapper.addView(TextView(this).apply {
                 text = label
                 textSize = 12f
+                includeFontPadding = false
+                gravity = android.view.Gravity.START
                 setTextColor(secondaryText)
-                setPadding(dp(2), dp(4), 0, dp(4))
+                setPadding(dp(2), dp(4), 0, dp(6))
             })
             val spinner = Spinner(this).apply {
                 adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, entries)
@@ -2065,9 +2075,11 @@ class MainActivity : ComponentActivity() {
             val check = CheckBox(this).apply {
                 text = label
                 textSize = 14f
+                includeFontPadding = false
+                gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
                 setTextColor(primaryText)
                 isChecked = checked
-                minHeight = dp(42)
+                minHeight = dp(44)
                 buttonTintList = android.content.res.ColorStateList.valueOf(accent)
                 setPadding(0, 0, 0, 0)
             }
@@ -2075,8 +2087,11 @@ class MainActivity : ComponentActivity() {
             row.addView(TextView(this).apply {
                 text = detail
                 textSize = 11f
+                includeFontPadding = false
+                gravity = android.view.Gravity.START
                 setTextColor(secondaryText)
-                setPadding(dp(34), 0, dp(4), 0)
+                // Match the checkbox label's real text start, including its platform button drawable.
+                setPadding(check.compoundPaddingLeft, 0, dp(4), 0)
             })
             container.addView(row, LinearLayout.LayoutParams(-1, -2))
             return check
@@ -2105,8 +2120,10 @@ class MainActivity : ComponentActivity() {
             addView(TextView(this).apply {
                 text = "Strict mode is fail-closed. Enter a valid HTTPS resolver URL even when Secure DNS is currently switched off."
                 textSize = 11f
+                includeFontPadding = false
+                gravity = android.view.Gravity.START
                 setTextColor(secondaryText)
-                setPadding(dp(2), dp(1), dp(2), dp(4))
+                setPadding(dp(2), dp(2), dp(2), dp(6))
             })
         }
 
@@ -2114,8 +2131,10 @@ class MainActivity : ComponentActivity() {
             addView(TextView(this).apply {
                 text = "• Normal tabs use Cefrium. 1VPN is an optional browser-only proxy.\n\n• Private tabs use an isolated GeckoView session and do not use Tor.\n\n• Guest mode uses the isolated GeckoView + Tor route. If Tor is unavailable, Guest mode must not silently fall back to a direct connection.\n\n• These browser settings do not protect other apps on your phone. Some protections are engine-specific or best-effort."
                 textSize = 12f
+                includeFontPadding = false
+                gravity = android.view.Gravity.START
                 setTextColor(secondaryText)
-                setLineSpacing(dp(2).toFloat(), 1f)
+                setLineSpacing(dp(3).toFloat(), 1f)
             })
         }
 
