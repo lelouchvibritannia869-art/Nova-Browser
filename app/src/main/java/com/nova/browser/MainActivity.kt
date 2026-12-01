@@ -690,7 +690,7 @@ class MainActivity : ComponentActivity() {
         val store = AiCredentialStore(this)
         val exists = store.hasKey(provider)
         AlertDialog.Builder(this).setTitle("${provider.label} API key")
-            .setMessage("Nova stores this key encrypted with Android Keystore on this device. It is sent only to ${provider.label}; Nova does not upload it to Nova servers. Provider usage or billing is controlled by your provider account.")
+            .setMessage("Nova stores this key encrypted with Android Keystore on this device. It is sent only to ${provider.label}; Nova does not upload it to Nova servers. AI prompts and provider requests go directly to the selected provider and do not use Guest/Tor or 1VPN browser routes. Do not enter sensitive information. Provider usage or billing is controlled by your provider account.")
             .setView(input)
             .setPositiveButton("Save key") { _, _ ->
                 val secret = input.text.toString().trim().toCharArray()
@@ -755,7 +755,7 @@ class MainActivity : ComponentActivity() {
         panel.addView(providerSpinner)
         panel.addView(modelInput)
         panel.addView(TextView(this).apply {
-            text = "Page summaries send visible page text to the selected AI provider. They are disabled on Guest/Tor and 1VPN routes because provider requests do not use those browser routes. Private and Guest chat history is memory-only."
+            text = "AI prompts and page summaries are sent directly to the selected provider, outside the browser network route; they do not use Guest/Tor or 1VPN. Page summaries are disabled on those protected routes. Do not send sensitive information. Private and Guest chat history is memory-only."
             setTextColor(Color.LTGRAY); textSize = 11f
         })
         panel.addView(transcriptScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220)))
@@ -768,7 +768,7 @@ class MainActivity : ComponentActivity() {
         fun renderConversation() {
             val messages = conversations.messages(tab.id, persistentHistory)
             transcript.text = if (messages.isEmpty()) {
-                "Choose a provider, add its API key, and ask a question. Page text is sent only when you tap Summarize page.\n\nNormal-tab chat history is saved per tab on this device. Private and Guest chat history stays in memory only."
+                "Choose a provider, add its API key, and ask a question. Prompts go directly to the selected provider, not through the browser route. Page text is sent only when you tap Summarize page.\n\nNormal-tab chat history is saved per tab on this device. Private and Guest chat history stays in memory only."
             } else messages.joinToString("\n\n") { message ->
                 (if (message.role == "user") "You" else selectedProvider().label) + ":\n" + message.content
             }
