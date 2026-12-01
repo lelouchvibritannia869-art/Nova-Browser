@@ -41,6 +41,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.appcompat.widget.PopupMenu
 import com.nova.browser.data.Bookmark
 import com.nova.browser.data.BookmarkRepository
@@ -239,12 +240,7 @@ class MainActivity : ComponentActivity() {
 
     private fun registerBrowserSyncReceiver() {
         val filter = android.content.IntentFilter(BrowserSyncSignals.ACTION_BROWSER_SYNC_APPLIED)
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(browserSyncReceiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(browserSyncReceiver, filter)
-        }
+        ContextCompat.registerReceiver(this, browserSyncReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         browserSyncReceiverRegistered = true
     }
 
@@ -359,7 +355,9 @@ class MainActivity : ComponentActivity() {
                 tabManager.update(tab.id) { it.copy(title = title.take(240)) }
                 if (current?.mode == TabMode.NORMAL &&
                     (current.url.startsWith("http://") || current.url.startsWith("https://"))) {
-                    history.updateTitle(current.url, title, engine.type)
+                    runCatching { history.updateTitle(current.url, title, engine.type) }.onFailure {
+                        Toast.makeText(this, "Browsing history couldn't be saved.", Toast.LENGTH_SHORT).show()
+                    }
                 }
                 persistTabs()
             }
@@ -377,7 +375,11 @@ class MainActivity : ComponentActivity() {
                 status.text = "Nova · ${tab.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · $engineName"
             }
             if (!isNovaHome && tabState.mode == TabMode.NORMAL &&
-                (url.startsWith("http://") || url.startsWith("https://"))) history.record(url, pageTitle, engine.type)
+                (url.startsWith("http://") || url.startsWith("https://"))) {
+                runCatching { history.record(url, pageTitle, engine.type) }.onFailure {
+                    Toast.makeText(this, "Browsing history couldn't be saved.", Toast.LENGTH_SHORT).show()
+                }
+            }
             persistTabs(); updateTabCount()
         } }
         engine.onPageError = { failed -> runOnUiThread {
@@ -1094,8 +1096,12 @@ class MainActivity : ComponentActivity() {
         val folder = EditText(this).apply { hint = "Folder"; setText("Bookmarks") }
         box.addView(title); box.addView(folder)
         AlertDialog.Builder(this).setTitle("Save bookmark").setView(box).setPositiveButton("Save") { _, _ ->
-            val saved = bookmarks.add(currentUrl, title.text.toString(), folder.text.toString())
-            Toast.makeText(this, if (saved == null) "Only HTTP(S) pages can be bookmarked" else "Bookmark saved", Toast.LENGTH_SHORT).show()
+            val result = runCatching { bookmarks.add(currentUrl, title.text.toString(), folder.text.toString()) }
+            val message = result.fold(
+                onSuccess = { saved -> if (saved == null) "Only HTTP(S) pages can be bookmarked" else "Bookmark saved" },
+                onFailure = { "Bookmark couldn't be saved. Please try again." }
+            )
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         }.setNegativeButton("Cancel", null).show()
     }
 
@@ -1128,11 +1134,19 @@ class MainActivity : ComponentActivity() {
         val actions = arrayOf("Open", "Rename", "Move to folder", "Delete")
         AlertDialog.Builder(this).setTitle(bookmark.title).setItems(actions) { _, which -> when (which) {
             0 -> navigate(bookmark.url)
-            1 -> promptText("Bookmark title", bookmark.title) { bookmarks.updateTitle(bookmark.id, it) }
-            2 -> promptText("Folder name", bookmark.folder) { bookmarks.moveToFolder(bookmark.id, it) }
-            3 -> AlertDialog.Builder(this).setMessage("Delete this bookmark?").setPositiveButton("Delete") { _, _ -> bookmarks.remove(bookmark.id) }
+            1 -> promptText("Bookmark title", bookmark.title) { title -> performBookmarkEdit { bookmarks.updateTitle(bookmark.id, title) } }
+            2 -> promptText("Folder name", bookmark.folder) { folder -> performBookmarkEdit { bookmarks.moveToFolder(bookmark.id, folder) } }
+            3 -> AlertDialog.Builder(this).setMessage("Delete this bookmark?").setPositiveButton("Delete") { _, _ ->
+                performBookmarkEdit { bookmarks.remove(bookmark.id) }
+            }
                 .setNegativeButton("Cancel", null).show()
         } }.show()
+    }
+
+    private fun performBookmarkEdit(action: () -> Unit) {
+        runCatching(action).onFailure {
+            Toast.makeText(this, "Bookmark edit wasn't saved. Please try again.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun showHistory() {

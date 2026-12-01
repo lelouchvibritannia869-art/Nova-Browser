@@ -27,7 +27,10 @@ class BrowserTabManager(initialTabs: List<BrowserTab> = emptyList(), activeId: S
     }
     fun update(id: String, transform: (BrowserTab) -> BrowserTab): BrowserTab? {
         val index = tabs.indexOfFirst { it.id == id }; if (index < 0) return null
-        return transform(tabs[index]).also { tabs[index] = it }
+        val previous = tabs[index]
+        return transform(previous).copy(
+            lastAccessedAt = maxOf(System.currentTimeMillis(), previous.lastAccessedAt + 1L)
+        ).also { tabs[index] = it }
     }
     fun rename(id: String, title: String): Boolean {
         val clean = title.trim().take(160); if (clean.isEmpty()) return false

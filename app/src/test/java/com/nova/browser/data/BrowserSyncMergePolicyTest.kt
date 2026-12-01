@@ -31,6 +31,29 @@ class BrowserSyncMergePolicyTest {
         assertTrue(merged.getJSONObject("settings").getBoolean("trackingProtection"))
     }
 
+    @Test fun localDeletesDuringUploadAreNotRestoredButRemoteAdditionsRemain() {
+        val base = JSONObject().put("version", 1)
+            .put("bookmarks", JSONArray().put(JSONObject().put("url", "https://keep.example")).put(JSONObject().put("url", "https://deleted.example")))
+            .put("history", JSONArray().put(JSONObject().put("url", "https://keep.example",).put("visitedAt", 1)).put(JSONObject().put("url", "https://deleted.example").put("visitedAt", 2)))
+            .put("tabs", JSONArray().put(JSONObject().put("id", "keep-tab").put("url", "https://keep.example")).put(JSONObject().put("id", "closed-tab").put("url", "https://closed.example")))
+            .put("activeTabId", "closed-tab").put("settings", JSONObject())
+        val latest = JSONObject(base.toString())
+            .put("bookmarks", JSONArray().put(JSONObject().put("url", "https://keep.example")))
+            .put("history", JSONArray().put(JSONObject().put("url", "https://keep.example").put("visitedAt", 1)))
+            .put("tabs", JSONArray().put(JSONObject().put("id", "keep-tab").put("url", "https://keep.example")))
+            .put("activeTabId", "keep-tab")
+        val merged = JSONObject(base.toString())
+            .put("bookmarks", JSONArray().put(JSONObject().put("url", "https://keep.example")).put(JSONObject().put("url", "https://deleted.example")).put(JSONObject().put("url", "https://remote-only.example")))
+            .put("history", JSONArray().put(JSONObject().put("url", "https://keep.example").put("visitedAt", 1)).put(JSONObject().put("url", "https://deleted.example").put("visitedAt", 2)).put(JSONObject().put("url", "https://remote-only.example").put("visitedAt", 3)))
+            .put("tabs", JSONArray().put(JSONObject().put("id", "keep-tab").put("url", "https://keep.example")).put(JSONObject().put("id", "closed-tab").put("url", "https://closed.example")).put(JSONObject().put("id", "remote-tab").put("url", "https://remote.example")))
+        val result = JSONObject(BrowserSyncMergePolicy.preserveLocalDeletions(base.toString(), latest.toString(), merged.toString()))
+        assertEquals(2, result.getJSONArray("bookmarks").length())
+        assertEquals("https://remote-only.example", result.getJSONArray("bookmarks").getJSONObject(1).getString("url"))
+        assertEquals(2, result.getJSONArray("history").length())
+        assertEquals(2, result.getJSONArray("tabs").length())
+        assertEquals("keep-tab", result.getString("activeTabId"))
+    }
+
     @Test fun newerTabStateWinsAndInvalidVersionIsRejected() {
         val local = JSONObject().put("version", 1)
             .put("bookmarks", JSONArray()).put("history", JSONArray())

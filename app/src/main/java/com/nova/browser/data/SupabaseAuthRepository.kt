@@ -90,14 +90,11 @@ class SupabaseAuthRepository(context: Context) {
     }
 
     fun signOut() {
-        synchronized(BROWSER_STATE_LOCK) {
-            val current = readSession()
-            try {
-                if (current != null) post("auth/v1/logout", JSONObject(), current.accessToken)
-            } finally {
-                clearSession()
-            }
+        val current = synchronized(BROWSER_STATE_LOCK) {
+            readSession().also { clearSession() }
         }
+        // The server logout may take several seconds; browser-state reads and edits must not wait for it.
+        current?.let { post("auth/v1/logout", JSONObject(), it.accessToken) }
     }
 
     private fun post(path: String, payload: JSONObject, bearer: String? = null): JSONObject {

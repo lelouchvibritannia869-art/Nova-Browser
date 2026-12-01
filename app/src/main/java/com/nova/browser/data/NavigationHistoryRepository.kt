@@ -52,8 +52,9 @@ class NavigationHistoryRepository(context: Context) {
         val index = if (exactIndex >= 0) exactIndex else entries.indexOfFirst {
             NavigationHistoryPolicy.normalizeUrl(it.url) == normalizedUrl
         }
+        val removedStoredUrl = entries.getOrNull(index)?.url
         if (index >= 0) entries.removeAt(index)
-        writeAll(entries, removedUrls = setOf(rawUrl, normalizedUrl))
+        writeAll(entries, removedUrls = setOfNotNull(rawUrl, normalizedUrl, removedStoredUrl))
     }
 
     fun clear() = synchronized(BROWSER_STATE_LOCK) { preferences.edit().remove(KEY_HISTORY).commit() }

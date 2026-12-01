@@ -64,7 +64,12 @@ class AutomaticBrowserSyncWorker(context: Context, params: WorkerParameters) : W
                 val applied = synchronized(BROWSER_STATE_LOCK) {
                     if (!canContinue()) false else {
                         val currentLocal = codec.exportBrowserSnapshot()
-                        val finalMerged = BrowserSyncMergePolicy.merge(currentLocal, merged)
+                        val mergedWithLatest = BrowserSyncMergePolicy.merge(currentLocal, merged)
+                        val finalMerged = BrowserSyncMergePolicy.preserveLocalDeletions(
+                            baseLocalJson = latestLocal,
+                            latestLocalJson = currentLocal,
+                            mergedJson = mergedWithLatest
+                        )
                         codec.validateBrowserSnapshot(finalMerged)
                         codec.importBrowserSnapshot(finalMerged)
                         applicationContext.sendBroadcast(Intent(BrowserSyncSignals.ACTION_BROWSER_SYNC_APPLIED).setPackage(applicationContext.packageName))

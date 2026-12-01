@@ -34,6 +34,40 @@ object BrowserSyncMergePolicy {
             .put("activeTabId", active).put("settings", JSONObject(settings.toString())).toString()
     }
 
+    /** Remove only items that existed in the pre-upload local snapshot and were deleted locally while upload was in flight. Remote-only additions remain intact. */
+    fun preserveLocalDeletions(baseLocalJson: String, latestLocalJson: String, mergedJson: String): String {
+        val base = JSONObject(baseLocalJson)
+        val latest = JSONObject(latestLocalJson)
+        val merged = JSONObject(mergedJson)
+        val bookmarks = withoutDeleted(base.optJSONArray("bookmarks"), latest.optJSONArray("bookmarks"), merged.optJSONArray("bookmarks")) { it.optString("url").trim() }
+        val history = withoutDeleted(base.optJSONArray("history"), latest.optJSONArray("history"), merged.optJSONArray("history")) {
+            it.optString("url") + "\u0000" + it.optLong("visitedAt")
+        }
+        val tabs = withoutDeleted(base.optJSONArray("tabs"), latest.optJSONArray("tabs"), merged.optJSONArray("tabs")) {
+            it.optString("id").ifBlank { it.optString("url") }
+        }
+        val activeIds = (0 until tabs.length()).mapNotNull { tabs.optJSONObject(it)?.optString("id") }.toSet()
+        val active = merged.optString("activeTabId")
+        val nextActive = if (active in activeIds) active else (0 until tabs.length()).mapNotNull { tabs.optJSONObject(it) }
+            .maxByOrNull { it.optLong("lastAccessedAt") }?.optString("id").orEmpty()
+        return merged.put("bookmarks", bookmarks).put("history", history).put("tabs", tabs)
+            .put("activeTabId", nextActive).toString()
+    }
+
+    private fun withoutDeleted(
+        base: JSONArray?, latest: JSONArray?, merged: JSONArray?, key: (JSONObject) -> String
+    ): JSONArray {
+        val before = (0 until (base?.length() ?: 0)).mapNotNull { base?.optJSONObject(it)?.let(key) }.filter { it.isNotBlank() }.toSet()
+        val after = (0 until (latest?.length() ?: 0)).mapNotNull { latest?.optJSONObject(it)?.let(key) }.filter { it.isNotBlank() }.toSet()
+        val deleted = before - after
+        return JSONArray().apply {
+            for (index in 0 until (merged?.length() ?: 0)) {
+                val item = merged?.optJSONObject(index) ?: continue
+                if (key(item) !in deleted) put(JSONObject(item.toString()))
+            }
+        }
+    }
+
     private fun mergeObjects(
         local: JSONArray?, remote: JSONArray?, key: (JSONObject) -> String,
         newer: (JSONObject, JSONObject) -> JSONObject, limit: Int
