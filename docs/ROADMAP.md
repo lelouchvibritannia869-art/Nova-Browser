@@ -47,3 +47,10 @@ Nova provides 1VPN only as a browser-scoped HTTPS proxy for regular Cefrium tabs
 - Settings writes now use a checked synchronous commit so a failed save is reported instead of being silently accepted.
 - Added regression tests for protected-route localhost/IPv4/IPv6 loopback blocking. Tor and 1VPN still require on-device DNS/WebRTC leak testing; these tests do not prove anonymity or system-wide VPN coverage.
 - Split-screen is intentionally not enabled on the 4 GB target profile: the current memory policy keeps one live engine on low-memory devices. Per-site controls remain scoped to normal Cefrium tabs; Gecko Private/Guest per-site parity is not claimed.
+
+
+## Batch C reliability update (2026-12-01)
+- Cloud snapshots now sync appearance and homepage preferences, while Data Saver, tracker protection, DNS, GPC, fingerprinting and VPN routing remain device-local. Older snapshots may contain these fields, but imports ignore them and preserve each device's current privacy choices.
+- Snapshot imports already use rollback-protected apply; the automatic worker already persists hashed deletion baselines and reapplies deletion markers across runs. Regression tests cover the deletion-marker behavior.
+- Guest/Tor tabs no longer receive a Gecko fallback offer; fallback stays limited to eligible normal tabs.
+- iOS scheme configuration already associates NovaTests with the Nova scheme; no duplicate change was needed.

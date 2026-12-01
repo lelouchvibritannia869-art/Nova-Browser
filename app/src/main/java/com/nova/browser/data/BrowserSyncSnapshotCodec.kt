@@ -14,8 +14,18 @@ import java.util.UUID
 internal val BROWSER_STATE_LOCK = Any()
 
 internal object BrowserSyncLocalSettingsPolicy {
-    /** Network-route preferences stay on this device and are never applied from a cloud snapshot. */
-    fun oneVpnEnabled(localValue: Boolean): Boolean = localValue
+    /** Privacy and network-routing preferences stay on this device and never conflict through cloud sync. */
+    fun preserveDevicePrivacy(local: BrowserSettings, synced: BrowserSettings): BrowserSettings = synced.copy(
+        dataSaver = local.dataSaver,
+        trackingProtection = local.trackingProtection,
+        clearCookiesOnExit = local.clearCookiesOnExit,
+        secureDnsEnabled = local.secureDnsEnabled,
+        secureDnsUrl = local.secureDnsUrl,
+        globalPrivacyControl = local.globalPrivacyControl,
+        fingerprintingProtection = local.fingerprintingProtection,
+        secureDnsStrict = local.secureDnsStrict,
+        oneVpnEnabled = local.oneVpnEnabled
+    )
 }
 
 /** Converts normal browsing state to/from a JSON payload that must be encrypted before upload. */
@@ -47,12 +57,7 @@ class BrowserSyncSnapshotCodec(context: Context) {
             .put("tabs", tabJson).put("activeTabId", tabs.restoreActiveId())
             .put("settings", JSONObject().put("homePage", current.homePage)
                 .put("homePageTheme", current.homePageTheme.name)
-                .put("searchProvider", current.searchProvider.name).put("darkMode", current.darkMode)
-                .put("dataSaver", current.dataSaver).put("trackingProtection", current.trackingProtection)
-                .put("clearCookiesOnExit", current.clearCookiesOnExit)
-                .put("secureDnsEnabled", current.secureDnsEnabled).put("secureDnsUrl", current.secureDnsUrl)
-                .put("globalPrivacyControl", current.globalPrivacyControl)
-                .put("fingerprintingProtection", current.fingerprintingProtection).put("secureDnsStrict", current.secureDnsStrict)).toString()
+                .put("searchProvider", current.searchProvider.name).put("darkMode", current.darkMode)).toString()
     }
 
     fun exportVaultSnapshot(): String {
@@ -162,19 +167,13 @@ class BrowserSyncSnapshotCodec(context: Context) {
         val home = prefs.optString("homePage", "nova://home").takeIf { it == "nova://home" || isHttp(it) } ?: "nova://home"
         // VPN routing is device-local: a snapshot from another device must never
         // silently turn this device's 1VPN route off or on.
-        val localOneVpnEnabled = settings.read().oneVpnEnabled
-        val nextSettings = BrowserSettings(
+        val localSettings = settings.read()
+        val syncedSettings = BrowserSettings(
             homePage = home,
             homePageTheme = HomePageTheme.from(prefs.optString("homePageTheme", HomePageTheme.KALI_DRAGON.name)),
             searchProvider = runCatching { SearchProvider.valueOf(prefs.optString("searchProvider", "GOOGLE")) }.getOrDefault(SearchProvider.GOOGLE),
-            darkMode = prefs.optBoolean("darkMode", true), dataSaver = prefs.optBoolean("dataSaver", false),
-            trackingProtection = prefs.optBoolean("trackingProtection", true), clearCookiesOnExit = prefs.optBoolean("clearCookiesOnExit", false),
-            secureDnsEnabled = prefs.optBoolean("secureDnsEnabled", false),
-            secureDnsUrl = prefs.optString("secureDnsUrl", DEFAULT_SECURE_DNS_URL).takeIf { isHttps(it) } ?: DEFAULT_SECURE_DNS_URL,
-            globalPrivacyControl = prefs.optBoolean("globalPrivacyControl", true),
-            fingerprintingProtection = prefs.optBoolean("fingerprintingProtection", false),
-            secureDnsStrict = prefs.optBoolean("secureDnsStrict", false),
-            oneVpnEnabled = BrowserSyncLocalSettingsPolicy.oneVpnEnabled(localOneVpnEnabled))
+            darkMode = prefs.optBoolean("darkMode", true))
+        val nextSettings = BrowserSyncLocalSettingsPolicy.preserveDevicePrivacy(localSettings, syncedSettings)
         bookmarks.replaceAll(bookmarkItems)
         history.replaceAll(historyItems)
         settings.update { nextSettings }
