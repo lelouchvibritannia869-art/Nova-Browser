@@ -16,18 +16,18 @@ class BrowserNetworkRoutingPolicyTest {
     }
 
     @Test
-    fun oneVpnForcesSupportedEngineForRegularTabsOnly() {
+    fun oneVpnKeepsSelectedGeckoEngineForRegularTabsOnly() {
         val normal = BrowserNetworkRoutingPolicy.select(TabMode.NORMAL, oneVpnEnabled = true, engineOverride = EngineType.GECKO)
         val private = BrowserNetworkRoutingPolicy.select(TabMode.PRIVATE, oneVpnEnabled = true)
 
-        assertEquals(BrowserNetworkPlan(EngineType.CEFRIUM, BrowserNetworkRoute.ONE_VPN), normal)
+        assertEquals(BrowserNetworkPlan(EngineType.GECKO, BrowserNetworkRoute.ONE_VPN), normal)
         assertEquals(BrowserNetworkRoute.DIRECT, private.route)
     }
 
     @Test
-    fun regularTabsStayOnCefriumWhenVpnIsOff() {
+    fun regularTabsRespectExplicitGeckoEngineOverrideWhenVpnIsOff() {
         val normal = BrowserNetworkRoutingPolicy.select(TabMode.NORMAL, oneVpnEnabled = false, engineOverride = EngineType.GECKO)
-        assertEquals(BrowserNetworkPlan(EngineType.CEFRIUM, BrowserNetworkRoute.DIRECT), normal)
+        assertEquals(BrowserNetworkPlan(EngineType.GECKO, BrowserNetworkRoute.DIRECT), normal)
     }
     @Test
     fun ephemeralEnginesAreNotEvictedWhileTheirTabsRemainOpen() {

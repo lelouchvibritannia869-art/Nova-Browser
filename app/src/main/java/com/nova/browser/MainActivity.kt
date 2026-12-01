@@ -296,7 +296,8 @@ class MainActivity : ComponentActivity() {
 
     private fun createEngine(tab: BrowserTab, load: Boolean): BrowserEngine {
         val browserSettings = settings.read()
-        // GeckoView does not expose a supported profile proxy API. Keep VPN/Tor routing on Cefrium.
+        // Private and Guest Gecko sessions stay in the isolated process. Normal Gecko
+        // engine handoffs can use the same browser-only 1VPN route as Cefrium.
         require(tab.mode == TabMode.NORMAL) {
             "Private and Guest Gecko sessions must run in the isolated Gecko process."
         }
@@ -306,7 +307,15 @@ class MainActivity : ComponentActivity() {
         val route = networkPlan.route
         val engine: BrowserEngine = when (networkPlan.engine) {
             EngineType.CEFRIUM -> CefriumBrowserEngine(this, route)
-            EngineType.GECKO -> error("GeckoView is hosted only in Nova's isolated browser process.")
+            EngineType.GECKO -> GeckoBrowserEngine(this, networkRoute = route)
+        }
+        if (engine is GeckoBrowserEngine && route == BrowserNetworkRoute.ONE_VPN) {
+            engine.onProxyFailure = { runOnUiThread {
+                if (tab.id == tabManager.activeTabId) {
+                    status.text = "Nova · 1VPN connection unavailable"
+                    Toast.makeText(this, "1VPN proxy failed. GeckoView direct fallback is disabled.", Toast.LENGTH_LONG).show()
+                }
+            } }
         }
         if (engine is CefriumBrowserEngine) {
             engine.onProxyFailure = { error -> runOnUiThread {
@@ -401,7 +410,7 @@ class MainActivity : ComponentActivity() {
             if (tab.id == tabManager.activeTabId) status.text = "Couldn't load $failedUrl"
             val canOfferFallback = tab.mode == TabMode.NORMAL && tab.id == tabManager.activeTabId && ::browser.isInitialized && browser === engine &&
                 engine is CefriumBrowserEngine && !engine.isOfflineMode() &&
-                engine.canSafelyHandoffCurrentPage() && !settings.read().oneVpnEnabled && NavigationHistoryPolicy.normalizeUrl(failedUrl) != null &&
+                engine.canSafelyHandoffCurrentPage() && NavigationHistoryPolicy.normalizeUrl(failedUrl) != null &&
                 isSameActiveNavigation(tab.id, engine, failedUrl)
             if (canOfferFallback) {
                 AlertDialog.Builder(this)
@@ -738,7 +747,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             menu.add("Open current page in Gecko (GET only)").apply {
-                isEnabled = !settings.read().oneVpnEnabled && browser.canSafelyHandoffCurrentPage() && browser.type == EngineType.CEFRIUM &&
+                isEnabled = browser.canSafelyHandoffCurrentPage() && browser.type == EngineType.CEFRIUM &&
                     (browser as? CefriumBrowserEngine)?.isOfflineMode() != true
                 setOnMenuItemClickListener { handoffCurrentPageToGecko(); true }
             }
@@ -1090,10 +1099,6 @@ class MainActivity : ComponentActivity() {
     ) {
         val active = tabManager.active() ?: return
         val source = engines[active.id] ?: return
-        if (settings.read().oneVpnEnabled) {
-            Toast.makeText(this, "Gecko cannot preserve the 1VPN route. Turn off 1VPN before switching engines.", Toast.LENGTH_LONG).show()
-            return
-        }
         if ((expectedTabId != null && active.id != expectedTabId) ||
             (expectedEngine != null && source !== expectedEngine)) {
             Toast.makeText(this, "The page changed; no engine switch was started.", Toast.LENGTH_SHORT).show()
@@ -2125,7 +2130,7 @@ class MainActivity : ComponentActivity() {
         var oneVpn = CheckBox(this)
         section("Performance & connection", "Control data use and the optional proxy for regular browsing.") {
             dataSaver = toggle(this, "Data Saver", "Blocks images, media and prefetches in normal Cefrium tabs.", current.dataSaver)
-            oneVpn = toggle(this, "1VPN browser proxy", "Uses the configured HTTPS proxy for regular Cefrium tabs only.", current.oneVpnEnabled)
+            oneVpn = toggle(this, "1VPN browser proxy", "Routes normal tabs through 1VPN in both Cefrium and GeckoView.", current.oneVpnEnabled)
         }
 
         var trackingProtection = CheckBox(this)
@@ -2173,7 +2178,7 @@ class MainActivity : ComponentActivity() {
 
         section("Mode & protection notes", "Know which network route each browsing mode uses.") {
             addView(TextView(this).apply {
-                text = "• Normal tabs use Cefrium. 1VPN is an optional browser-only proxy.\n\n• Private tabs use an isolated GeckoView session and do not use Tor.\n\n• Guest mode uses the isolated GeckoView + Tor route. If Tor is unavailable, Guest mode must not silently fall back to a direct connection.\n\n• These browser settings do not protect other apps on your phone. Some protections are engine-specific or best-effort."
+                text = "• Normal tabs use Cefrium by default. If switched to GeckoView, 1VPN remains active when enabled.\n\n• Private tabs use isolated GeckoView with a direct connection and do not use Tor or 1VPN.\n\n• Guest mode uses isolated GeckoView + Tor. If Tor is unavailable, Guest mode must not silently fall back to a direct connection.\n\n• 1VPN is browser-only and does not protect other apps on your phone."
                 textSize = 12f
                 includeFontPadding = false
                 gravity = android.view.Gravity.START
