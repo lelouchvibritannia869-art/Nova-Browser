@@ -423,11 +423,50 @@ class MainActivity : ComponentActivity() {
         if (!tabManager.select(id)) return false
         val selected = tabManager.find(id) ?: return false
         if (pendingPageSummaryRequest?.tabId != id) pendingPageSummaryRequest = null
+
+        // On devices with <=5 GB RAM, close every other native engine before creating
+        // or activating the target. This prevents a temporary two-engine peak during
+        // Cefrium <-> GeckoView switching, not merely an eventual background eviction.
+        val mustSerializeEngines = liveEngineLimit() <= 1
+        if (mustSerializeEngines) {
+            engines.entries.toList().filter { it.key != id }.forEach { (oldId, oldEngine) ->
+                if (oldId == previousId) {
+                    tabManager.update(oldId) { tab ->
+                        if (currentUrl.isNotBlank()) tab.copy(url = currentUrl) else tab
+                    }
+                }
+                val closed = runCatching {
+                    oldEngine.setActive(false)
+                    browserContainer.removeView(oldEngine.view)
+                    oldEngine.close()
+                }
+                if (closed.isFailure) {
+                    // Do not start another engine when native teardown is uncertain.
+                    runCatching {
+                        oldEngine.setActive(true)
+                        if (oldEngine.view.parent is ViewGroup) (oldEngine.view.parent as ViewGroup).removeView(oldEngine.view)
+                        browserContainer.removeAllViews()
+                        browserContainer.addView(oldEngine.view, FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                        ))
+                        browser = oldEngine
+                    }
+                    previousId?.let { tabManager.select(it) }
+                    Toast.makeText(this, "Nova kept the current engine because it did not close cleanly. No second engine was started.", Toast.LENGTH_LONG).show()
+                    return false
+                }
+                engines.remove(oldId, oldEngine)
+            }
+        }
+
         val existing = engines[id]
         val engine = existing ?: try {
             createEngine(selected, load = true)
         } catch (error: Throwable) {
-            if (previousId != null && previousId != id) tabManager.select(previousId)
+            previousId?.let { previous ->
+                tabManager.select(previous)
+                restoreTabEngine(previous)
+            }
             status.text = "Nova · ${if (selected.mode == TabMode.GUEST) "Tor" else if (selected.mode == TabMode.NORMAL && settings.read().oneVpnEnabled) "1VPN" else "Browser"} route unavailable"
             Toast.makeText(this, error.message ?: "Nova could not start this browser route. The protected connection was not bypassed.", Toast.LENGTH_LONG).show()
             return false
@@ -442,19 +481,12 @@ class MainActivity : ComponentActivity() {
             if (existing == null) engines[id] = engine
         } catch (error: Throwable) {
             if (existing == null) runCatching { engine.close() }
-            if (previousId != null && previousId != id) {
-                tabManager.select(previousId)
-                val previousEngine = engines[previousId]
-                if (previousEngine != null) runCatching {
-                    browserContainer.removeAllViews()
-                    previousEngine.setActive(true)
-                    browser = previousEngine
-                    if (previousEngine.view.parent is ViewGroup) (previousEngine.view.parent as ViewGroup).removeView(previousEngine.view)
-                    browserContainer.addView(previousEngine.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                }
+            previousId?.let { previous ->
+                tabManager.select(previous)
+                restoreTabEngine(previous)
             }
             status.text = "Nova · Browser could not be displayed"
-            Toast.makeText(this, error.message ?: "Nova could not display this tab. Its previous route was kept.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, error.message ?: "Nova could not display this tab. Its previous route was restored when possible.", Toast.LENGTH_LONG).show()
             return false
         }
         val isHomeTab = selected.url == "about:home" || selected.url == NOVA_HOME_URL
@@ -470,6 +502,22 @@ class MainActivity : ComponentActivity() {
         updateTabCount(); persistTabs(); enforceLiveEngineBudget(id)
         if (isHomeTab) navigate(settings.read().homePage)
         return true
+    }
+
+    /** Recreate a closed tab from its last persisted URL if a low-memory engine switch fails. */
+    private fun restoreTabEngine(id: String): Boolean {
+        val tab = tabManager.find(id) ?: return false
+        val restored = engines[id] ?: runCatching { createEngine(tab, load = true) }.getOrNull() ?: return false
+        return runCatching {
+            restored.setActive(true)
+            browserContainer.removeAllViews()
+            if (restored.view.parent is ViewGroup) (restored.view.parent as ViewGroup).removeView(restored.view)
+            browserContainer.addView(restored.view, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+            browser = restored
+            engines[id] = restored
+        }.isSuccess
     }
 
     private fun createTab(mode: TabMode = TabMode.NORMAL, url: String = settings.read().homePage) {
