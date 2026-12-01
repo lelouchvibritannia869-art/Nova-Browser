@@ -392,10 +392,9 @@ class MainActivity : ComponentActivity() {
         engine.onPageError = { failed -> runOnUiThread {
             val failedUrl = failed?.takeIf { it.isNotBlank() } ?: tabManager.find(tab.id)?.url ?: tab.url
             if (tab.id == tabManager.activeTabId) status.text = "Couldn't load $failedUrl"
-            val canOfferFallback = tab.mode == TabMode.NORMAL && !settings.read().oneVpnEnabled &&
-                tab.id == tabManager.activeTabId && ::browser.isInitialized && browser === engine &&
+            val canOfferFallback = tab.id == tabManager.activeTabId && ::browser.isInitialized && browser === engine &&
                 engine is CefriumBrowserEngine && !engine.isOfflineMode() &&
-                engine.canSafelyHandoffCurrentPage() && NavigationHistoryPolicy.normalizeUrl(failedUrl) != null &&
+                engine.canSafelyHandoffCurrentPage() && !settings.read().oneVpnEnabled && NavigationHistoryPolicy.normalizeUrl(failedUrl) != null &&
                 isSameActiveNavigation(tab.id, engine, failedUrl)
             if (canOfferFallback) {
                 AlertDialog.Builder(this)
@@ -409,15 +408,7 @@ class MainActivity : ComponentActivity() {
                     .setNeutralButton("Dismiss", null)
                     .show()
             } else {
-                AlertDialog.Builder(this)
-                    .setTitle("Page failed to load")
-                    .setMessage("This route cannot be handed off to another engine. You can retry the same page in its current engine.")
-                    .setPositiveButton("Retry") { _, _ ->
-                        if (isSameActiveNavigation(tab.id, engine, failedUrl)) engine.loadUrl(failedUrl)
-                        else Toast.makeText(this, "The page changed; no retry was started.", Toast.LENGTH_SHORT).show()
-                    }
-                    .setNegativeButton("Dismiss", null)
-                    .show()
+                Toast.makeText(this, "Page failed to load. Check your connection or retry.", Toast.LENGTH_LONG).show()
             }
         } }
         if (load && tab.url.isNotBlank() && tab.url != "about:home" && tab.url != NOVA_HOME_URL) engine.loadUrl(tab.url)
@@ -628,6 +619,18 @@ class MainActivity : ComponentActivity() {
             menu.add("Move to workspace").setOnMenuItemClickListener { promptWorkspaceCurrent(); true }
             menu.add("Search engine").setOnMenuItemClickListener { chooseSearchProvider(); true }
             menu.add("Homepage and settings").setOnMenuItemClickListener { showSettings(); true }
+            menu.add("Reader view").apply {
+                isEnabled = currentUrl.startsWith("https://") || currentUrl.startsWith("http://")
+                setOnMenuItemClickListener { showReaderView(); true }
+            }
+            menu.add("Translate page to English").apply {
+                isEnabled = currentUrl.startsWith("https://") || currentUrl.startsWith("http://")
+                setOnMenuItemClickListener { confirmTranslateCurrentPage(); true }
+            }
+            menu.add("Site privacy settings").apply {
+                isEnabled = browser is CefriumBrowserEngine && tabManager.active()?.mode == TabMode.NORMAL
+                setOnMenuItemClickListener { showSitePrivacySettings(); true }
+            }
             menu.add(if (desktopMode) "Mobile site" else "Desktop site").setOnMenuItemClickListener {
                 desktopMode = !desktopMode; browser.setDesktopMode(desktopMode)
                 Toast.makeText(this@MainActivity, if (desktopMode) "Desktop site enabled" else "Mobile site enabled", Toast.LENGTH_SHORT).show(); true
@@ -1151,16 +1154,27 @@ class MainActivity : ComponentActivity() {
 
     private fun showTabs() {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(4)) }
+        val search = EditText(this).apply {
+            hint = "Search tabs by title, address, group or workspace"
+            setSingleLine(true)
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+        }
         val workspacePicker = Spinner(this)
         val list = ListView(this)
         val workspaces = listOf("All workspaces") + tabManager.all().map { it.workspace }.distinct().sorted()
         workspacePicker.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, workspaces)
+        box.addView(search)
         box.addView(workspacePicker)
         box.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(380)))
         var rows = tabManager.all()
         fun refresh() {
             val filter = workspacePicker.selectedItem?.toString() ?: "All workspaces"
-            rows = tabManager.all().filter { filter == "All workspaces" || it.workspace == filter }
+            val query = search.text.toString().trim().lowercase()
+            rows = tabManager.all().filter { tab ->
+                (filter == "All workspaces" || tab.workspace == filter) &&
+                    (query.isBlank() || listOf(tab.title, tab.url, tab.groupName.orEmpty(), tab.workspace, tab.mode.name)
+                        .any { it.lowercase().contains(query) })
+            }
             val labels = rows.map { tab ->
                 val mode = if (tab.mode == TabMode.NORMAL) "Normal" else tab.mode.name.lowercase().replaceFirstChar { it.uppercase() }
                 val group = tab.groupName?.let { " · Group: $it" }.orEmpty()
@@ -1172,6 +1186,7 @@ class MainActivity : ComponentActivity() {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = refresh()
         }
+        search.addTextChangedListener(simpleWatcher { refresh() })
         list.setOnItemClickListener { _, _, position, _ -> selectTab(rows[position].id) }
         list.setOnItemLongClickListener { _, _, position, _ -> showTabActions(rows[position]); true }
         AlertDialog.Builder(this).setTitle("Tabs · ${tabManager.count()}").setView(box)
@@ -1748,6 +1763,78 @@ class MainActivity : ComponentActivity() {
                         else Toast.makeText(this, verified.exceptionOrNull()?.message ?: "Verification failed", Toast.LENGTH_LONG).show()
                     }
                 }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun showReaderView() {
+        if (!currentUrl.startsWith("https://") && !currentUrl.startsWith("http://")) {
+            Toast.makeText(this, "Open a webpage before using Reader view", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val sourceTabId = tabManager.activeTabId
+        val dialogContent = TextView(this).apply {
+            text = "Extracting readable page text…"
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            setPadding(dp(18), dp(14), dp(18), dp(14))
+        }
+        val scroll = ScrollView(this).apply { addView(dialogContent) }
+        val dialog = AlertDialog.Builder(this).setTitle("Reader view")
+            .setView(scroll).setPositiveButton("Close", null).create()
+        dialog.show()
+        browser.extractPageText { extracted -> runOnUiThread {
+            if (isFinishing || isDestroyed || tabManager.activeTabId != sourceTabId || !dialog.isShowing) return@runOnUiThread
+            val clean = extracted?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+            dialogContent.text = if (clean.isBlank()) {
+                "Readable text is unavailable for this page or engine session. Try reloading the page and opening Reader view again."
+            } else clean
+        } }
+    }
+
+    private fun confirmTranslateCurrentPage() {
+        if (!currentUrl.startsWith("https://") && !currentUrl.startsWith("http://")) return
+        AlertDialog.Builder(this).setTitle("Translate this page?")
+            .setMessage("Nova will open Google Translate with this page address. Google may fetch the page and receive its URL. Continue only if you are comfortable sharing it.")
+            .setPositiveButton("Continue") { _, _ ->
+                val target = "https://translate.google.com/translate?sl=auto&tl=en&u=" +
+                    java.net.URLEncoder.encode(currentUrl, "UTF-8")
+                navigate(target)
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun showSitePrivacySettings() {
+        val host = runCatching { URI(currentUrl).host?.lowercase()?.trimEnd('.') }.getOrNull()
+        if (host.isNullOrBlank() || host == "localhost" || !host.contains('.')) {
+            Toast.makeText(this, "Open a normal website before changing site privacy settings", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (tabManager.active()?.mode != TabMode.NORMAL || browser !is CefriumBrowserEngine) {
+            Toast.makeText(this, "Per-site controls are currently supported on normal Cefrium tabs", Toast.LENGTH_LONG).show()
+            return
+        }
+        val defaults = settings.read()
+        val site = com.nova.browser.data.SiteProtectionRepository(this).read(
+            host, defaults.trackingProtection, true
+        )
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        box.addView(TextView(this).apply {
+            text = "These controls apply to $host in normal Cefrium tabs. Other sites keep their own settings."
+            setTextColor(Color.LTGRAY); textSize = 13f
+        })
+        val javascript = CheckBox(this).apply {
+            text = "Allow JavaScript on this site"
+            setTextColor(Color.WHITE); isChecked = site.javascriptEnabled
+        }
+        val trackers = CheckBox(this).apply {
+            text = "Block ads and trackers on this site"
+            setTextColor(Color.WHITE); isChecked = site.trackingProtectionEnabled
+        }
+        box.addView(javascript); box.addView(trackers)
+        AlertDialog.Builder(this).setTitle("Site privacy · $host").setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                com.nova.browser.data.SiteProtectionRepository(this).save(host, javascript.isChecked, trackers.isChecked)
+                (browser as? CefriumBrowserEngine)?.reload()
+                Toast.makeText(this, "Site privacy settings saved for $host", Toast.LENGTH_SHORT).show()
             }.setNegativeButton("Cancel", null).show()
     }
 

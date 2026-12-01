@@ -289,6 +289,17 @@ class CefriumBrowserEngine(
             override fun onBeforeNavigate(browser: CefriumBrowser, request: com.cefrium.CefriumNavigationRequest): Boolean {
                 if (networkRoute != BrowserNetworkRoute.DIRECT &&
                     (protectedRouteFailed || BrowserNetworkRoutingPolicy.blocksLoopbackDestination(networkRoute, request.url))) return true
+                if (request.isForMainFrame && (networkRoute == BrowserNetworkRoute.DIRECT || networkRoute == BrowserNetworkRoute.ONE_VPN)) {
+                    val host = runCatching { URI(request.url).host }.getOrNull()
+                    if (!host.isNullOrBlank()) {
+                        val global = BrowserSettingsRepository(browserContext).read()
+                        val site = com.nova.browser.data.SiteProtectionRepository(browserContext).read(
+                            host, global.trackingProtection, true
+                        )
+                        browser.setJavaScriptEnabled(site.javascriptEnabled)
+                        browser.setAdBlockEnabled(site.trackingProtectionEnabled)
+                    }
+                }
                 safeGetNavigation = SafeEngineHandoffPolicy.nextIsSafe(
                     safeGetNavigation, request.method, request.isForMainFrame, request.isRedirect
                 )
