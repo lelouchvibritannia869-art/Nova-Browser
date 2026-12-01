@@ -117,8 +117,8 @@ object GeckoPageReaderBridge {
     }
 
     fun unregisterSession(session: GeckoSession) {
-        val extension = synchronized(lock) { installedExtension } ?: return
-        runCatching { session.webExtensionController.setMessageDelegate(extension, null, NATIVE_APP) }
+        if (synchronized(lock) { installedExtension == null }) return
+        runCatching { session.setMessageDelegate(null, NATIVE_APP) }
     }
 
     fun ensureInstalled(runtime: GeckoRuntime) {
@@ -126,49 +126,39 @@ object GeckoPageReaderBridge {
             if (installedRuntime === runtime || installing) return
             installing = true
         }
-        val extension = WebExtension(
-            EXTENSION_URI,
-            EXTENSION_ID,
-            WebExtension.Flags.ALLOW_CONTENT_MESSAGING
-        )
-        runCatching {
-            runtime.registerWebExtension(extension).accept({ registered ->
-                registered.setMessageDelegate(messageDelegate, NATIVE_APP)
+        runtime.webExtensionController.ensureBuiltIn(EXTENSION_URI, EXTENSION_ID).accept({ extension ->
+            extension.setMessageDelegate(messageDelegate, NATIVE_APP)
             val finishInstall = {
                 synchronized(lock) {
                     installedRuntime = runtime
-                    installedExtension = registered
+                    installedExtension = extension
                     installing = false
                 }
                 bindPendingSessions()
                 sendPendingRequests()
             }
             runCatching {
-                runtime.webExtensionController.setAllowedInPrivateBrowsing(registered, true).accept(
+                runtime.webExtensionController.setAllowedInPrivateBrowsing(extension, true).accept(
                     { finishInstall() },
                     { finishInstall() }
                 )
             }.onFailure { finishInstall() }
-            }, {
-                synchronized(lock) { installing = false }
-                failPendingRequests()
-            })
-        }.onFailure {
+        }, {
             synchronized(lock) { installing = false }
             failPendingRequests()
-        }
+        })
     }
 
     private fun bindSession(session: GeckoSession) {
-        val extension = synchronized(lock) { installedExtension } ?: return
-        runCatching { session.webExtensionController.setMessageDelegate(extension, messageDelegate, NATIVE_APP) }
+        if (synchronized(lock) { installedExtension == null }) return
+        runCatching { session.setMessageDelegate(messageDelegate, NATIVE_APP) }
     }
 
     private fun bindPendingSessions() {
-        val extension = synchronized(lock) { installedExtension } ?: return
+        if (synchronized(lock) { installedExtension == null }) return
         val sessions = synchronized(lock) { pending.values.map { it.expectedSession }.distinct() }
         sessions.forEach { session ->
-            runCatching { session.webExtensionController.setMessageDelegate(extension, messageDelegate, NATIVE_APP) }
+            runCatching { session.setMessageDelegate(messageDelegate, NATIVE_APP) }
         }
     }
 
