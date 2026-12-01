@@ -1,7 +1,10 @@
 package com.nova.browser.engine
 
-/** Identity-based guard used by the GeckoView 149 page-reader bridge. */
+/** Identity-based guards used by the GeckoView page-reader bridge. */
 internal object GeckoPageReaderSessionPolicy {
     fun canRead(requestedSession: Any, registeredSessions: Collection<Any>): Boolean =
-        registeredSessions.size == 1 && registeredSessions.firstOrNull() === requestedSession
+        registeredSessions.any { it === requestedSession }
+
+    fun canBindPort(senderSession: Any?, registeredSessions: Collection<Any>): Boolean =
+        senderSession != null && registeredSessions.any { it === senderSession }
 }

@@ -5,18 +5,45 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GeckoPageReaderSessionPolicyTest {
-    @Test fun permitsOnlyTheSoleRegisteredSession() {
-        val requested = Any()
-        assertTrue(GeckoPageReaderSessionPolicy.canRead(requested, listOf(requested)))
+    @Test
+    fun permitsEachRegisteredSessionWhenSeveralAreOpen() {
+        val first = Any()
+        val second = Any()
+        val registered = listOf(first, second)
+
+        assertTrue(GeckoPageReaderSessionPolicy.canRead(first, registered))
+        assertTrue(GeckoPageReaderSessionPolicy.canRead(second, registered))
     }
 
-    @Test fun rejectsWhenAnotherSessionIsOpen() {
-        val requested = Any()
-        val other = Any()
-        assertFalse(GeckoPageReaderSessionPolicy.canRead(requested, listOf(requested, other)))
+    @Test
+    fun bindsEachNativePortOnlyToItsRegisteredSession() {
+        val first = Any()
+        val second = Any()
+        val registered = listOf(first, second)
+
+        assertTrue(GeckoPageReaderSessionPolicy.canBindPort(first, registered))
+        assertTrue(GeckoPageReaderSessionPolicy.canBindPort(second, registered))
     }
 
-    @Test fun rejectsARequestFromAnUnregisteredSession() {
-        assertFalse(GeckoPageReaderSessionPolicy.canRead(Any(), listOf(Any())))
+    @Test
+    fun rejectsAnUnregisteredSession() {
+        val registered = listOf(Any())
+        assertFalse(GeckoPageReaderSessionPolicy.canRead(Any(), registered))
+        assertFalse(GeckoPageReaderSessionPolicy.canBindPort(Any(), registered))
+    }
+
+    @Test
+    fun rejectsANullPortSenderSession() {
+        assertFalse(GeckoPageReaderSessionPolicy.canBindPort(null, listOf(Any())))
+    }
+
+    @Test
+    fun usesIdentityRatherThanValueEquality() {
+        val registered = Any()
+        val equalButDifferent = object {
+            override fun equals(other: Any?) = true
+            override fun hashCode() = 1
+        }
+        assertFalse(GeckoPageReaderSessionPolicy.canRead(equalButDifferent, listOf(registered)))
     }
 }
