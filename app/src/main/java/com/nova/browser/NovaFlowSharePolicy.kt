@@ -8,12 +8,9 @@ object NovaFlowSharePolicy {
         val safeTitle = title.trim().take(240)
         val safeNote = note.trim().take(500)
         return buildString {
-            if (safeTitle.isNotBlank()) append(safeTitle).append('
-')
+            if (safeTitle.isNotBlank()) append(safeTitle).append('\\n')
             append(safeUrl)
-            if (safeNote.isNotBlank()) append("
-
-").append(safeNote)
+            if (safeNote.isNotBlank()) append("\\n\\n").append(safeNote)
         }
     }
 }
