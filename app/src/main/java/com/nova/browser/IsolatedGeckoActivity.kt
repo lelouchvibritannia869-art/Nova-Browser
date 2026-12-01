@@ -70,7 +70,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         bar.addView(button("‹") { session?.goBack() })
         bar.addView(button("↻") { session?.reload() })
         address = EditText(this).apply {
-            hint = "Search or enter address"; singleLine = true
+            hint = "Search or enter address"; setSingleLine(true)
             setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO

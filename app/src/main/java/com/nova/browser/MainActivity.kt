@@ -2406,7 +2406,6 @@ class MainActivity : ComponentActivity() {
         aiImageExecutor.shutdownNow()
         newsExecutor.shutdownNow()
         downloadExecutor.shutdown()
-        torProbeExecutor.shutdownNow()
         accountExecutor.shutdown()
         aiExecutor.shutdown()
         super.onDestroy()
