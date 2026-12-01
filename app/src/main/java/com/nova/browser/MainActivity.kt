@@ -392,9 +392,10 @@ class MainActivity : ComponentActivity() {
         engine.onPageError = { failed -> runOnUiThread {
             val failedUrl = failed?.takeIf { it.isNotBlank() } ?: tabManager.find(tab.id)?.url ?: tab.url
             if (tab.id == tabManager.activeTabId) status.text = "Couldn't load $failedUrl"
-            val canOfferFallback = tab.id == tabManager.activeTabId && ::browser.isInitialized && browser === engine &&
+            val canOfferFallback = tab.mode == TabMode.NORMAL && !settings.read().oneVpnEnabled &&
+                tab.id == tabManager.activeTabId && ::browser.isInitialized && browser === engine &&
                 engine is CefriumBrowserEngine && !engine.isOfflineMode() &&
-                engine.canSafelyHandoffCurrentPage() && !settings.read().oneVpnEnabled && NavigationHistoryPolicy.normalizeUrl(failedUrl) != null &&
+                engine.canSafelyHandoffCurrentPage() && NavigationHistoryPolicy.normalizeUrl(failedUrl) != null &&
                 isSameActiveNavigation(tab.id, engine, failedUrl)
             if (canOfferFallback) {
                 AlertDialog.Builder(this)
@@ -408,7 +409,15 @@ class MainActivity : ComponentActivity() {
                     .setNeutralButton("Dismiss", null)
                     .show()
             } else {
-                Toast.makeText(this, "Page failed to load. Check your connection or retry.", Toast.LENGTH_LONG).show()
+                AlertDialog.Builder(this)
+                    .setTitle("Page failed to load")
+                    .setMessage("This route cannot be handed off to another engine. You can retry the same page in its current engine.")
+                    .setPositiveButton("Retry") { _, _ ->
+                        if (isSameActiveNavigation(tab.id, engine, failedUrl)) engine.loadUrl(failedUrl)
+                        else Toast.makeText(this, "The page changed; no retry was started.", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("Dismiss", null)
+                    .show()
             }
         } }
         if (load && tab.url.isNotBlank() && tab.url != "about:home" && tab.url != NOVA_HOME_URL) engine.loadUrl(tab.url)

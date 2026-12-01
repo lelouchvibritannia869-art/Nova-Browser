@@ -119,4 +119,27 @@ class BrowserNetworkRoutingPolicyTest {
         assertEquals(false, BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.TOR, "https://example.com/"))
     }
 
+
+    @Test
+    fun torProbeExceptionReturnsUnavailableOnCallbackExecutor() {
+        val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val callbackExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "tor-probe-error-callback") }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val result = java.util.concurrent.atomic.AtomicReference<Boolean>()
+        val callbackThread = java.util.concurrent.atomic.AtomicReference<String>()
+        try {
+            TorProxyAvailability.checkAsync(worker, callbackExecutor, probe = { throw IllegalStateException("probe failed") }) { ready ->
+                result.set(ready)
+                callbackThread.set(Thread.currentThread().name)
+                latch.countDown()
+            }
+            assertEquals(true, latch.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(false, result.get())
+            assertEquals("tor-probe-error-callback", callbackThread.get())
+        } finally {
+            worker.shutdownNow()
+            callbackExecutor.shutdownNow()
+        }
+    }
+
 }
