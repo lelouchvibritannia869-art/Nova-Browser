@@ -67,6 +67,7 @@ import com.nova.browser.ai.AiCredentialStore
 import com.nova.browser.ai.AiMessage
 import com.nova.browser.ai.AiProvider
 import com.nova.browser.ai.AiProviderClient
+import com.nova.browser.ai.AiRequestCancellation
 import com.nova.browser.ai.AiProviderSettings
 import com.nova.browser.data.TabRepository
 import com.nova.browser.engine.BrowserTab
@@ -122,6 +123,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var tabRepository: TabRepository
     private lateinit var tabManager: BrowserTabManager
     private val engines = linkedMapOf<String, BrowserEngine>()
+    private val activeAiRequests = java.util.concurrent.ConcurrentHashMap<String, AiRequestCancellation>()
     private lateinit var browserContainer: FrameLayout
     private lateinit var browserChrome: LinearLayout
     private lateinit var address: AutoCompleteTextView
@@ -573,6 +575,7 @@ class MainActivity : ComponentActivity() {
             engines.remove(id, engine)
         }
         AiConversationGenerationRegistry.invalidate(id)
+        activeAiRequests[id]?.cancel()
         AiConversationGenerationRegistry.inFlightTabs.remove(id)
         if (pendingPageSummaryRequest?.tabId == id) pendingPageSummaryRequest = null
         if (closingMode != TabMode.NORMAL) aiConversations.clear(id, false)
@@ -781,6 +784,7 @@ class MainActivity : ComponentActivity() {
                 modelInput.setText(providerSettings.model(provider))
             }
         }
+        var cancelButton: Button? = null
         fun runPrompt(prompt: String, pageContext: String? = null, expectedGeneration: Long = aiGeneration(tab.id), alreadyReserved: Boolean = false, pageRequest: PageSummaryRequest? = null) {
             if (!alreadyReserved && !AiConversationGenerationRegistry.inFlightTabs.add(tab.id)) {
                 Toast.makeText(this, "Wait for the current Nova AI request to finish", Toast.LENGTH_SHORT).show()
@@ -808,6 +812,9 @@ class MainActivity : ComponentActivity() {
                 return
             }
             conversations.append(tab.id, AiMessage("user", cleanPrompt), persistentHistory)
+            val cancellation = AiRequestCancellation()
+            activeAiRequests.put(tab.id, cancellation)?.cancel()
+            cancelButton?.isEnabled = true
             val historySnapshot = conversations.messages(tab.id, persistentHistory)
             renderConversation()
             messageInput.text.clear()
@@ -818,14 +825,16 @@ class MainActivity : ComponentActivity() {
                             if (pageRequest != null && pendingPageSummaryRequest !== pageRequest) {
                                 throw IllegalStateException("The page or tab changed before Nova sent the summary. Please try again.")
                             }
-                            AiProviderClient.complete(provider, model, apiKey, historySnapshot, pageContext)
+                            AiProviderClient.complete(provider, model, apiKey, historySnapshot, pageContext, cancellation)
                         }
                     } finally {
                         apiKey.fill('\u0000')
                     }
                     runOnUiThread {
+                        activeAiRequests.remove(tab.id, cancellation)
+                        cancelButton?.isEnabled = false
                         // Clear chat and the reply append are serialized on the main thread.
-                        if (expectedGeneration == aiGeneration(tab.id)) {
+                        if (expectedGeneration == aiGeneration(tab.id) && !cancellation.isCancelled) {
                             result.onSuccess { response ->
                                 conversations.append(tab.id, AiMessage("assistant", response), persistentHistory)
                             }
@@ -833,17 +842,30 @@ class MainActivity : ComponentActivity() {
                         AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
                         if (pendingPageSummaryRequest === pageRequest) pendingPageSummaryRequest = null
                         if (dialog.isShowing) renderConversation()
-                        result.exceptionOrNull()?.let { Toast.makeText(this, it.message ?: "AI request failed", Toast.LENGTH_LONG).show() }
+                        if (!cancellation.isCancelled) result.exceptionOrNull()?.let { Toast.makeText(this, it.message ?: "AI request failed", Toast.LENGTH_LONG).show() }
                     }
                 }
             } catch (error: Exception) {
                 apiKey.fill('\u0000')
+                activeAiRequests.remove(tab.id)?.cancel()
+                cancelButton?.isEnabled = false
                 AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
                 if (pendingPageSummaryRequest === pageRequest) pendingPageSummaryRequest = null
                 Toast.makeText(this, error.message ?: "Could not start AI request", Toast.LENGTH_LONG).show()
             }
         }
         actionButton("Send") { runPrompt(messageInput.text.toString()) }
+        cancelButton = Button(this).apply {
+            text = "Cancel AI request"
+            isAllCaps = false
+            isEnabled = false
+            setOnClickListener {
+                activeAiRequests[tab.id]?.cancel()
+                AiConversationGenerationRegistry.invalidate(tab.id)
+                Toast.makeText(this@MainActivity, "Cancelling the AI request…", Toast.LENGTH_SHORT).show()
+            }
+        }
+        panel.addView(cancelButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)))
         val summaryRoute = BrowserNetworkRoutingPolicy.select(
             tab.mode, settings.read().oneVpnEnabled, if (tab.engineOverride) tab.engine else null
         ).route
@@ -898,6 +920,7 @@ class MainActivity : ComponentActivity() {
         summaryButton.isEnabled = tab.mode != TabMode.GUEST && summaryRoute == BrowserNetworkRoute.DIRECT
         actionButton("API key") { showAiKeyPrompt(selectedProvider()) }
         actionButton("Clear chat") {
+            activeAiRequests[tab.id]?.cancel()
             AiConversationGenerationRegistry.invalidate(tab.id)
             if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
             conversations.clear(tab.id, persistentHistory)
@@ -905,6 +928,8 @@ class MainActivity : ComponentActivity() {
         }
         renderConversation()
         dialog.setOnDismissListener {
+            if (activeAiRequests[tab.id] != null) AiConversationGenerationRegistry.invalidate(tab.id)
+            activeAiRequests[tab.id]?.cancel()
             if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
         }
         dialog.show()
@@ -2144,9 +2169,13 @@ class MainActivity : ComponentActivity() {
             }
         }
         engines.clear()
+        activeAiRequests.values.forEach { it.cancel() }
+        activeAiRequests.clear()
         tabs.filter { it.mode != TabMode.NORMAL && it.id !in failedTabIds }
             .forEach { EphemeralContextRegistry.unregisterTab(this, it.mode) }
         EphemeralContextRegistry.releaseOwner(this)
+        activeAiRequests.values.forEach { it.cancel() }
+        activeAiRequests.clear()
         downloadExecutor.shutdown()
         torProbeExecutor.shutdownNow()
         accountExecutor.shutdown()

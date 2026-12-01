@@ -54,3 +54,8 @@ Nova provides 1VPN only as a browser-scoped HTTPS proxy for regular Cefrium tabs
 - Snapshot imports already use rollback-protected apply; the automatic worker already persists hashed deletion baselines and reapplies deletion markers across runs. Regression tests cover the deletion-marker behavior.
 - Guest/Tor tabs no longer receive a Gecko fallback offer; fallback stays limited to eligible normal tabs.
 - iOS scheme configuration already associates NovaTests with the Nova scheme; no duplicate change was needed.
+
+
+## Batch C AI reliability update (2026-12-01)
+- AI provider requests now have an explicit Cancel control. Cancelling disconnects the active HTTP connection, prevents a cancelled response from being appended, and is triggered when clearing chat, closing the AI dialog, closing the tab, or destroying the activity.
+- Added unit tests for request cancellation and device-local privacy settings during cloud restore.
