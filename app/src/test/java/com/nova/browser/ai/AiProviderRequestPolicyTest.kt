@@ -7,8 +7,12 @@ import org.junit.Test
 
 class AiProviderRequestPolicyTest {
     @Test
-    fun blocksEveryGuestProviderRequest() {
-        assertFalse(AiProviderRequestPolicy.canSend(TabMode.GUEST, true, true))
+    fun blocksGuestProviderRequestsRegardlessOfTabAndEngineState() {
+        for (active in listOf(false, true)) {
+            for (sameEngine in listOf(false, true)) {
+                assertFalse(AiProviderRequestPolicy.canSend(TabMode.GUEST, active, sameEngine))
+            }
+        }
     }
 
     @Test
@@ -17,5 +21,7 @@ class AiProviderRequestPolicyTest {
         assertTrue(AiProviderRequestPolicy.canSend(TabMode.PRIVATE, true, true))
         assertFalse(AiProviderRequestPolicy.canSend(TabMode.NORMAL, false, true))
         assertFalse(AiProviderRequestPolicy.canSend(TabMode.NORMAL, true, false))
+        assertFalse(AiProviderRequestPolicy.canSend(TabMode.PRIVATE, false, true))
+        assertFalse(AiProviderRequestPolicy.canSend(TabMode.PRIVATE, true, false))
     }
 }
