@@ -1946,7 +1946,7 @@ class MainActivity : ComponentActivity() {
         val page = if (night) Color.rgb(16, 17, 24) else Color.rgb(247, 248, 252)
         val surface = if (night) Color.rgb(27, 29, 40) else Color.WHITE
         val primaryText = if (night) Color.rgb(245, 246, 252) else Color.rgb(27, 29, 42)
-        val secondaryText = if (night) Color.rgb(166, 171, 190) else Color.rgb(105, 111, 130)
+        val secondaryText = if (night) Color.WHITE else Color.rgb(105, 111, 130)
         val outline = if (night) Color.rgb(55, 58, 75) else Color.rgb(226, 229, 238)
         val accent = Color.rgb(124, 58, 237)
         val root = LinearLayout(this).apply {
@@ -2180,7 +2180,7 @@ class MainActivity : ComponentActivity() {
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
-                setTextColor(accent)
+                setTextColor(primaryText)
                 setOnClickListener {
                     val dnsUrl = resolver.text.toString().trim()
                     val validDns = runCatching {
@@ -2219,7 +2219,7 @@ class MainActivity : ComponentActivity() {
                     dialog.dismiss()
                 }
             }
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(secondaryText)
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(primaryText)
         }
         dialog.show()
         dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(surface))
