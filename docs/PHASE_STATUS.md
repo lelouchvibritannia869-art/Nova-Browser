@@ -1,17 +1,17 @@
 # Nova Browser — verified phase status
 
-Last audited: 2026-11-30. This document separates source implementation, automated validation and physical-device acceptance. A green build is not a substitute for testing on the target phone.
+Last audited: 2026-12-01. This document separates source implementation, automated validation and physical-device acceptance. A green build is not a substitute for testing on the target phone.
 
 | Phase | Implemented in source | Remaining verification / work |
 |---|---|---|
 | 1 — Build and architecture | Android/Kotlin shell, Rust core, JNI/CMake bridge and ABI-split Android builds. | Install/launch and performance-test on Android 10+ and the 4 GB target device. |
 | 2 — Core browsing | Local Nova start page, search provider selector, local history/bookmark suggestions, navigation, downloads, sharing and failure feedback. | Physical navigation, file chooser, upload/download and accessibility regression tests. |
-| 3 — Tabs and sessions | Normal, Private and Guest modes; isolated Gecko contexts for Private/Guest; persisted normal tabs; engine eviction and cleanup retries. | Verify storage isolation, session restore, cleanup/retry and memory behavior on device. |
+| 3 — Tabs and sessions | Normal, Private and Guest modes; Private uses an isolated GeckoView context; Guest uses a Cefrium incognito/in-memory profile with Orbot Tor routing; persisted normal tabs; engine eviction and cleanup retries. | Verify storage isolation, session restore, cleanup/retry and memory behavior on device. |
 | 4 — Bookmarks, history and downloads | Local repositories and UI; shared cross-engine history; normal-tab browser state participates in encrypted sync. Downloaded files are not cloud-synced. | Large-history, interrupted-download and Android storage tests. |
 | 5 — Password vault and security | Android Keystore AES-GCM vault, device-credential unlock, manual save/generator, HTTPS origin validation and Android Autofill datasets/SaveInfo callback. | Test Autofill with real login forms and Android Autofill framework on device. |
 | 6 — Account and cloud sync | Supabase email OTP client, encrypted recovery-passphrase bundle, optimistic concurrency, conflict choice and opt-in WorkManager browser-only sync about every six hours. Background sync preserves the encrypted vault payload; password-vault changes remain manual. | Verify SMTP delivery and restore/conflict behavior on two physical devices. WorkManager timing is best-effort. Downloads/offline archives are excluded. |
-| 7 — Nova Shield | GeckoView native tracking protection, GPC/fingerprinting preferences and secure DNS; Cefrium best-effort filtering, GPC signals and DoH modes. | Validate each engine on device. This is not a VPN/Tor and does not provide full per-site privacy parity. |
-| 8 — Multiple engines | Cefrium for Normal tabs; isolated GeckoView for Private/Guest; safe GET-only Cefrium-to-Gecko fallback with rollback; shared history and lifecycle. | Physical validation. Reverse Gecko-to-Cefrium handoff is not implemented; Cefrium remains pre-1.0. |
+| 7 — Nova Shield | GeckoView native tracking protection, GPC/fingerprinting preferences and secure DNS; Cefrium best-effort filtering, GPC signals and DoH modes; browser-scoped 1VPN HTTPS proxy for regular Cefrium tabs; Orbot Tor routing for Guest only. | Validate each route on device. 1VPN is not Android-wide VPNService; Private Gecko sessions are direct, and Guest Tor requires Orbot. Full DNS/WebRTC/per-site privacy parity is not claimed. |
+| 8 — Multiple engines | Cefrium for Normal and Guest tabs (Guest uses an incognito/in-memory profile plus Orbot); GeckoView for Private tabs; safe GET-only Cefrium-to-Gecko fallback with rollback; shared history and lifecycle. | Physical validation. Reverse Gecko-to-Cefrium handoff is not implemented; Cefrium remains pre-1.0. |
 | 9 — Offline pages and Data Saver | Cefrium GET resource archives, SHA-256 integrity, offline-only replay, partial-response exclusion, body-free HEAD replay and measured received bytes. | Lazy/dynamic resources, service workers, authenticated POST pages and GeckoView pages are not archived. Capture can be partial; verify on device. |
 | 10 — Video and PiP | GeckoView media-session events and Cefrium page media detection feed shared PiP lifecycle. | Verify real playback, rotation, backgrounding, PiP entry/exit and recovery on device. |
 | 11 — Desktop and iOS | Qt WebEngine desktop packaging and SwiftUI/WKWebView iOS starter with resolver tests and platform CI. | Cross-platform CI and physical platform acceptance; iOS archive is unsigned and not App Store ready. Feature parity is not claimed. |
@@ -22,7 +22,7 @@ Last audited: 2026-11-30. This document separates source implementation, automat
 - Providers: ChatGPT, Claude, Perplexity, Grok, Gemini, DeepSeek and Kimi; models are editable.
 - User-supplied API keys are AES-GCM encrypted with Android Keystore and sent only to the selected provider.
 - AI chat history is per tab. Normal-tab history persists locally; Private/Guest history is memory-only.
-- Page text is extracted only after the user requests a summary. Cefrium uses its page evaluator; GeckoView uses an internal built-in reader bridge. Page text is sent to the selected provider and is treated as untrusted input.
+- Page text is extracted only after the user requests a summary. Cefrium uses its page evaluator; GeckoView uses a session-bound native page-reader delegate; responses are accepted only from the requesting GeckoSession. Page text is sent to the selected provider and is treated as untrusted input.
 - Devices with 5 GB physical RAM or less, including 4 GB phones, retain one live native engine; larger devices may retain two. Android memory-pressure callbacks reduce the cap to one.
 
 ## Supabase verification
@@ -36,6 +36,6 @@ The connected `Nova Browser` Supabase project is active and already has `public.
 - Android release signing secrets and signed artifact verification.
 - Real two-device encrypted sync and conflict acceptance.
 - Real video/PiP, Autofill, offline archive completeness and download behavior.
-- VPN provider/server integration, reverse engine handoff, GeckoView offline capture and full per-site privacy parity remain future work.
+- Android-wide VPNService integration, reverse engine handoff, GeckoView offline capture and full per-site privacy parity remain future work.
 
 `main` remains protected. Changes must pass required PR checks before merge.

@@ -131,6 +131,8 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
                 return runCatching {
                     nextSession.open(runtime)
                     lastUrl = uri
+                    GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
+                    GeckoPageReaderBridge.unregisterSession(session)
                     view.releaseSession()
                     session.close()
                     this@GeckoBrowserEngine.session = nextSession
@@ -177,7 +179,7 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     override fun extractPageText(callback: (String?) -> Unit) {
         val requestedUrl = lastUrl.orEmpty()
         if (closed) callback(null) else GeckoPageReaderBridge.request(
-            runtime, requestedUrl, pageReaderOwnerId,
+            runtime, session, requestedUrl, pageReaderOwnerId,
             isStillCurrent = { !closed && lastUrl == requestedUrl },
             callback = callback
         )
@@ -219,6 +221,7 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
         if (closed) return
         mediaPlaying = false
         GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
+        GeckoPageReaderBridge.unregisterSession(session)
         runCatching { onMediaPlaybackChanged?.invoke(false) }
         // Always attempt to close the session even if detaching the view fails.
         runCatching { view.releaseSession() }

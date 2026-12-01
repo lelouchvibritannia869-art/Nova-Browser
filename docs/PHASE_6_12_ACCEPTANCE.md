@@ -14,11 +14,11 @@ This checklist separates implemented source from external configuration and real
 ## Phase 7 — Nova Shield
 
 - GeckoView uses native tracking protection; Nova exposes GPC/fingerprinting preferences and secure DNS. Cefrium protections are best-effort and not engine-equivalent.
-- Secure DNS is not a VPN. Nova does not claim VPN/Tor routing, comprehensive ad blocking or complete per-site cookie/JavaScript controls.
+- 1VPN is a browser-scoped HTTPS proxy for regular Cefrium tabs, not Android-wide VPNService. Guest mode routes through Orbot SOCKS5 with a TLS-validated Tor exit check; Private Gecko sessions remain direct. This does not guarantee system-wide DNS/WebRTC or complete per-site privacy parity. Secure DNS is a separate feature.
 
 ## Phase 8 — engine handling
 
-- Normal tabs use Cefrium. Private and Guest tabs use isolated GeckoView sessions.
+- Normal tabs use Cefrium. Private tabs use isolated GeckoView sessions. Guest tabs use a Cefrium incognito/in-memory profile with Orbot Tor routing; Guest downloads are blocked while Tor routing is active.
 - Cefrium-to-Gecko fallback is limited to validated HTTP(S) GET navigation and rolls back if Gecko cannot start. POST bodies and form state are not transferred.
 - Reverse Gecko-to-Cefrium handoff is not implemented.
 

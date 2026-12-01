@@ -18,7 +18,7 @@ Status changes only after source implementation and automated checks. Physical-d
 
 ## Priority 2 — privacy and engine gaps
 
-- Integrate a real VPN provider/server and credentials before exposing a VPN toggle; do not label secure DNS as a VPN.
+- Extend browser-scoped 1VPN to Android VPNService only after provider/server integration, credential handling and DNS/WebRTC leak validation; do not label secure DNS as a VPN.
 - Improve Cefrium/Gecko per-site cookie, JavaScript, tracker and GPC parity; verify `Sec-GPC` behavior on every request.
 - Add GeckoView offline capture or clearly keep offline save limited to Cefrium until a resource-complete path exists.
 - Add reverse GeckoView-to-Cefrium handoff only when request-method safety can be proven.
@@ -39,4 +39,4 @@ Status changes only after source implementation and automated checks. Physical-d
 
 ## Explicit non-claims
 
-Nova does not currently provide a full VPN/Tor route, complete-site offline copies for every engine, reverse engine handoff, complete cross-engine privacy parity, or production-verified media behavior on every Android device.
+Nova provides 1VPN only as a browser-scoped HTTPS proxy for regular Cefrium tabs and Guest-only Tor routing through Orbot; it does not provide Android-wide VPNService or guarantee complete DNS/WebRTC/per-site privacy parity. It also does not provide complete offline copies for every engine, reverse engine handoff, or production-verified media behavior on every Android device.
