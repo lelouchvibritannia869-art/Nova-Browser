@@ -7,6 +7,9 @@ targets:
   Nova:
     type: application
     platform: iOS
+    scheme:
+      testTargets:
+        - NovaTests
     sources:
       - path: NovaApp.swift
       - path: AddressResolver.swift

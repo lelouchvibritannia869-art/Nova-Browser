@@ -70,4 +70,29 @@ class BrowserSyncMergePolicyTest {
             BrowserSyncMergePolicy.merge(local.toString(), unsupported.toString())
         }
     }
+
+    @Test fun persistedDeletionMarkersPreventResurrectionAcrossSyncPasses() {
+        val baseline = JSONObject().put("version", 1)
+            .put("bookmarks", JSONArray().put(JSONObject().put("url", "https://deleted.example")))
+            .put("history", JSONArray().put(JSONObject().put("url", "https://deleted.example").put("visitedAt", 10)))
+            .put("tabs", JSONArray().put(JSONObject().put("id", "closed-tab").put("url", "https://deleted.example")))
+            .put("activeTabId", "closed-tab").put("settings", JSONObject())
+        val latestLocal = JSONObject(baseline.toString())
+            .put("bookmarks", JSONArray()).put("history", JSONArray()).put("tabs", JSONArray())
+            .put("activeTabId", "")
+        val withMarkers = JSONObject(BrowserSyncMergePolicy.recordLocalDeletions(baseline.toString(), latestLocal.toString()))
+        val staleRemote = JSONObject(baseline.toString())
+            .put("bookmarks", JSONArray().put(JSONObject().put("url", "https://deleted.example")).put(JSONObject().put("url", "https://remote-only.example")))
+            .put("history", JSONArray().put(JSONObject().put("url", "https://deleted.example").put("visitedAt", 10)).put(JSONObject().put("url", "https://remote-only.example").put("visitedAt", 20)))
+            .put("tabs", JSONArray().put(JSONObject().put("id", "closed-tab").put("url", "https://deleted.example")).put(JSONObject().put("id", "remote-tab").put("url", "https://remote-only.example")))
+        val firstMerge = JSONObject(BrowserSyncMergePolicy.merge(withMarkers.toString(), staleRemote.toString()))
+        assertEquals(1, firstMerge.getJSONArray("bookmarks").length())
+        assertEquals("https://remote-only.example", firstMerge.getJSONArray("bookmarks").getJSONObject(0).getString("url"))
+        assertEquals(1, firstMerge.getJSONArray("history").length())
+        assertEquals(1, firstMerge.getJSONArray("tabs").length())
+        val secondMerge = JSONObject(BrowserSyncMergePolicy.merge(firstMerge.toString(), staleRemote.toString()))
+        assertEquals(1, secondMerge.getJSONArray("bookmarks").length())
+        assertEquals(1, secondMerge.getJSONArray("history").length())
+        assertEquals(1, secondMerge.getJSONArray("tabs").length())
+    }
 }

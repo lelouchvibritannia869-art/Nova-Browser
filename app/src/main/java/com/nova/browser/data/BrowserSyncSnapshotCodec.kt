@@ -98,6 +98,19 @@ class BrowserSyncSnapshotCodec(context: Context) {
 
     fun importBrowserSnapshot(raw: String) = synchronized(BROWSER_STATE_LOCK) {
         validateBrowserSnapshot(raw)
+        val previousSnapshot = exportBrowserSnapshot()
+        try {
+            applyBrowserSnapshot(raw)
+        } catch (error: Throwable) {
+            // Repositories use separate preferences; restore the previous validated snapshot
+            // if any write fails so callers never observe a half-applied cloud import.
+            runCatching { applyBrowserSnapshot(previousSnapshot) }
+            throw error
+        }
+    }
+
+    private fun applyBrowserSnapshot(raw: String) {
+        validateBrowserSnapshot(raw)
         val root = JSONObject(raw)
         require(root.getInt("version") == BROWSER_VERSION) { "Unsupported browser sync version" }
         val bookmarkItems = mutableListOf<Bookmark>()

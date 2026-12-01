@@ -18,7 +18,7 @@ class SyncCredentialStore(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun save(passphrase: CharArray) {
+    fun save(passphrase: CharArray) = synchronized(BROWSER_STATE_LOCK) {
         require(passphrase.size >= 12) { "Sync recovery passphrase must contain at least 12 characters" }
         val encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(passphrase))
         val clear = ByteArray(encoded.remaining()).also(encoded::get)

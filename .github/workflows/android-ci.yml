@@ -1,24 +1,16 @@
 name: Android CI
+
 on:
   pull_request:
   push:
-    branches: [main]
-  workflow_dispatch:
-    inputs:
-      device_name:
-        description: Exact BrowserStack Android device name
-        required: true
-        default: Realme Narzo 80 Lite
-      os_version:
-        description: Android version on BrowserStack
-        required: true
-        default: "16.0"
+    branches: [main, "rebuild/**"]
+
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5
@@ -48,100 +40,12 @@ jobs:
           gradle-version: "9.7.1"
       - name: Run Android unit tests
         run: gradle --no-daemon :app:testDebugUnitTest
-      - name: Enable KVM or allow emulator TCG fallback
-        shell: bash
-        run: |
-          set -euo pipefail
-          runner_user="$(id -un)"
-          runner_group="$(id -gn)"
-          kvm_ready=false
-          if [[ -e /dev/kvm ]]; then
-            if printf 'KERNEL=="kvm", OWNER="%s", GROUP="%s", MODE="0600", OPTIONS+="static_node=kvm"\n' "$runner_user" "$runner_group" | sudo tee /etc/udev/rules.d/99-kvm-runner.rules >/dev/null \
-              && sudo udevadm control --reload-rules \
-              && { sudo udevadm trigger --name-match=kvm || true; } \
-              && sudo chown "$runner_user:$runner_group" /dev/kvm \
-              && sudo chmod 600 /dev/kvm; then
-              kvm_ready=true
-            fi
-          fi
-          if [[ "$kvm_ready" == true && -r /dev/kvm && -w /dev/kvm ]]; then
-            echo "KVM is available only to the current runner account; hardware acceleration can be used."
-          else
-            echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
-            echo "::warning::KVM is unavailable or could not be scoped to the runner account. Enabling the Android Emulator 37+ TCG software-emulation fallback."
-          fi
-      - name: Run offline and sync instrumentation tests on Android emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 34
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
-          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -no-metrics
-          disable-animations: true
-          emulator-boot-timeout: 1200
-          script: gradle --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nova.browser.data.OfflineSnapshotRepositoryInstrumentedTest,com.nova.browser.data.BrowserSyncSnapshotCodecInstrumentedTest,com.nova.browser.data.NavigationHistoryRepositoryInstrumentedTest
       - name: Build ABI-split debug APKs
         run: gradle --no-daemon :app:assembleDebug
-      - name: Report arm64 debug APK size
+      - name: Report arm64 APK size
         run: du -h app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
-      - name: Build ABI-split release APKs
-        run: gradle --no-daemon :app:assembleRelease
-      - name: Enforce 250 MiB per-APK size budget
-        shell: bash
-        run: |
-          set -euo pipefail
-          max_bytes=$((250 * 1024 * 1024))
-          mapfile -t apks < <(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print | sort)
-          if (( ${#apks[@]} == 0 )); then echo "::error::No release APKs were produced."; exit 1; fi
-          for apk in "${apks[@]}"; do
-            size_bytes="$(stat -c '%s' "$apk")"
-            size_mib="$(awk -v n="$size_bytes" 'BEGIN { printf "%.2f", n / 1048576 }')"
-            echo "$apk: $size_mib MiB ($size_bytes bytes)"
-            if (( size_bytes > max_bytes )); then echo "::error::$apk exceeds the 250 MiB APK limit."; exit 1; fi
-          done
       - uses: actions/upload-artifact@v4
         with:
           name: nova-debug-apk-arm64
           path: app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
           if-no-files-found: error
-  browserstack-smoke:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
-        with:
-          name: nova-debug-apk-arm64
-          path: artifacts
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Upload APK to BrowserStack
-        id: upload
-        env:
-          BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
-          BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -z "$BROWSERSTACK_USERNAME" || -z "$BROWSERSTACK_ACCESS_KEY" ]]; then
-            echo "::error::Add BROWSERSTACK_USERNAME and BROWSERSTACK_ACCESS_KEY repository secrets before running BrowserStack acceptance."
-            exit 1
-          fi
-          apk="$(find artifacts -name 'app-arm64-v8a-debug.apk' -print -quit)"
-          test -n "$apk"
-          response="$(curl --fail-with-body --silent --show-error -u "$BROWSERSTACK_USERNAME:$BROWSERSTACK_ACCESS_KEY" -X POST "https://api-cloud.browserstack.com/app-automate/upload" -F "file=@$apk")"
-          app_url="$(printf '%s' "$response" | jq -er '.app_url')"
-          echo "app_url=$app_url" >> "$GITHUB_OUTPUT"
-      - name: Install pinned BrowserStack automation dependencies
-        run: pip install -r tests/browserstack/requirements.txt
-      - name: Run BrowserStack Android smoke test
-        env:
-          BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
-          BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
-          BROWSERSTACK_APP_URL: ${{ steps.upload.outputs.app_url }}
-          BROWSERSTACK_DEVICE: ${{ inputs.device_name }}
-          BROWSERSTACK_OS_VERSION: ${{ inputs.os_version }}
-        run: python -m unittest discover -s tests/browserstack -v

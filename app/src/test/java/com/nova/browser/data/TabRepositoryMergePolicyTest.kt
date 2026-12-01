@@ -46,4 +46,13 @@ class TabRepositoryMergePolicyTest {
         )
         assertEquals(listOf("remaining-tab", "sync-imported-tab"), merged.map { it.id })
     }
+
+    @Test
+    fun staleUiMergeNeverExceedsNormalTabLimit() {
+        val current = (0 until 50).map { index -> tab("current-$index").copy(lastAccessedAt = index.toLong()) }
+        val persisted = current + tab("sync-imported").copy(lastAccessedAt = 10_000L)
+        val merged = TabRepository.mergeTabSnapshots(current, persisted)
+        assertEquals(50, merged.size)
+        org.junit.Assert.assertTrue(merged.any { it.id == "sync-imported" })
+    }
 }

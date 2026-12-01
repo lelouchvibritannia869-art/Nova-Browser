@@ -2,6 +2,7 @@ package com.nova.browser.data
 
 import android.content.Context
 import com.nova.browser.engine.BrowserTab
+import com.nova.browser.engine.BrowserTabManager
 import com.nova.browser.engine.EngineType
 import com.nova.browser.engine.TabMode
 import org.json.JSONArray
@@ -80,6 +81,8 @@ class TabRepository(context: Context) {
             val incomingIds = incoming.map { it.id }.toSet()
             val retained = persisted.filter { it.mode == TabMode.NORMAL && it.id !in incomingIds && it.id !in removedIds }
             return (incoming + retained).distinctBy { it.id }
+                .sortedByDescending { it.lastAccessedAt }
+                .take(BrowserTabManager.MAX_NORMAL_TABS)
         }
     }
 }

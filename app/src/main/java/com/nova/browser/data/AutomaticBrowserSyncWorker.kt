@@ -27,6 +27,8 @@ class AutomaticBrowserSyncWorker(context: Context, params: WorkerParameters) : W
         val startingSession = try { auth.refreshSession() } catch (_: Exception) { return Result.retry() }
             ?: return Result.success()
         val startingUserId = startingSession.userId
+        val syncState = applicationContext.getSharedPreferences("nova_browser_sync_state", Context.MODE_PRIVATE)
+        val baselineKey = "last_cloud_browser_snapshot_$startingUserId"
         val passphrase = credentials.load() ?: return Result.failure()
         fun canContinue(): Boolean = !isStopped && credentials.isAutoSyncEnabled() &&
             auth.currentSession()?.userId == startingUserId
@@ -39,18 +41,21 @@ class AutomaticBrowserSyncWorker(context: Context, params: WorkerParameters) : W
             if (remote == null) {
                 val latestLocal = synchronized(BROWSER_STATE_LOCK) {
                     if (!canContinue()) return Result.success()
-                    codec.exportBrowserSnapshot()
+                    BrowserSyncMergePolicy.recordLocalDeletions(syncState.getString(baselineKey, null), codec.exportBrowserSnapshot())
                 }
+                codec.validateBrowserSnapshot(latestLocal)
                 val initial = RecoverableSyncCrypto.encrypt(latestLocal, EMPTY_VAULT_SNAPSHOT, passphrase)
                 if (!canContinue()) return Result.success()
                 sync.upload(initial, null, startingUserId)
+                check(syncState.edit().putString(baselineKey, latestLocal).commit())
             } else {
                 val remoteBrowser = RecoverableSyncCrypto.decryptBrowser(remote.bundle, passphrase)
                 codec.validateBrowserSnapshot(remoteBrowser)
                 // Re-read after network I/O so edits made while downloading are included.
+                val baseline = syncState.getString(baselineKey, null)
                 val latestLocal = synchronized(BROWSER_STATE_LOCK) {
                     if (!canContinue()) return Result.success()
-                    codec.exportBrowserSnapshot()
+                    BrowserSyncMergePolicy.recordLocalDeletions(baseline, codec.exportBrowserSnapshot())
                 }
                 val merged = BrowserSyncMergePolicy.merge(latestLocal, remoteBrowser)
                 codec.validateBrowserSnapshot(merged)
@@ -63,7 +68,7 @@ class AutomaticBrowserSyncWorker(context: Context, params: WorkerParameters) : W
                 // final time inside it so no edit can be overwritten between export/apply.
                 val applied = synchronized(BROWSER_STATE_LOCK) {
                     if (!canContinue()) false else {
-                        val currentLocal = codec.exportBrowserSnapshot()
+                        val currentLocal = BrowserSyncMergePolicy.recordLocalDeletions(baseline, codec.exportBrowserSnapshot())
                         val mergedWithLatest = BrowserSyncMergePolicy.merge(currentLocal, merged)
                         val finalMerged = BrowserSyncMergePolicy.preserveLocalDeletions(
                             baseLocalJson = latestLocal,
@@ -77,6 +82,10 @@ class AutomaticBrowserSyncWorker(context: Context, params: WorkerParameters) : W
                     }
                 }
                 if (!applied) return Result.success()
+                // Keep the snapshot known to be on the server as the baseline. If a local
+                // deletion happened during upload, the next pass sees it against this baseline
+                // and publishes a durable tombstone rather than resurrecting the remote item.
+                check(syncState.edit().putString(baselineKey, merged).commit())
             }
             Result.success()
         } catch (_: SupabaseSyncRepository.AccountChangedException) {

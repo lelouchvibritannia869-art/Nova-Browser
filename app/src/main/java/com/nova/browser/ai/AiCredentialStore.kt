@@ -43,7 +43,7 @@ class AiCredentialStore(context: Context) {
                 val decoded = StandardCharsets.UTF_8.decode(ByteBuffer.wrap(clear))
                 CharArray(decoded.remaining()).also(decoded::get)
             } finally { clear.fill(0) }
-        }.getOrElse { removeKey(provider); null }
+        }.getOrElse { null }
     }
 
     fun hasKey(provider: AiProvider): Boolean = prefs.contains(provider.name)

@@ -23,7 +23,7 @@ class BrowserTabManager(initialTabs: List<BrowserTab> = emptyList(), activeId: S
     companion object { const val MAX_NORMAL_TABS = 50; const val MAX_EPHEMERAL_TABS = 2 }
     fun select(id: String): Boolean {
         val index = tabs.indexOfFirst { it.id == id }; if (index < 0) return false
-        tabs[index] = tabs[index].copy(lastAccessedAt = System.currentTimeMillis()); activeTabId = id; return true
+        tabs[index] = tabs[index].copy(lastAccessedAt = maxOf(System.currentTimeMillis(), tabs[index].lastAccessedAt)); activeTabId = id; return true
     }
     fun update(id: String, transform: (BrowserTab) -> BrowserTab): BrowserTab? {
         val index = tabs.indexOfFirst { it.id == id }; if (index < 0) return null

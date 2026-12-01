@@ -8,6 +8,10 @@ import java.net.Proxy
 import java.net.Socket
 import java.net.URL
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.HttpsURLConnection
 
 /** Guest mode is enabled only when Orbot is installed and the SOCKS route exits through Tor. */
@@ -16,6 +20,7 @@ object TorProxyAvailability {
     const val SOCKS_HOST = "127.0.0.1"
     const val SOCKS_PORT = 9050
     private const val TOR_CHECK_URL = "https://check.torproject.org/api/ip"
+    private const val MAX_TOR_RESPONSE_BYTES = 4_096
 
     fun checkAsync(
         worker: Executor,
@@ -36,36 +41,67 @@ object TorProxyAvailability {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageInfo(ORBOT_PACKAGE, 0)
         }
-        installed.packageName == ORBOT_PACKAGE
-    }.getOrDefault(false) && hasSocksHandshake(timeoutMs) && verifiesTorExit(timeoutMs)
+        if (installed.packageName != ORBOT_PACKAGE) return@runCatching false
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.toLong())
+        if (!hasSocksHandshake((timeoutMs / 2).coerceAtLeast(1))) return@runCatching false
+        val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(1).toInt()
+        if (System.nanoTime() >= deadline) return@runCatching false
+        verifiesTorExit(remainingMs)
+    }.getOrDefault(false)
 
     fun hasSocksHandshake(timeoutMs: Int = 1_000): Boolean = runCatching {
         Socket().use { socket ->
-            socket.connect(InetSocketAddress(SOCKS_HOST, SOCKS_PORT), timeoutMs)
-            socket.soTimeout = timeoutMs
+            val phaseTimeout = (timeoutMs / 2).coerceAtLeast(1)
+            socket.connect(InetSocketAddress(SOCKS_HOST, SOCKS_PORT), phaseTimeout)
+            socket.soTimeout = phaseTimeout
             socket.getOutputStream().apply { write(byteArrayOf(0x05, 0x01, 0x00)); flush() }
             val input = socket.getInputStream()
             input.read() == 0x05 && input.read() == 0x00
         }
     }.getOrDefault(false)
 
-    private fun verifiesTorExit(timeoutMs: Int): Boolean = runCatching {
-        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(SOCKS_HOST, SOCKS_PORT))
-        val connection = (URL(TOR_CHECK_URL).openConnection(proxy) as HttpsURLConnection).apply {
-            connectTimeout = timeoutMs
-            readTimeout = timeoutMs
-            requestMethod = "GET"
-            instanceFollowRedirects = false
-            setRequestProperty("Accept", "application/json")
+    private fun verifiesTorExit(timeoutMs: Int): Boolean {
+        val connectionRef = AtomicReference<HttpsURLConnection?>()
+        val task = FutureTask<Boolean> {
+            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(SOCKS_HOST, SOCKS_PORT))
+            val connection = (URL(TOR_CHECK_URL).openConnection(proxy) as HttpsURLConnection).apply {
+                connectTimeout = timeoutMs.coerceAtLeast(1)
+                readTimeout = timeoutMs.coerceAtLeast(1)
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json")
+            }
+            connectionRef.set(connection)
+            try {
+                if (connection.responseCode != 200) return@FutureTask false
+                val payload = connection.inputStream.use { input ->
+                    val output = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(512)
+                    while (output.size() <= MAX_TOR_RESPONSE_BYTES) {
+                        val count = input.read(buffer, 0, minOf(buffer.size, MAX_TOR_RESPONSE_BYTES + 1 - output.size()))
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                    }
+                    if (output.size() > MAX_TOR_RESPONSE_BYTES) return@FutureTask false
+                    output.toString(Charsets.UTF_8.name())
+                }
+                isTorCheckResponse(payload)
+            } finally {
+                connection.disconnect()
+            }
         }
-        try {
-            connection.responseCode == 200 && isTorCheckResponse(
-                connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            )
-        } finally {
-            connection.disconnect()
+        Thread(task, "Nova-Tor-readiness").apply { isDaemon = true; start() }
+        return try {
+            task.get(timeoutMs.coerceAtLeast(1).toLong(), TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            connectionRef.get()?.disconnect()
+            task.cancel(true)
+            false
+        } catch (_: Exception) {
+            connectionRef.get()?.disconnect()
+            false
         }
-    }.getOrDefault(false)
+    }
 
     internal fun isTorCheckResponse(payload: String): Boolean = runCatching {
         JSONObject(payload).optBoolean("IsTor", false)
