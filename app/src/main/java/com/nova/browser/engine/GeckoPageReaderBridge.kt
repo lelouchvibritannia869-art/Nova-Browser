@@ -63,6 +63,9 @@ object GeckoPageReaderBridge {
         override fun onConnect(port: WebExtension.Port) {
             port.setDelegate(portDelegate)
             synchronized(lock) { nativePort = port }
+            // Acknowledge the native-host connection so the extension can reset
+            // its bounded reconnect budget only after real communication succeeds.
+            runCatching { port.postMessage(JSONObject().put("type", "ready")) }
             sendPendingRequests()
         }
     }

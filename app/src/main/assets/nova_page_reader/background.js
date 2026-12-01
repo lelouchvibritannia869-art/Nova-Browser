@@ -55,10 +55,18 @@ function connectNative() {
   try {
     const port = browser.runtime.connectNative("nova_page_reader");
     nativePort = port;
-    reconnectAttempts = 0;
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     port.onMessage.addListener(message => {
-      if (message && message.type === "extract") void routeExtract(message);
+      if (!message || typeof message !== "object") return;
+      if (message.type === "ready") {
+        // A native readiness acknowledgement proves the host actually connected.
+        reconnectAttempts = 0;
+        return;
+      }
+      if (message.type === "extract") {
+        reconnectAttempts = 0;
+        void routeExtract(message);
+      }
     });
     port.onDisconnect.addListener(() => {
       if (nativePort === port) nativePort = null;

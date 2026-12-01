@@ -438,7 +438,7 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, "Checking Tor connection…", Toast.LENGTH_SHORT).show()
                 return
             }
-            TorProxyAvailability.checkAsync(torProbeExecutor, mainExecutor) { ready ->
+            TorProxyAvailability.checkAsync(torProbeExecutor, mainExecutor, probe = { TorProxyAvailability.isReady(applicationContext) }) { ready ->
                 torProbeInFlight.set(false)
                 if (isFinishing || isDestroyed) return@checkAsync
                 if (ready) createTabInternal(mode, url) else showTorNotConnectedDialog()
@@ -533,11 +533,13 @@ class MainActivity : ComponentActivity() {
             val fresh = tabManager.create(TabMode.NORMAL, settings.read().homePage)
             selectTab(fresh.id)
         } else selectTab(next.id)
-        persistTabs(); updateTabCount()
+        persistTabs(if (closingMode == TabMode.NORMAL) setOf(id) else emptySet()); updateTabCount()
     }
 
     private fun updateTabCount() { if (::tabButton.isInitialized && ::tabManager.isInitialized) tabButton.text = "${tabManager.count()} tabs" }
-    private fun persistTabs() { if (::tabRepository.isInitialized && ::tabManager.isInitialized) tabRepository.save(tabManager.all(), tabManager.activeTabId) }
+    private fun persistTabs(removedIds: Set<String> = emptySet()) {
+        if (::tabRepository.isInitialized && ::tabManager.isInitialized) tabRepository.save(tabManager.all(), tabManager.activeTabId, removedIds)
+    }
 
     private fun showMenu(anchor: View) {
         PopupMenu(this, anchor).apply {
@@ -585,7 +587,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             menu.add("Open current page in Gecko (GET only)").apply {
-                isEnabled = browser.canSafelyHandoffCurrentPage() && browser.type == EngineType.CEFRIUM &&
+                isEnabled = !settings.read().oneVpnEnabled && browser.canSafelyHandoffCurrentPage() && browser.type == EngineType.CEFRIUM &&
                     (browser as? CefriumBrowserEngine)?.isOfflineMode() != true
                 setOnMenuItemClickListener { handoffCurrentPageToGecko(); true }
             }
@@ -867,6 +869,10 @@ class MainActivity : ComponentActivity() {
     ) {
         val active = tabManager.active() ?: return
         val source = engines[active.id] ?: return
+        if (settings.read().oneVpnEnabled) {
+            Toast.makeText(this, "Gecko cannot preserve the 1VPN route. Turn off 1VPN before switching engines.", Toast.LENGTH_LONG).show()
+            return
+        }
         if ((expectedTabId != null && active.id != expectedTabId) ||
             (expectedEngine != null && source !== expectedEngine)) {
             Toast.makeText(this, "The page changed; no engine switch was started.", Toast.LENGTH_SHORT).show()
@@ -1645,8 +1651,8 @@ class MainActivity : ComponentActivity() {
                     current.fingerprintingProtection != next.fingerprintingProtection ||
                     current.secureDnsEnabled != next.secureDnsEnabled || current.secureDnsUrl != next.secureDnsUrl ||
                     current.secureDnsStrict != next.secureDnsStrict || current.oneVpnEnabled != next.oneVpnEnabled
-                if (privacyChanged) restartLiveSessionsForPrivacyChange()
-                else if (currentUrl == NOVA_HOME_URL) navigate(value)
+                if (privacyChanged && !restartLiveSessionsForPrivacyChange { settings.update { current } }) return@setPositiveButton
+                else if (!privacyChanged && currentUrl == NOVA_HOME_URL) navigate(value)
                 val savedMessage = when {
                     current.dataSaver != next.dataSaver && next.dataSaver -> "Data Saver enabled for Cefrium normal tabs"
                     current.dataSaver != next.dataSaver -> "Data Saver disabled"
@@ -1659,8 +1665,8 @@ class MainActivity : ComponentActivity() {
         }.setNegativeButton("Cancel", null).show()
     }
 
-    private fun restartLiveSessionsForPrivacyChange() {
-        val activeId = tabManager.activeTabId ?: return
+    private fun restartLiveSessionsForPrivacyChange(rollbackSettings: () -> Unit): Boolean {
+        val activeId = tabManager.activeTabId ?: return true
         val failed = mutableListOf<String>()
         engines.entries.toList().forEach { (id, engine) ->
             runCatching { engine.setActive(false) }
@@ -1669,14 +1675,26 @@ class MainActivity : ComponentActivity() {
                 if (id == activeId) runCatching { engine.setActive(true) }
             }
         }
-        if (activeId in failed) {
-            Toast.makeText(this, "Privacy settings were saved, but the active engine could not restart safely. Close and reopen this tab to apply them.", Toast.LENGTH_LONG).show()
-            return
+        if (failed.isNotEmpty()) {
+            // Never show a new 1VPN/Tor route label for an engine that kept its old route.
+            rollbackSettings()
+            browserContainer.removeAllViews()
+            runCatching { selectTab(activeId) }
+            Toast.makeText(this, "Privacy settings were not applied because an engine could not close safely. Previous routing settings were restored.", Toast.LENGTH_LONG).show()
+            return false
         }
         browserContainer.removeAllViews()
-        selectTab(activeId)
-        if (failed.isNotEmpty()) Toast.makeText(this, "Some background tabs could not restart and were kept open", Toast.LENGTH_LONG).show()
+        val restarted = runCatching { selectTab(activeId) }.isSuccess
+        if (!restarted) {
+            rollbackSettings()
+            browserContainer.removeAllViews()
+            runCatching { selectTab(activeId) }
+            Toast.makeText(this, "Nova could not restart the browser with the new settings. Previous routing settings were restored.", Toast.LENGTH_LONG).show()
+            return false
+        }
+        return true
     }
+
     private fun chooseSearchProvider() {
         val providers = SearchProvider.values()
         val spinner = Spinner(this).apply {
@@ -1704,6 +1722,10 @@ class MainActivity : ComponentActivity() {
         }
         if (currentUrl == NOVA_HOME_URL) {
             Toast.makeText(this, "Open a webpage before downloading", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (settings.read().oneVpnEnabled) {
+            Toast.makeText(this, "Downloads are paused while 1VPN is enabled because Android Download Manager cannot preserve the browser proxy route.", Toast.LENGTH_LONG).show()
             return
         }
         val id = downloads.enqueue(currentUrl, currentUrl)

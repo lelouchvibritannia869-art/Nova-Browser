@@ -58,16 +58,17 @@ class SyncCredentialStore(context: Context) {
 
     fun hasCredential(): Boolean = prefs.contains(KEY_SECRET)
     fun isAutoSyncEnabled(): Boolean = prefs.getBoolean(KEY_ENABLED, false)
-    fun setAutoSyncEnabled(enabled: Boolean) {
+    fun setAutoSyncEnabled(enabled: Boolean) = synchronized(BROWSER_STATE_LOCK) {
         check(prefs.edit().putBoolean(KEY_ENABLED, enabled).commit()) { "Could not update automatic sync preference" }
     }
 
-    fun clear() {
+    fun clear() = synchronized(BROWSER_STATE_LOCK) {
         prefs.edit().remove(KEY_SECRET).putBoolean(KEY_ENABLED, false).commit()
         runCatching {
             val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             if (store.containsAlias(KEY_ALIAS)) store.deleteEntry(KEY_ALIAS)
         }
+        Unit
     }
 
     private fun key(): SecretKey {

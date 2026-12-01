@@ -26,7 +26,7 @@ Nova uses the public free Singapore proxy nodes published by the official 1VPN b
 3. Wait until Orbot reports Connected.
 4. Return to Nova and create a Guest tab.
 
-Nova checks the local SOCKS5 listener at 127.0.0.1:9050 before creating Guest mode. If it is not available, Nova offers to open or install Orbot and does not create the Guest tab.
+Nova verifies that the Orbot package is installed, completes a local SOCKS5 handshake at 127.0.0.1:9050, and requests the Tor Project check endpoint through that SOCKS route. Guest mode is created only when the TLS-validated response explicitly reports `IsTor: true`. If any check fails, Nova offers to open or install Orbot and does not create the Guest tab.
 
 ## Validation still required
 

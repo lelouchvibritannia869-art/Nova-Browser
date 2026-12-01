@@ -33,29 +33,45 @@ class AutomaticBrowserSyncWorker(context: Context, params: WorkerParameters) : W
         return try {
             if (!canContinue()) return Result.success()
             val codec = BrowserSyncSnapshotCodec(applicationContext)
-            val localBrowser = codec.exportBrowserSnapshot()
-            if (!canContinue()) return Result.success()
             val sync = SupabaseSyncRepository(applicationContext)
             val remote = sync.download(startingUserId)
             if (!canContinue()) return Result.success()
             if (remote == null) {
-                val initial = RecoverableSyncCrypto.encrypt(localBrowser, EMPTY_VAULT_SNAPSHOT, passphrase)
+                val latestLocal = synchronized(BROWSER_STATE_LOCK) {
+                    if (!canContinue()) return Result.success()
+                    codec.exportBrowserSnapshot()
+                }
+                val initial = RecoverableSyncCrypto.encrypt(latestLocal, EMPTY_VAULT_SNAPSHOT, passphrase)
                 if (!canContinue()) return Result.success()
                 sync.upload(initial, null, startingUserId)
             } else {
                 val remoteBrowser = RecoverableSyncCrypto.decryptBrowser(remote.bundle, passphrase)
                 codec.validateBrowserSnapshot(remoteBrowser)
-                val merged = BrowserSyncMergePolicy.merge(localBrowser, remoteBrowser)
+                // Re-read after network I/O so edits made while downloading are included.
+                val latestLocal = synchronized(BROWSER_STATE_LOCK) {
+                    if (!canContinue()) return Result.success()
+                    codec.exportBrowserSnapshot()
+                }
+                val merged = BrowserSyncMergePolicy.merge(latestLocal, remoteBrowser)
                 codec.validateBrowserSnapshot(merged)
                 if (merged != remoteBrowser) {
                     val updated = RecoverableSyncCrypto.replaceBrowser(remote.bundle, merged, passphrase)
                     if (!canContinue()) return Result.success()
                     sync.upload(updated, remote.updatedAt, startingUserId)
                 }
-                if (!canContinue()) return Result.success()
-                // Apply the union locally as well as remotely. Vault records remain manual-only.
-                codec.importBrowserSnapshot(merged)
-                applicationContext.sendBroadcast(Intent(BrowserSyncSignals.ACTION_BROWSER_SYNC_APPLIED).setPackage(applicationContext.packageName))
+                // All user edits and account/disable changes share this lock. Merge one
+                // final time inside it so no edit can be overwritten between export/apply.
+                val applied = synchronized(BROWSER_STATE_LOCK) {
+                    if (!canContinue()) false else {
+                        val currentLocal = codec.exportBrowserSnapshot()
+                        val finalMerged = BrowserSyncMergePolicy.merge(currentLocal, merged)
+                        codec.validateBrowserSnapshot(finalMerged)
+                        codec.importBrowserSnapshot(finalMerged)
+                        applicationContext.sendBroadcast(Intent(BrowserSyncSignals.ACTION_BROWSER_SYNC_APPLIED).setPackage(applicationContext.packageName))
+                        true
+                    }
+                }
+                if (!applied) return Result.success()
             }
             Result.success()
         } catch (_: SupabaseSyncRepository.AccountChangedException) {

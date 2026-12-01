@@ -10,6 +10,14 @@ import org.json.JSONObject
 import java.net.URI
 import java.util.UUID
 
+/** Shared lock for browser-state reads, sync apply, and user edits across repository instances. */
+internal val BROWSER_STATE_LOCK = Any()
+
+internal object BrowserSyncLocalSettingsPolicy {
+    /** Network-route preferences stay on this device and are never applied from a cloud snapshot. */
+    fun oneVpnEnabled(localValue: Boolean): Boolean = localValue
+}
+
 /** Converts normal browsing state to/from a JSON payload that must be encrypted before upload. */
 class BrowserSyncSnapshotCodec(context: Context) {
     private val bookmarks = BookmarkRepository(context)
@@ -43,8 +51,7 @@ class BrowserSyncSnapshotCodec(context: Context) {
                 .put("clearCookiesOnExit", current.clearCookiesOnExit)
                 .put("secureDnsEnabled", current.secureDnsEnabled).put("secureDnsUrl", current.secureDnsUrl)
                 .put("globalPrivacyControl", current.globalPrivacyControl)
-                .put("fingerprintingProtection", current.fingerprintingProtection).put("secureDnsStrict", current.secureDnsStrict)
-                .put("oneVpnEnabled", current.oneVpnEnabled)).toString()
+                .put("fingerprintingProtection", current.fingerprintingProtection).put("secureDnsStrict", current.secureDnsStrict)).toString()
     }
 
     fun exportVaultSnapshot(): String {
@@ -125,6 +132,9 @@ class BrowserSyncSnapshotCodec(context: Context) {
         }
         val prefs = root.optJSONObject("settings") ?: JSONObject()
         val home = prefs.optString("homePage", "nova://home").takeIf { it == "nova://home" || isHttp(it) } ?: "nova://home"
+        // VPN routing is device-local: a snapshot from another device must never
+        // silently turn this device's 1VPN route off or on.
+        val localOneVpnEnabled = settings.read().oneVpnEnabled
         val nextSettings = BrowserSettings(
             homePage = home,
             searchProvider = runCatching { SearchProvider.valueOf(prefs.optString("searchProvider", "GOOGLE")) }.getOrDefault(SearchProvider.GOOGLE),
@@ -135,11 +145,11 @@ class BrowserSyncSnapshotCodec(context: Context) {
             globalPrivacyControl = prefs.optBoolean("globalPrivacyControl", true),
             fingerprintingProtection = prefs.optBoolean("fingerprintingProtection", false),
             secureDnsStrict = prefs.optBoolean("secureDnsStrict", false),
-            oneVpnEnabled = prefs.optBoolean("oneVpnEnabled", false))
+            oneVpnEnabled = BrowserSyncLocalSettingsPolicy.oneVpnEnabled(localOneVpnEnabled))
         bookmarks.replaceAll(bookmarkItems)
         history.replaceAll(historyItems)
         settings.update { nextSettings }
-        tabs.save(tabItems, root.optString("activeTabId").takeIf { it.isNotBlank() })
+        tabs.replaceAll(tabItems, root.optString("activeTabId").takeIf { it.isNotBlank() })
     }
 
     fun importVaultSnapshot(raw: String) {
@@ -166,6 +176,5 @@ class BrowserSyncSnapshotCodec(context: Context) {
     private companion object {
         const val BROWSER_VERSION = 1
         const val VAULT_VERSION = 1
-        val BROWSER_STATE_LOCK = Any()
     }
 }

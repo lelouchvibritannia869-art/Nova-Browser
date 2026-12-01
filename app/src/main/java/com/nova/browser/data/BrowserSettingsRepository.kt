@@ -29,7 +29,7 @@ const val DEFAULT_SECURE_DNS_URL = "https://cloudflare-dns.com/dns-query"
 class BrowserSettingsRepository(context: Context) {
     private val prefs = context.getSharedPreferences("nova_browser_settings", Context.MODE_PRIVATE)
 
-    fun read() = BrowserSettings(
+    fun read() = synchronized(BROWSER_STATE_LOCK) { BrowserSettings(
         homePage = prefs.getString("homePage", "nova://home") ?: "nova://home",
         searchProvider = runCatching {
             SearchProvider.valueOf(prefs.getString("searchProvider", SearchProvider.GOOGLE.name)!!)
@@ -45,13 +45,13 @@ class BrowserSettingsRepository(context: Context) {
         fingerprintingProtection = prefs.getBoolean("fingerprintingProtection", false),
         secureDnsStrict = prefs.getBoolean("secureDnsStrict", false),
         oneVpnEnabled = prefs.getBoolean("oneVpnEnabled", false)
-    )
+    ) }
 
     private fun isValidSecureDnsUrl(value: String): Boolean = runCatching {
         java.net.URI(value).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null }
     }.getOrDefault(false)
 
-    fun update(transform: (BrowserSettings) -> BrowserSettings): BrowserSettings {
+    fun update(transform: (BrowserSettings) -> BrowserSettings): BrowserSettings = synchronized(BROWSER_STATE_LOCK) {
         val next = transform(read())
         prefs.edit().putString("homePage", next.homePage)
             .putString("searchProvider", next.searchProvider.name)
@@ -65,6 +65,6 @@ class BrowserSettingsRepository(context: Context) {
             .putBoolean("fingerprintingProtection", next.fingerprintingProtection)
             .putBoolean("secureDnsStrict", next.secureDnsStrict)
             .putBoolean("oneVpnEnabled", next.oneVpnEnabled).apply()
-        return next
+        next
     }
 }

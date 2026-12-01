@@ -4,7 +4,6 @@ import android.util.Log
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Native adapter for the public free tier of 1VPN's browser proxy.
@@ -34,7 +33,9 @@ internal object OneVpnProxyProvider {
     @Volatile private var knownHosts: List<String> = fallbackHosts
     @Volatile private var activeProfileHost: String? = null
     @Volatile private var activeProfileGeneration: Long = 0L
-    private val refreshRunning = AtomicBoolean(false)
+    private val refreshLock = Any()
+    private val refreshCallbacks = mutableListOf<(String) -> Unit>()
+    private var refreshRunning = false
 
     @Synchronized
     fun setActiveProfileHost(host: String?): Long {
@@ -72,11 +73,16 @@ internal object OneVpnProxyProvider {
             activeProfileHost.equals(normalized, ignoreCase = true)
     }
 
-    /** Refresh hostnames off the UI thread; only official free-node domains are accepted. */
+    /** Refresh hostnames off the UI thread; every engine awaiting this shared request is notified. */
     fun refreshHosts(onUpdated: (String) -> Unit) {
-        if (!refreshRunning.compareAndSet(false, true)) return
+        val shouldStart = synchronized(refreshLock) {
+            refreshCallbacks += onUpdated
+            if (refreshRunning) false else { refreshRunning = true; true }
+        }
+        if (!shouldStart) return
         Thread({
             var connection: HttpURLConnection? = null
+            var selectedHost: String? = null
             try {
                 connection = (URL(SERVERS_URL).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
@@ -84,26 +90,30 @@ internal object OneVpnProxyProvider {
                     readTimeout = 5_000
                     setRequestProperty("Accept", "application/json")
                 }
-                if (connection.responseCode !in 200..299) return@Thread
-                val payload = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                val serverArray = JSONObject(payload).optJSONObject(REGION_CODE)?.optJSONArray("hosts")
-                    ?: return@Thread
-                val discovered = buildList {
-                    for (index in 0 until serverArray.length()) {
-                        val host = serverArray.optJSONObject(index)?.optString("hostname").orEmpty()
-                            .trim().trimEnd('.').lowercase()
-                        if (host.isNotBlank() && allowedSuffixes.any { host.endsWith(it) }) add(host)
+                if (connection.responseCode in 200..299) {
+                    val payload = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val serverArray = JSONObject(payload).optJSONObject(REGION_CODE)?.optJSONArray("hosts")
+                    val discovered = buildList {
+                        if (serverArray != null) for (index in 0 until serverArray.length()) {
+                            val host = serverArray.optJSONObject(index)?.optString("hostname").orEmpty()
+                                .trim().trimEnd('.').lowercase()
+                            if (host.isNotBlank() && allowedSuffixes.any { host.endsWith(it) }) add(host)
+                        }
+                    }.distinct()
+                    if (discovered.isNotEmpty()) {
+                        knownHosts = discovered
+                        selectedHost = discovered.first()
                     }
-                }.distinct()
-                if (discovered.isNotEmpty()) {
-                    knownHosts = discovered
-                    onUpdated(discovered.first())
                 }
             } catch (error: Exception) {
                 Log.w(TAG, "Could not refresh 1VPN free proxy nodes; keeping the official fallback list", error)
             } finally {
                 connection?.disconnect()
-                refreshRunning.set(false)
+                val callbacks = synchronized(refreshLock) {
+                    refreshRunning = false
+                    refreshCallbacks.toList().also { refreshCallbacks.clear() }
+                }
+                selectedHost?.let { host -> callbacks.forEach { callback -> runCatching { callback(host) } } }
             }
         }, "nova-1vpn-discovery").apply { isDaemon = true; start() }
     }

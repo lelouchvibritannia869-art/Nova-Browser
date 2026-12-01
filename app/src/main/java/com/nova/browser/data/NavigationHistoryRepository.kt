@@ -10,83 +10,75 @@ import org.json.JSONObject
 class NavigationHistoryRepository(context: Context) {
     private val preferences = context.getSharedPreferences("nova_navigation_history", Context.MODE_PRIVATE)
 
-    @Synchronized
-    fun record(url: String, title: String = url, engine: EngineType) {
+    fun record(url: String, title: String = url, engine: EngineType) = synchronized(BROWSER_STATE_LOCK) {
         val rawUrl = url.trim()
-        if (NavigationHistoryPolicy.normalizeUrl(rawUrl) == null) return
+        if (NavigationHistoryPolicy.normalizeUrl(rawUrl) == null) return@synchronized
         val entries = readAll().filterNot { it.url == rawUrl }.toMutableList()
         entries.add(0, NavigationRecord(rawUrl, title.take(240).ifBlank { rawUrl }, engine))
         writeAll(entries)
     }
 
-    @Synchronized
-    fun recent(limit: Int = 100): List<NavigationRecord> = readAll().take(limit.coerceAtLeast(0))
+    fun recent(limit: Int = 100): List<NavigationRecord> = synchronized(BROWSER_STATE_LOCK) {
+        readAll().take(limit.coerceAtLeast(0))
+    }
 
-    @Synchronized
-    fun search(query: String, limit: Int = 200): List<NavigationRecord> {
+    fun search(query: String, limit: Int = 200): List<NavigationRecord> = synchronized(BROWSER_STATE_LOCK) {
         val needle = query.trim()
-        return readAll().asSequence()
+        readAll().asSequence()
             .filter { needle.isEmpty() || it.title.contains(needle, true) || it.url.contains(needle, true) }
             .take(limit.coerceAtLeast(0)).toList()
     }
 
-    @Synchronized
-    fun updateTitle(url: String, title: String, engine: EngineType) {
+    fun updateTitle(url: String, title: String, engine: EngineType) = synchronized(BROWSER_STATE_LOCK) {
         val rawUrl = url.trim()
-        val normalizedUrl = NavigationHistoryPolicy.normalizeUrl(rawUrl) ?: return
+        val normalizedUrl = NavigationHistoryPolicy.normalizeUrl(rawUrl) ?: return@synchronized
         val cleanTitle = title.trim().take(240)
-        if (cleanTitle.isEmpty()) return
+        if (cleanTitle.isEmpty()) return@synchronized
         val entries = readAll().toMutableList()
         val exactIndex = entries.indexOfFirst { it.url == rawUrl }
         val index = if (exactIndex >= 0) exactIndex else entries.indexOfFirst {
             NavigationHistoryPolicy.normalizeUrl(it.url) == normalizedUrl
         }
-        if (index < 0) return
+        if (index < 0) return@synchronized
         entries[index] = entries[index].copy(title = cleanTitle, engine = engine)
         writeAll(entries)
     }
 
-    @Synchronized
-    fun remove(url: String) {
+    fun remove(url: String) = synchronized(BROWSER_STATE_LOCK) {
         val rawUrl = url.trim()
-        val normalizedUrl = NavigationHistoryPolicy.normalizeUrl(rawUrl) ?: return
+        val normalizedUrl = NavigationHistoryPolicy.normalizeUrl(rawUrl) ?: return@synchronized
         val entries = readAll().toMutableList()
         val exactIndex = entries.indexOfFirst { it.url == rawUrl }
         val index = if (exactIndex >= 0) exactIndex else entries.indexOfFirst {
             NavigationHistoryPolicy.normalizeUrl(it.url) == normalizedUrl
         }
         if (index >= 0) entries.removeAt(index)
-        writeAll(entries)
+        writeAll(entries, removedUrls = setOf(rawUrl, normalizedUrl))
     }
 
-    @Synchronized
-    fun clear() { preferences.edit().remove(KEY_HISTORY).apply() }
+    fun clear() = synchronized(BROWSER_STATE_LOCK) { preferences.edit().remove(KEY_HISTORY).commit() }
 
-    @Synchronized
-    fun replaceAll(entries: List<NavigationRecord>) {
+    fun replaceAll(entries: List<NavigationRecord>) = synchronized(BROWSER_STATE_LOCK) {
         val clean = entries.filter { NavigationHistoryPolicy.normalizeUrl(it.url) != null }
             .distinctBy { it.url }.take(MAX_ITEMS)
-        writeAll(clean)
+        writeAll(clean, replace = true)
     }
 
-    private fun writeAll(entries: List<NavigationRecord>) {
+    private fun writeAll(entries: List<NavigationRecord>, removedUrls: Set<String> = emptySet(), replace: Boolean = false) {
+        val incomingUrls = entries.map { it.url }.toSet()
+        val retained = if (replace) emptyList() else readAll().filterNot { it.url in incomingUrls || it.url in removedUrls }
+        val merged = (entries.take(MAX_ITEMS) + retained).distinctBy { it.url }.take(MAX_ITEMS)
         val legacyEntries = readLegacyEntries()
         val json = JSONArray()
-        // Invalid legacy rows are preserved for rollback/recovery but never consume
-        // the visible-history quota. A large legacy set must not stop new visits.
-        entries.take(MAX_ITEMS).forEach { entry ->
+        merged.forEach { entry ->
             json.put(JSONObject().apply {
-                put("url", entry.url)
-                put("title", entry.title)
-                put("engine", entry.engine.name)
-                put("visitedAt", entry.visitedAt)
+                put("url", entry.url); put("title", entry.title); put("engine", entry.engine.name); put("visitedAt", entry.visitedAt)
             })
         }
         legacyEntries.forEach(json::put)
-        preferences.edit().putString(KEY_HISTORY, json.toString()).apply()
+        check(preferences.edit().putString(KEY_HISTORY, json.toString()).commit()) { "Could not save browsing history" }
     }
 
-    /** Keep legacy rows that fail current admission rules until the user explicitly clears history. */
     private fun readLegacyEntries(): List<JSONObject> {
         val raw = preferences.getString(KEY_HISTORY, null) ?: return emptyList()
         return runCatching {
@@ -94,9 +86,7 @@ class NavigationHistoryRepository(context: Context) {
             buildList {
                 for (index in 0 until json.length()) {
                     val item = json.optJSONObject(index) ?: continue
-                    if (NavigationHistoryPolicy.normalizeUrl(item.optString("url", "")) == null) {
-                        add(JSONObject(item.toString()))
-                    }
+                    if (NavigationHistoryPolicy.normalizeUrl(item.optString("url", "")) == null) add(JSONObject(item.toString()))
                 }
             }
         }.getOrDefault(emptyList())
@@ -111,16 +101,12 @@ class NavigationHistoryRepository(context: Context) {
                     val item = json.optJSONObject(index) ?: continue
                     val rawUrl = item.optString("url", "")
                     if (NavigationHistoryPolicy.normalizeUrl(rawUrl) == null) continue
-                    val engine = runCatching { EngineType.valueOf(item.optString("engine", "GECKO")) }
-                        .getOrDefault(EngineType.GECKO)
+                    val engine = runCatching { EngineType.valueOf(item.optString("engine", "GECKO")) }.getOrDefault(EngineType.GECKO)
                     add(NavigationRecord(rawUrl, item.optString("title", rawUrl), engine, item.optLong("visitedAt", 0L)))
                 }
             }
         }.getOrDefault(emptyList())
     }
 
-    private companion object {
-        const val KEY_HISTORY = "entries"
-        const val MAX_ITEMS = 2_000
-    }
+    private companion object { const val KEY_HISTORY = "entries"; const val MAX_ITEMS = 2_000 }
 }
