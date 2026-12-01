@@ -42,22 +42,8 @@ Status changes only after source implementation and automated checks. Physical-d
 Nova provides 1VPN only as a browser-scoped HTTPS proxy for regular Cefrium tabs and Guest-only Tor routing through Orbot; it does not provide Android-wide VPNService or guarantee complete DNS/WebRTC/per-site privacy parity. It also does not provide complete offline copies for every engine, reverse engine handoff, or production-verified media behavior on every Android device.
 
 
-## Batch A/B and C follow-up (2026-12-01)
-- Added selectable Nova start-page themes (Kali-inspired dark dragon mark, Midnight, Light); theme is part of the encrypted browser settings snapshot.
-- Settings writes now use a checked synchronous commit so a failed save is reported instead of being silently accepted.
-- Added regression tests for protected-route localhost/IPv4/IPv6 loopback blocking. Tor and 1VPN still require on-device DNS/WebRTC leak testing; these tests do not prove anonymity or system-wide VPN coverage.
-- Split-screen is intentionally not enabled on the 4 GB target profile: the current memory policy keeps one live engine on low-memory devices. Per-site controls remain scoped to normal Cefrium tabs; Gecko Private/Guest per-site parity is not claimed.
-
-
-## Batch C reliability update (2026-12-01)
-- Cloud snapshots now sync appearance and homepage preferences, while Data Saver, tracker protection, DNS, GPC, fingerprinting and VPN routing remain device-local. Older snapshots may contain these fields, but imports ignore them and preserve each device's current privacy choices.
-- Snapshot imports already use rollback-protected apply; the automatic worker already persists hashed deletion baselines and reapplies deletion markers across runs. Regression tests cover the deletion-marker behavior.
-- Guest/Tor tabs no longer receive a Gecko fallback offer; fallback stays limited to eligible normal tabs.
-- iOS scheme configuration already associates NovaTests with the Nova scheme; no duplicate change was needed.
-
-
-## Batch C AI reliability update (2026-12-01)
-- AI provider requests now have an explicit Cancel control. Cancelling disconnects the active HTTP connection, prevents a cancelled response from being appended, and is triggered when clearing chat, closing the AI dialog, closing the tab, or destroying the activity.
-- Added unit tests for request cancellation and device-local privacy settings during cloud restore.
-
-- Engine construction no longer registers an engine as a side effect. The active-tab path publishes it only after the view is attached; the explicit engine handoff keeps its own rollback path.
+## Batch E — optional browser experience features (2026-12-01)
+- Added on-demand AI image generation using the user's locally stored ChatGPT/OpenAI API key and `gpt-image-1`; generated images are saved to Pictures/Nova. Prompts are sent directly to OpenAI, are not stored in Nova chat history, and provider charges may apply. Requests are disabled on Guest/Tor and 1VPN routes because the provider connection does not inherit those routes.
+- Added an explicit-on-demand Google News RSS reader for India, World, Sports and Cricket. Feed requests are not scheduled or backgrounded; Guest/Tor and 1VPN routes are blocked because RSS uses a direct app connection. Headlines are external and may vary by region/source availability.
+- Expanded Share page into Nova Flow: a user-triggered Android Sharesheet action for sending a page title, web link and optional note to another app/device (including Quick Share where available). Nova does not retain a Flow history or claim automatic cross-device Nova sync. Guest mode warns that the link leaves the Tor route.
+- Added unit tests for feed URL policy and safe Flow share payload construction. Physical device acceptance and live OpenAI/RSS network tests remain part of release validation.
