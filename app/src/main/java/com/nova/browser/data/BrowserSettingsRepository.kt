@@ -2,6 +2,11 @@ package com.nova.browser.data
 
 import android.content.Context
 
+enum class HomePageTheme(val label: String) {
+    KALI_DRAGON("Kali black dragon"), MIDNIGHT("Midnight"), LIGHT("Light");
+    companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: KALI_DRAGON }
+}
+
 enum class SearchProvider(val label: String, val template: String) {
     GOOGLE("Google", "https://www.google.com/search?q="),
     DUCKDUCKGO("DuckDuckGo", "https://duckduckgo.com/?q="),
@@ -11,6 +16,7 @@ enum class SearchProvider(val label: String, val template: String) {
 
 data class BrowserSettings(
     val homePage: String = "nova://home",
+    val homePageTheme: HomePageTheme = HomePageTheme.KALI_DRAGON,
     val searchProvider: SearchProvider = SearchProvider.GOOGLE,
     val darkMode: Boolean = true,
     val dataSaver: Boolean = false,
@@ -31,6 +37,7 @@ class BrowserSettingsRepository(context: Context) {
 
     fun read() = synchronized(BROWSER_STATE_LOCK) { BrowserSettings(
         homePage = prefs.getString("homePage", "nova://home") ?: "nova://home",
+        homePageTheme = HomePageTheme.from(prefs.getString("homePageTheme", HomePageTheme.KALI_DRAGON.name)),
         searchProvider = runCatching {
             SearchProvider.valueOf(prefs.getString("searchProvider", SearchProvider.GOOGLE.name)!!)
         }.getOrDefault(SearchProvider.GOOGLE),
@@ -53,7 +60,8 @@ class BrowserSettingsRepository(context: Context) {
 
     fun update(transform: (BrowserSettings) -> BrowserSettings): BrowserSettings = synchronized(BROWSER_STATE_LOCK) {
         val next = transform(read())
-        prefs.edit().putString("homePage", next.homePage)
+        check(prefs.edit().putString("homePage", next.homePage)
+            .putString("homePageTheme", next.homePageTheme.name)
             .putString("searchProvider", next.searchProvider.name)
             .putBoolean("darkMode", next.darkMode)
             .putBoolean("dataSaver", next.dataSaver)
@@ -64,7 +72,7 @@ class BrowserSettingsRepository(context: Context) {
             .putBoolean("globalPrivacyControl", next.globalPrivacyControl)
             .putBoolean("fingerprintingProtection", next.fingerprintingProtection)
             .putBoolean("secureDnsStrict", next.secureDnsStrict)
-            .putBoolean("oneVpnEnabled", next.oneVpnEnabled).apply()
+            .putBoolean("oneVpnEnabled", next.oneVpnEnabled).commit()) { "Could not save Nova browser settings" }
         next
     }
 }

@@ -42,8 +42,8 @@ Status changes only after source implementation and automated checks. Physical-d
 Nova provides 1VPN only as a browser-scoped HTTPS proxy for regular Cefrium tabs and Guest-only Tor routing through Orbot; it does not provide Android-wide VPNService or guarantee complete DNS/WebRTC/per-site privacy parity. It also does not provide complete offline copies for every engine, reverse engine handoff, or production-verified media behavior on every Android device.
 
 
-## Batch A/B implementation notes (2026-12-01)
-- The tab switcher supports live search across title, URL, group, workspace and tab mode.
-- Reader view uses the existing local page-text extraction bridge; it does not upload page content to an AI provider. Some pages/Gecko multi-session states may return no text.
-- Page translation is an explicit Google Translate handoff with a disclosure that the page URL is shared with Google; it is not an offline translator.
-- Normal Cefrium tabs expose per-site JavaScript and tracker-blocking overrides. These overrides are applied to top-level navigations only; Private/Guest GeckoView per-site parity is not claimed.
+## Batch A/B and C follow-up (2026-12-01)
+- Added selectable Nova start-page themes (Kali-inspired dark dragon mark, Midnight, Light); theme is part of the encrypted browser settings snapshot.
+- Settings writes now use a checked synchronous commit so a failed save is reported instead of being silently accepted.
+- Added regression tests for protected-route localhost/IPv4/IPv6 loopback blocking. Tor and 1VPN still require on-device DNS/WebRTC leak testing; these tests do not prove anonymity or system-wide VPN coverage.
+- Split-screen is intentionally not enabled on the 4 GB target profile: the current memory policy keeps one live engine on low-memory devices. Per-site controls remain scoped to normal Cefrium tabs; Gecko Private/Guest per-site parity is not claimed.

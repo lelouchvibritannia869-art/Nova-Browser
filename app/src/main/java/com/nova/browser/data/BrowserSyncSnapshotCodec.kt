@@ -46,6 +46,7 @@ class BrowserSyncSnapshotCodec(context: Context) {
             .put("bookmarks", bookmarkJson).put("history", historyJson)
             .put("tabs", tabJson).put("activeTabId", tabs.restoreActiveId())
             .put("settings", JSONObject().put("homePage", current.homePage)
+                .put("homePageTheme", current.homePageTheme.name)
                 .put("searchProvider", current.searchProvider.name).put("darkMode", current.darkMode)
                 .put("dataSaver", current.dataSaver).put("trackingProtection", current.trackingProtection)
                 .put("clearCookiesOnExit", current.clearCookiesOnExit)
@@ -164,6 +165,7 @@ class BrowserSyncSnapshotCodec(context: Context) {
         val localOneVpnEnabled = settings.read().oneVpnEnabled
         val nextSettings = BrowserSettings(
             homePage = home,
+            homePageTheme = HomePageTheme.from(prefs.optString("homePageTheme", HomePageTheme.KALI_DRAGON.name)),
             searchProvider = runCatching { SearchProvider.valueOf(prefs.optString("searchProvider", "GOOGLE")) }.getOrDefault(SearchProvider.GOOGLE),
             darkMode = prefs.optBoolean("darkMode", true), dataSaver = prefs.optBoolean("dataSaver", false),
             trackingProtection = prefs.optBoolean("trackingProtection", true), clearCookiesOnExit = prefs.optBoolean("clearCookiesOnExit", false),
