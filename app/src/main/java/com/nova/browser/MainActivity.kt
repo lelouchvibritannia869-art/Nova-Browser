@@ -2082,17 +2082,6 @@ class MainActivity : ComponentActivity() {
             return check
         }
 
-        val home = field("Homepage address", current.homePage, "nova://home or https://example.com", true)
-        val homeThemes = com.nova.browser.data.HomePageTheme.values()
-        val homeTheme = selector("Start-page style", homeThemes.map { it.label }, homeThemes.indexOf(current.homePageTheme))
-        val providers = SearchProvider.values()
-        val provider = selector("Default search provider", providers.map { it.label }, providers.indexOf(current.searchProvider))
-        section("Home & search", "Choose what opens when Nova starts and where searches go.") {
-            addField(this, home)
-            addSelector(this, homeTheme)
-            addSelector(this, provider)
-        }
-
         var dataSaver = CheckBox(this)
         var oneVpn = CheckBox(this)
         section("Performance & connection", "Control data use and the optional proxy for regular browsing.") {
@@ -2140,15 +2129,6 @@ class MainActivity : ComponentActivity() {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
                 setTextColor(accent)
                 setOnClickListener {
-                    val value = home.text.toString().trim()
-                    val valid = value == NOVA_HOME_URL || runCatching {
-                        URI(value).let { it.scheme in listOf("http", "https") && !it.host.isNullOrBlank() }
-                    }.getOrDefault(false)
-                    if (!valid) {
-                        home.error = "Use nova://home or a valid HTTP(S) address"
-                        home.requestFocus()
-                        return@setOnClickListener
-                    }
                     val dnsUrl = resolver.text.toString().trim()
                     val validDns = runCatching {
                         URI(dnsUrl).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null }
@@ -2159,9 +2139,6 @@ class MainActivity : ComponentActivity() {
                         return@setOnClickListener
                     }
                     val next = settings.update { it.copy(
-                        homePage = value,
-                        homePageTheme = homeThemes[homeTheme.selectedItemPosition.coerceIn(0, homeThemes.lastIndex)],
-                        searchProvider = providers[provider.selectedItemPosition.coerceIn(0, providers.lastIndex)],
                         dataSaver = dataSaver.isChecked,
                         oneVpnEnabled = oneVpn.isChecked,
                         trackingProtection = trackingProtection.isChecked,
@@ -2171,7 +2148,6 @@ class MainActivity : ComponentActivity() {
                         secureDnsUrl = dnsUrl,
                         secureDnsStrict = strictDns.isChecked
                     ) }
-                    providerButton.text = next.searchProvider.label.take(3).uppercase()
                     val privacyChanged = current.dataSaver != next.dataSaver ||
                         current.trackingProtection != next.trackingProtection ||
                         current.globalPrivacyControl != next.globalPrivacyControl ||
@@ -2179,7 +2155,6 @@ class MainActivity : ComponentActivity() {
                         current.secureDnsEnabled != next.secureDnsEnabled || current.secureDnsUrl != next.secureDnsUrl ||
                         current.secureDnsStrict != next.secureDnsStrict || current.oneVpnEnabled != next.oneVpnEnabled
                     if (privacyChanged && !restartLiveSessionsForPrivacyChange { settings.update { current } }) return@setOnClickListener
-                    if (!privacyChanged && currentUrl == NOVA_HOME_URL) navigate(value)
                     val savedMessage = when {
                         current.dataSaver != next.dataSaver && next.dataSaver -> "Data Saver enabled for Cefrium normal tabs"
                         current.dataSaver != next.dataSaver -> "Data Saver disabled"
