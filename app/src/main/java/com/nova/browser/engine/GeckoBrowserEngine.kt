@@ -42,6 +42,7 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     override val type = EngineType.GECKO
 
     private val pageReaderOwnerId = UUID.randomUUID().toString()
+    @Volatile private var pageReaderGeneration = 0L
     private var lastUrl: String? = null
     private var desktopMode = false
     @Volatile private var mediaPlaying = false
@@ -99,6 +100,9 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
         }
         target.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
+                // URL equality alone cannot distinguish a reload or a new document at
+                // the same URL. Revoke every pending extraction before publishing it.
+                invalidatePageReaderRequests()
                 publishCurrentUrl(url)
             }
 
@@ -124,6 +128,7 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
             }
 
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
+                invalidatePageReaderRequests()
                 // Tabs are owned by the app shell. Replace the visible session until a
                 // dedicated target=_blank tab flow is available.
                 val nextSession = GeckoSession(sessionSettings)
@@ -154,6 +159,11 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
         }
     }
 
+    private fun invalidatePageReaderRequests() {
+        pageReaderGeneration += 1L
+        GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
+    }
+
     private fun publishCurrentUrl(url: String) {
         if (url.isBlank() || url == "about:blank") return
         lastUrl = url
@@ -161,6 +171,7 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     }
 
     private fun recoverSession(target: GeckoSession) {
+        invalidatePageReaderRequests()
         runCatching {
             target.open(runtime)
             if (target === session) view.setSession(target)
@@ -176,9 +187,12 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
 
     override fun extractPageText(callback: (String?) -> Unit) {
         val requestedUrl = lastUrl.orEmpty()
+        val requestedGeneration = pageReaderGeneration
         if (closed) callback(null) else GeckoPageReaderBridge.request(
             runtime, requestedUrl, pageReaderOwnerId,
-            isStillCurrent = { !closed && lastUrl == requestedUrl },
+            isStillCurrent = {
+                !closed && lastUrl == requestedUrl && pageReaderGeneration == requestedGeneration
+            },
             callback = callback
         )
     }
@@ -217,12 +231,12 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
 
     override fun close() {
         if (closed) return
+        closed = true
+        invalidatePageReaderRequests()
         mediaPlaying = false
-        GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
         runCatching { onMediaPlaybackChanged?.invoke(false) }
         // Always attempt to close the session even if detaching the view fails.
         runCatching { view.releaseSession() }
         session.close()
-        closed = true
     }
 }
