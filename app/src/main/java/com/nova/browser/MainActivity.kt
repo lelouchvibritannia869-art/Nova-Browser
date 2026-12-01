@@ -119,6 +119,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var tabRepository: TabRepository
     private lateinit var tabManager: BrowserTabManager
     private val engines = linkedMapOf<String, BrowserEngine>()
+    private val pageNavigationGenerations = ConcurrentHashMap<String, AtomicLong>()
     private lateinit var browserContainer: FrameLayout
     private lateinit var browserChrome: LinearLayout
     private lateinit var address: AutoCompleteTextView
@@ -237,6 +238,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     private var browserSyncReceiverRegistered = false
+    private var pendingBrowserSyncRefresh = false
 
     private fun registerBrowserSyncReceiver() {
         val filter = android.content.IntentFilter(BrowserSyncSignals.ACTION_BROWSER_SYNC_APPLIED)
@@ -264,7 +266,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (closeFailed) {
-            oldActive?.id?.let { selectTab(it) }
+            pendingBrowserSyncRefresh = true
+            oldActive?.id?.let { runCatching { selectTab(it) } }
             Toast.makeText(this, "Cloud data was saved. Nova will refresh tabs after the current engine closes.", Toast.LENGTH_LONG).show()
             return
         }
@@ -280,7 +283,9 @@ class MainActivity : ComponentActivity() {
         tabManager = BrowserTabManager(restored, tabRepository.restoreActiveId())
         if (tabManager.count() == 0) tabManager.create(TabMode.NORMAL, settings.read().homePage)
         val active = tabManager.activeTabId ?: tabManager.all().first().id
-        selectTab(active)
+        runCatching { selectTab(active) }.onFailure {
+            Toast.makeText(this, it.message ?: "Nova could not start the selected privacy route. Direct fallback is disabled.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun createEngine(tab: BrowserTab, load: Boolean, register: Boolean = true): BrowserEngine {
@@ -363,6 +368,7 @@ class MainActivity : ComponentActivity() {
             }
         } }
         engine.onPageStarted = { url -> runOnUiThread {
+            pageNavigationGenerations.computeIfAbsent(tab.id) { AtomicLong(0L) }.incrementAndGet()
             val tabState = tabManager.find(tab.id) ?: return@runOnUiThread
             val isNovaHome = url.startsWith("data:text/html;base64,")
             val storedUrl = if (isNovaHome) NOVA_HOME_URL else url
@@ -385,7 +391,8 @@ class MainActivity : ComponentActivity() {
         engine.onPageError = { failed -> runOnUiThread {
             val failedUrl = failed?.takeIf { it.isNotBlank() } ?: tabManager.find(tab.id)?.url ?: tab.url
             if (tab.id == tabManager.activeTabId) status.text = "Couldn't load $failedUrl"
-            val canOfferFallback = tab.id == tabManager.activeTabId && ::browser.isInitialized && browser === engine &&
+            val canOfferFallback = tab.id == tabManager.activeTabId && tabState.mode == TabMode.NORMAL &&
+                !settings.read().oneVpnEnabled && ::browser.isInitialized && browser === engine &&
                 engine is CefriumBrowserEngine && !engine.isOfflineMode() &&
                 engine.canSafelyHandoffCurrentPage() && NavigationHistoryPolicy.normalizeUrl(failedUrl) != null &&
                 isSameActiveNavigation(tab.id, engine, failedUrl)
@@ -411,27 +418,42 @@ class MainActivity : ComponentActivity() {
     private fun engineLabel(type: EngineType): String = if (type == EngineType.CEFRIUM) "Cefrium" else "Gecko"
 
     private fun selectTab(id: String) {
+        val previousActiveId = tabManager.activeTabId
         if (!tabManager.select(id)) return
         val selected = tabManager.find(id) ?: return
-        val engine = engines[id] ?: createEngine(selected, load = true)
-        engines.values.forEach { it.setActive(false) }
-        engine.setActive(true)
-        browserContainer.removeAllViews()
-        browser = engine
-        if (engine.view.parent is ViewGroup) (engine.view.parent as ViewGroup).removeView(engine.view)
-        browserContainer.addView(engine.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        val isHomeTab = selected.url == "about:home" || selected.url == NOVA_HOME_URL
-        currentUrl = if (isHomeTab) NOVA_HOME_URL else selected.url
-        activeWorkspace = selected.workspace
-        address.setText(if (isHomeTab) "" else selected.url)
-        val routeLabel = when {
-            selected.mode == TabMode.GUEST -> "Tor"
-            selected.mode == TabMode.NORMAL && settings.read().oneVpnEnabled -> "1VPN"
-            else -> engineLabel(engine.type)
+        val existingEngine = engines[id]
+        val engine = try { existingEngine ?: createEngine(selected, load = true) } catch (error: Exception) {
+            engines.remove(id)?.let { failed -> runCatching { failed.close() } }
+            previousActiveId?.takeIf { it != id }?.let { tabManager.select(it) }
+            throw error
         }
-        status.text = "Nova · ${selected.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · $routeLabel"
-        updateTabCount(); persistTabs(); enforceLiveEngineBudget(id)
-        if (isHomeTab) navigate(settings.read().homePage)
+        try {
+            engines.values.forEach { it.setActive(false) }
+            engine.setActive(true)
+            browserContainer.removeAllViews()
+            browser = engine
+            if (engine.view.parent is ViewGroup) (engine.view.parent as ViewGroup).removeView(engine.view)
+            browserContainer.addView(engine.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            val isHomeTab = selected.url == "about:home" || selected.url == NOVA_HOME_URL
+            currentUrl = if (isHomeTab) NOVA_HOME_URL else selected.url
+            activeWorkspace = selected.workspace
+            address.setText(if (isHomeTab) "" else selected.url)
+            val routeLabel = when {
+                selected.mode == TabMode.GUEST -> "Tor"
+                selected.mode == TabMode.NORMAL && settings.read().oneVpnEnabled -> "1VPN"
+                else -> engineLabel(engine.type)
+            }
+            status.text = "Nova · ${selected.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · $routeLabel"
+            updateTabCount(); persistTabs(); enforceLiveEngineBudget(id)
+            if (isHomeTab) navigate(settings.read().homePage)
+        } catch (error: Exception) {
+            if (existingEngine == null) {
+                engines.remove(id, engine)
+                runCatching { engine.close() }
+            }
+            previousActiveId?.takeIf { it != id }?.let { tabManager.select(it) }
+            throw error
+        }
     }
 
     private fun createTab(mode: TabMode = TabMode.NORMAL, url: String = settings.read().homePage) {
@@ -482,13 +504,23 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "The previous ${mode.name.lowercase()} session is still closing. Try again after Nova retries cleanup.", Toast.LENGTH_LONG).show()
             return
         }
+        val previousActiveId = tabManager.activeTabId
         val tab = tabManager.create(mode, url)
         tabManager.setWorkspace(tab.id, activeWorkspace)
         if (mode != TabMode.NORMAL && tabManager.all().count { it.mode != TabMode.NORMAL } == BrowserTabManager.MAX_EPHEMERAL_TABS && !ephemeralMemoryWarningShown) {
             ephemeralMemoryWarningShown = true
             Toast.makeText(this, "Private and Guest sessions stay isolated and use extra memory. Close them when finished.", Toast.LENGTH_LONG).show()
         }
-        selectTab(tab.id)
+        try {
+            selectTab(tab.id)
+        } catch (error: Exception) {
+            engines.remove(tab.id)?.let { failed -> runCatching { failed.close() } }
+            tabManager.close(tab.id)
+            EphemeralContextRegistry.unregisterTab(this, mode)
+            previousActiveId?.let { runCatching { selectTab(it) } }
+            updateTabCount()
+            Toast.makeText(this, error.message ?: "Nova could not open this tab with the selected privacy route. Direct fallback is disabled.", Toast.LENGTH_LONG).show()
+        }
     }
 
     /** Use one live native engine on low-memory phones; allow two only with a larger memory class. */
@@ -530,17 +562,29 @@ class MainActivity : ComponentActivity() {
             engines.remove(id, engine)
         }
         val next = tabManager.close(id)
+        pageNavigationGenerations.remove(id)
         EphemeralContextRegistry.unregisterTab(this, closingMode)
+        if (closingMode != TabMode.NORMAL) {
+            AiConversationGenerationRegistry.invalidate(id)
+            aiConversations.clear(id, false)
+        }
         if (next == null) {
             val fresh = tabManager.create(TabMode.NORMAL, settings.read().homePage)
             selectTab(fresh.id)
         } else selectTab(next.id)
         persistTabs(if (closingMode == TabMode.NORMAL) setOf(id) else emptySet()); updateTabCount()
+        if (pendingBrowserSyncRefresh) {
+            pendingBrowserSyncRefresh = false
+            refreshTabsAfterBrowserSync()
+        }
     }
 
     private fun updateTabCount() { if (::tabButton.isInitialized && ::tabManager.isInitialized) tabButton.text = "${tabManager.count()} tabs" }
     private fun persistTabs(removedIds: Set<String> = emptySet()) {
-        if (::tabRepository.isInitialized && ::tabManager.isInitialized) tabRepository.save(tabManager.all(), tabManager.activeTabId, removedIds)
+        if (::tabRepository.isInitialized && ::tabManager.isInitialized) {
+            runCatching { tabRepository.save(tabManager.all(), tabManager.activeTabId, removedIds) }
+                .onFailure { Toast.makeText(this, "Tab changes are still open but could not be saved to this device.", Toast.LENGTH_LONG).show() }
+        }
     }
 
     private fun showMenu(anchor: View) {
@@ -766,16 +810,35 @@ class MainActivity : ComponentActivity() {
         }
         actionButton("Send") { runPrompt(messageInput.text.toString()) }
         actionButton("Summarize page") {
+            if (tab.mode == TabMode.GUEST) {
+                Toast.makeText(this, "Page summaries are disabled in Guest mode to keep Tor page content off the app's direct provider connection.", Toast.LENGTH_LONG).show()
+                return@actionButton
+            }
             if (!AiConversationGenerationRegistry.inFlightTabs.add(tab.id)) {
                 Toast.makeText(this, "Wait for the current Nova AI request to finish", Toast.LENGTH_SHORT).show()
                 return@actionButton
             }
             val expectedGeneration = aiGeneration(tab.id)
+            val requestTabId = tab.id
+            val requestEngine = engines[requestTabId] ?: browser
+            val requestUrl = currentUrl
+            val requestNavigationGeneration = pageNavigationGenerations[requestTabId]?.get() ?: 0L
+            fun requestStillTargetsOriginalPage(): Boolean = tabManager.activeTabId == requestTabId &&
+                engines[requestTabId] === requestEngine && tabManager.find(requestTabId)?.url == requestUrl && currentUrl == requestUrl &&
+                (pageNavigationGenerations[requestTabId]?.get() ?: 0L) == requestNavigationGeneration
+            if (!requestStillTargetsOriginalPage()) {
+                AiConversationGenerationRegistry.inFlightTabs.remove(requestTabId)
+                Toast.makeText(this, "The active page changed. Reopen Nova AI before summarizing.", Toast.LENGTH_LONG).show()
+                return@actionButton
+            }
             status.text = "Nova · Reading page for AI summary…"
-            browser.extractPageText { pageText ->
+            requestEngine.extractPageText { pageText ->
                 runOnUiThread {
-                    if (pageText.isNullOrBlank()) {
-                        AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
+                    if (!requestStillTargetsOriginalPage() || expectedGeneration != aiGeneration(requestTabId)) {
+                        AiConversationGenerationRegistry.inFlightTabs.remove(requestTabId)
+                        Toast.makeText(this, "The page or tab changed. Reopen Nova AI before summarizing.", Toast.LENGTH_LONG).show()
+                    } else if (pageText.isNullOrBlank()) {
+                        AiConversationGenerationRegistry.inFlightTabs.remove(requestTabId)
                         status.text = "Nova · Page text unavailable"
                         Toast.makeText(this, "Could not read page text from this engine or page", Toast.LENGTH_LONG).show()
                     } else runPrompt("Summarize the current page in clear bullet points. Include the main idea, important details and any caveats.", pageText, expectedGeneration, alreadyReserved = true)
@@ -1456,9 +1519,11 @@ class MainActivity : ComponentActivity() {
             .setPositiveButton("Continue") { _, _ ->
                 val passphrase = CharArray(input.text.length) { index -> input.text[index] }
                 val autoSyncRequested = autoSync.isChecked
+                val pendingCredential = if (autoSyncRequested) passphrase.copyOf() else null
                 input.text.clear()
                 if (passphrase.size < 12) {
                     passphrase.fill('\u0000')
+                    pendingCredential?.fill('\u0000')
                     Toast.makeText(this, "Use at least 12 characters", Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
@@ -1470,8 +1535,6 @@ class MainActivity : ComponentActivity() {
                             val encryptedLocal = RecoverableSyncCrypto.encrypt(localBrowser, localVault, passphrase)
                             val remote = syncRepository.download()
                             val remotePlain = remote?.let { RecoverableSyncCrypto.decrypt(it.bundle, passphrase) }
-                            if (autoSyncRequested) SyncCredentialStore(this).save(passphrase)
-                            else BrowserSyncScheduler.disableAndClear(this)
                             Triple(encryptedLocal, remote, remotePlain)
                         }
                     } finally {
@@ -1483,14 +1546,25 @@ class MainActivity : ComponentActivity() {
                                 accountExecutor.execute {
                                     val uploaded = runCatching { syncRepository.upload(localBundle, null) }
                                     runOnUiThread {
-                                        if (uploaded.isSuccess && autoSyncRequested) BrowserSyncScheduler.enable(this)
-                                        Toast.makeText(this, if (uploaded.isSuccess) "Encrypted Nova backup uploaded" else uploaded.exceptionOrNull()?.message ?: "Sync upload failed", Toast.LENGTH_LONG).show()
+                                        val credentialSaved = if (uploaded.isSuccess && autoSyncRequested && pendingCredential != null) {
+                                            runCatching { SyncCredentialStore(this).save(pendingCredential) }
+                                        } else Result.success(Unit)
+                                        if (uploaded.isSuccess && autoSyncRequested && credentialSaved.isSuccess) BrowserSyncScheduler.enable(this)
+                                        if (uploaded.isSuccess && !autoSyncRequested) BrowserSyncScheduler.disableAndClear(this)
+                                        pendingCredential?.fill('\u0000')
+                                        val message = when {
+                                            uploaded.isFailure -> uploaded.exceptionOrNull()?.message ?: "Sync upload failed"
+                                            credentialSaved.isFailure -> "Encrypted backup uploaded, but automatic sync could not be enabled."
+                                            else -> "Encrypted Nova backup uploaded"
+                                        }
+                                        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                                     }
                                 }
                             } else {
-                                showNovaSyncConflict(localBundle, remote.updatedAt, remotePlain!!.first, remotePlain.second, autoSyncRequested)
+                                showNovaSyncConflict(localBundle, remote.updatedAt, remotePlain!!.first, remotePlain.second, autoSyncRequested, pendingCredential)
                             }
                         }.onFailure { error ->
+                            pendingCredential?.fill('\u0000')
                             val message = if (error is javax.crypto.AEADBadTagException) {
                                 "That recovery passphrase did not unlock the cloud backup. Check it and try again."
                             } else error.message ?: "Could not prepare encrypted sync"
@@ -1506,7 +1580,8 @@ class MainActivity : ComponentActivity() {
         remoteUpdatedAt: String,
         remoteBrowser: String,
         remoteVault: String,
-        autoSyncRequested: Boolean
+        autoSyncRequested: Boolean,
+        pendingCredential: CharArray?
     ) {
         AlertDialog.Builder(this).setTitle("Cloud backup already exists")
             .setMessage("Choose which copy to keep. Upload replaces the cloud snapshot with this phone. Restore replaces this phone's bookmarks, history, settings, normal tabs and password vault with the cloud copy. No automatic merge is attempted.")
@@ -1514,8 +1589,18 @@ class MainActivity : ComponentActivity() {
                 accountExecutor.execute {
                     val result = runCatching { syncRepository.upload(localBundle, remoteUpdatedAt) }
                     runOnUiThread {
-                        if (result.isSuccess && autoSyncRequested) BrowserSyncScheduler.enable(this)
-                        Toast.makeText(this, if (result.isSuccess) "Encrypted Nova backup updated" else result.exceptionOrNull()?.message ?: "Sync conflict; download again", Toast.LENGTH_LONG).show()
+                        val credentialSaved = if (result.isSuccess && autoSyncRequested && pendingCredential != null) {
+                            runCatching { SyncCredentialStore(this).save(pendingCredential) }
+                        } else Result.success(Unit)
+                        if (result.isSuccess && autoSyncRequested && credentialSaved.isSuccess) BrowserSyncScheduler.enable(this)
+                        if (result.isSuccess && !autoSyncRequested) BrowserSyncScheduler.disableAndClear(this)
+                        pendingCredential?.fill('\u0000')
+                        val message = when {
+                            result.isFailure -> result.exceptionOrNull()?.message ?: "Sync conflict; download again"
+                            credentialSaved.isFailure -> "Encrypted backup updated, but automatic sync could not be enabled."
+                            else -> "Encrypted Nova backup updated"
+                        }
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                     }
                 }
             }
@@ -1526,13 +1611,20 @@ class MainActivity : ComponentActivity() {
                     syncCodec.importBrowserSnapshot(remoteBrowser)
                     syncCodec.importVaultSnapshot(remoteVault)
                 }.onSuccess {
-                    if (autoSyncRequested) BrowserSyncScheduler.enable(this)
-                    Toast.makeText(this, "Cloud data restored", Toast.LENGTH_LONG).show()
+                    val credentialSaved = if (autoSyncRequested && pendingCredential != null) {
+                        runCatching { SyncCredentialStore(this).save(pendingCredential) }
+                    } else Result.success(Unit)
+                    if (autoSyncRequested && credentialSaved.isSuccess) BrowserSyncScheduler.enable(this)
+                    if (!autoSyncRequested) BrowserSyncScheduler.disableAndClear(this)
+                    pendingCredential?.fill('\u0000')
+                    Toast.makeText(this, if (credentialSaved.isSuccess) "Cloud data restored" else "Cloud data restored, but automatic sync could not be enabled.", Toast.LENGTH_LONG).show()
                     recreate()
                 }.onFailure { error ->
+                    pendingCredential?.fill('\u0000')
                     Toast.makeText(this, error.message ?: "Could not restore cloud data", Toast.LENGTH_LONG).show()
                 }
-            }.setNeutralButton("Cancel", null).show()
+            }.setNeutralButton("Cancel") { _, _ -> pendingCredential?.fill('\u0000') }
+            .create().also { dialog -> dialog.setOnCancelListener { pendingCredential?.fill('\u0000') } }.show()
     }
 
     private fun showNovaEmailPrompt() {
@@ -1833,7 +1925,9 @@ class MainActivity : ComponentActivity() {
     }
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             memoryPressure = true
             if (::tabManager.isInitialized) tabManager.activeTabId?.let { enforceLiveEngineBudget(it) }
         }
