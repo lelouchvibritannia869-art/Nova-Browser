@@ -1942,112 +1942,258 @@ class MainActivity : ComponentActivity() {
 
     private fun showSettings() {
         val current = settings.read()
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
-        val home = EditText(this).apply { hint = "Homepage URL"; setText(current.homePage) }
-        val homeTheme = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                com.nova.browser.data.HomePageTheme.values().map { it.label })
-            setSelection(com.nova.browser.data.HomePageTheme.values().indexOf(current.homePageTheme).coerceAtLeast(0))
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_NO
+        val page = if (night) Color.rgb(16, 17, 24) else Color.rgb(247, 248, 252)
+        val surface = if (night) Color.rgb(27, 29, 40) else Color.WHITE
+        val primaryText = if (night) Color.rgb(245, 246, 252) else Color.rgb(27, 29, 42)
+        val secondaryText = if (night) Color.rgb(166, 171, 190) else Color.rgb(105, 111, 130)
+        val outline = if (night) Color.rgb(55, 58, 75) else Color.rgb(226, 229, 238)
+        val accent = Color.rgb(124, 58, 237)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(18))
+            setBackgroundColor(page)
         }
-        val dataSaver = CheckBox(this).apply {
-            text = "Data Saver: block images, video/audio and prefetches in Cefrium normal tabs"
-            setTextColor(Color.WHITE)
-            isChecked = current.dataSaver
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setPadding(0, 0, 0, dp(4))
+            addView(root)
         }
-        val oneVpn = CheckBox(this).apply {
-            text = "Use 1VPN HTTPS proxy for regular browsing (Cefrium tabs)"
-            setTextColor(Color.WHITE)
-            isChecked = current.oneVpnEnabled
-        }
-        val trackingProtection = CheckBox(this).apply {
-            text = "Block ads and trackers (GeckoView + Cefrium EasyList)"
-            setTextColor(Color.WHITE)
-            isChecked = current.trackingProtection
-        }
-        val globalPrivacyControl = CheckBox(this).apply {
-            text = "Expose Global Privacy Control signal to websites"
-            setTextColor(Color.WHITE)
-            isChecked = current.globalPrivacyControl
-        }
-        val fingerprintingProtection = CheckBox(this).apply {
-            text = "Reduce common fingerprinting signals (best effort)"
-            setTextColor(Color.WHITE)
-            isChecked = current.fingerprintingProtection
-        }
-        val secureDns = CheckBox(this).apply {
-            text = "Use secure DNS (DNS-over-HTTPS)"
-            setTextColor(Color.WHITE)
-            isChecked = current.secureDnsEnabled
-        }
-        val resolver = EditText(this).apply {
-            hint = "HTTPS DNS resolver URL (used in strict mode)"
-            setText(current.secureDnsUrl)
-            setSingleLine(true)
-        }
-        val strictDns = CheckBox(this).apply {
-            text = "Strict custom DNS (no system fallback)"
-            setTextColor(Color.WHITE)
-            isChecked = current.secureDnsStrict
-        }
-        val privacyNote = TextView(this).apply {
-            text = "Tracker blocking uses GeckoView native protection and Cefrium EasyList/YouTube filters. GPC is exposed through the JavaScript API in Cefrium; a Sec-GPC HTTP header is not yet added to every request. Fingerprinting reduction in Cefrium is best-effort JavaScript entropy reduction, not GeckoView's native protection. DNS automatic mode allows system fallback; strict mode uses the custom HTTPS resolver and fails closed. This is not a device-wide VPN: 1VPN is a browser-only HTTPS proxy for regular tabs and does not route Nova account sync or other apps. Private tabs remain separate. Guest mode uses Orbot's local Tor SOCKS5 proxy and will not open until the SOCKS5 handshake succeeds. Proxy failures never fall back to direct browsing."
-            setTextColor(Color.LTGRAY)
-            textSize = 12f
-            setPadding(0, dp(2), 0, dp(8))
-        }
-        box.addView(TextView(this).apply { text = "Homepage (use nova://home for Nova start page)"; setTextColor(Color.WHITE) })
-        box.addView(home)
-        box.addView(TextView(this).apply { text = "Nova start-page appearance"; setTextColor(Color.WHITE) })
-        box.addView(homeTheme)
-        box.addView(dataSaver)
-        box.addView(oneVpn)
-        box.addView(trackingProtection)
-        box.addView(globalPrivacyControl)
-        box.addView(fingerprintingProtection)
-        box.addView(secureDns)
-        box.addView(strictDns)
-        box.addView(resolver)
-        box.addView(privacyNote)
-        AlertDialog.Builder(this).setTitle("Nova settings").setView(box).setPositiveButton("Save") { _, _ ->
-            val value = home.text.toString().trim()
-            val valid = value == NOVA_HOME_URL || runCatching { URI(value).let { it.scheme in listOf("http", "https") && !it.host.isNullOrBlank() } }.getOrDefault(false)
-            if (!valid) Toast.makeText(this, "Homepage must be nova://home or a valid HTTP(S) address", Toast.LENGTH_LONG).show()
-            else {
-                val dnsUrl = resolver.text.toString().trim()
-                val validDns = runCatching {
-                    URI(dnsUrl).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null }
-                }.getOrDefault(false)
-                if (!validDns) {
-                    Toast.makeText(this, "Secure DNS requires a valid HTTPS resolver URL", Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
+        root.addView(TextView(this).apply {
+            text = "Make Nova yours"
+            textSize = 22f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(primaryText)
+            setPadding(dp(2), dp(2), dp(2), dp(3))
+        })
+        root.addView(TextView(this).apply {
+            text = "Your browser, your rules. Changes are saved on this device."
+            textSize = 13f
+            setTextColor(secondaryText)
+            setPadding(dp(2), 0, dp(2), dp(16))
+        })
+
+        fun section(title: String, description: String, content: LinearLayout.() -> Unit) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(surface)
+                    cornerRadius = dp(18).toFloat()
+                    setStroke(dp(1), outline)
                 }
-                val next = settings.update { it.copy(homePage = value,
-                    homePageTheme = com.nova.browser.data.HomePageTheme.values()[homeTheme.selectedItemPosition.coerceIn(0, com.nova.browser.data.HomePageTheme.values().lastIndex)],
-                    dataSaver = dataSaver.isChecked,
-                    oneVpnEnabled = oneVpn.isChecked,
-                    trackingProtection = trackingProtection.isChecked,
-                    globalPrivacyControl = globalPrivacyControl.isChecked,
-                    fingerprintingProtection = fingerprintingProtection.isChecked,
-                    secureDnsEnabled = secureDns.isChecked, secureDnsUrl = dnsUrl,
-                    secureDnsStrict = strictDns.isChecked) }
-                val privacyChanged = current.dataSaver != next.dataSaver ||
-                    current.trackingProtection != next.trackingProtection ||
-                    current.globalPrivacyControl != next.globalPrivacyControl ||
-                    current.fingerprintingProtection != next.fingerprintingProtection ||
-                    current.secureDnsEnabled != next.secureDnsEnabled || current.secureDnsUrl != next.secureDnsUrl ||
-                    current.secureDnsStrict != next.secureDnsStrict || current.oneVpnEnabled != next.oneVpnEnabled
-                if (privacyChanged && !restartLiveSessionsForPrivacyChange { settings.update { current } }) return@setPositiveButton
-                else if (!privacyChanged && currentUrl == NOVA_HOME_URL) navigate(value)
-                val savedMessage = when {
-                    current.dataSaver != next.dataSaver && next.dataSaver -> "Data Saver enabled for Cefrium normal tabs"
-                    current.dataSaver != next.dataSaver -> "Data Saver disabled"
-                    current.oneVpnEnabled != next.oneVpnEnabled -> if (next.oneVpnEnabled) "1VPN enabled for regular tabs" else "1VPN disabled"
-                    current.secureDnsEnabled != next.secureDnsEnabled -> if (next.secureDnsEnabled) "Secure DNS enabled" else "Secure DNS disabled"
-                    else -> "Settings saved"
-                }
-                Toast.makeText(this, savedMessage, Toast.LENGTH_SHORT).show()
+                setPadding(dp(16), dp(14), dp(16), dp(12))
             }
-        }.setNegativeButton("Cancel", null).show()
+            card.addView(TextView(this).apply {
+                text = title
+                textSize = 15f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(primaryText)
+            })
+            card.addView(TextView(this).apply {
+                text = description
+                textSize = 12f
+                setTextColor(secondaryText)
+                setPadding(0, dp(3), 0, dp(10))
+            })
+            card.content()
+            val params = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
+            root.addView(card, params)
+        }
+
+        fun field(label: String, value: String, hint: String, uri: Boolean = false): EditText {
+            val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            wrap.addView(TextView(this).apply {
+                text = label
+                textSize = 12f
+                setTextColor(secondaryText)
+                setPadding(dp(2), dp(3), 0, dp(4))
+            })
+            val edit = EditText(this).apply {
+                this.hint = hint
+                setText(value)
+                textSize = 14f
+                setTextColor(primaryText)
+                setHintTextColor(secondaryText)
+                setSingleLine(true)
+                inputType = if (uri) android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+                    else android.text.InputType.TYPE_CLASS_TEXT
+                setPadding(dp(12), dp(9), dp(12), dp(9))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(if (night) Color.rgb(20, 22, 31) else Color.rgb(250, 250, 253))
+                    cornerRadius = dp(11).toFloat()
+                    setStroke(dp(1), outline)
+                }
+            }
+            wrap.addView(edit, LinearLayout.LayoutParams(-1, -2))
+            return edit.also { it.tag = wrap }
+        }
+
+        fun addField(container: LinearLayout, edit: EditText) {
+            val wrapper = edit.tag as? LinearLayout ?: return
+            container.addView(wrapper, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        }
+
+        fun selector(label: String, entries: List<String>, selected: Int): Spinner {
+            val wrapper = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            wrapper.addView(TextView(this).apply {
+                text = label
+                textSize = 12f
+                setTextColor(secondaryText)
+                setPadding(dp(2), dp(4), 0, dp(4))
+            })
+            val spinner = Spinner(this).apply {
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, entries)
+                setSelection(selected.coerceIn(0, (entries.size - 1).coerceAtLeast(0)))
+                backgroundTintList = android.content.res.ColorStateList.valueOf(accent)
+            }
+            wrapper.addView(spinner)
+            spinner.tag = wrapper
+            return spinner
+        }
+
+        fun addSelector(container: LinearLayout, spinner: Spinner) {
+            val wrapper = spinner.tag as? LinearLayout ?: return
+            container.addView(wrapper, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        }
+
+        fun toggle(container: LinearLayout, label: String, detail: String, checked: Boolean): CheckBox {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(5), 0, dp(7))
+            }
+            val check = CheckBox(this).apply {
+                text = label
+                textSize = 14f
+                setTextColor(primaryText)
+                isChecked = checked
+                minHeight = dp(42)
+                buttonTintList = android.content.res.ColorStateList.valueOf(accent)
+                setPadding(0, 0, 0, 0)
+            }
+            row.addView(check)
+            row.addView(TextView(this).apply {
+                text = detail
+                textSize = 11f
+                setTextColor(secondaryText)
+                setPadding(dp(34), 0, dp(4), 0)
+            })
+            container.addView(row, LinearLayout.LayoutParams(-1, -2))
+            return check
+        }
+
+        val home = field("Homepage address", current.homePage, "nova://home or https://example.com", true)
+        val homeThemes = com.nova.browser.data.HomePageTheme.values()
+        val homeTheme = selector("Start-page style", homeThemes.map { it.label }, homeThemes.indexOf(current.homePageTheme))
+        val providers = SearchProvider.values()
+        val provider = selector("Default search provider", providers.map { it.label }, providers.indexOf(current.searchProvider))
+        section("Home & search", "Choose what opens when Nova starts and where searches go.") {
+            addField(this, home)
+            addSelector(this, homeTheme)
+            addSelector(this, provider)
+        }
+
+        lateinit var dataSaver: CheckBox
+        lateinit var oneVpn: CheckBox
+        section("Performance & connection", "Control data use and the optional proxy for regular browsing.") {
+            dataSaver = toggle(this, "Data Saver", "Blocks images, media and prefetches in normal Cefrium tabs.", current.dataSaver)
+            oneVpn = toggle(this, "1VPN browser proxy", "Uses the configured HTTPS proxy for regular Cefrium tabs only.", current.oneVpnEnabled)
+        }
+
+        lateinit var trackingProtection: CheckBox
+        lateinit var globalPrivacyControl: CheckBox
+        lateinit var fingerprintingProtection: CheckBox
+        lateinit var secureDns: CheckBox
+        lateinit var strictDns: CheckBox
+        val resolver = field("DNS-over-HTTPS resolver", current.secureDnsUrl, "https://cloudflare-dns.com/dns-query", true)
+        section("Privacy & protection", "Protection is applied by the browser engine where supported.") {
+            trackingProtection = toggle(this, "Block ads and trackers", "Uses GeckoView protection and Cefrium filter lists.", current.trackingProtection)
+            globalPrivacyControl = toggle(this, "Send Global Privacy Control", "Signals to websites that you prefer not to be tracked.", current.globalPrivacyControl)
+            fingerprintingProtection = toggle(this, "Reduce fingerprinting", "Best-effort reduction of common JavaScript fingerprinting signals in Cefrium.", current.fingerprintingProtection)
+            secureDns = toggle(this, "Use Secure DNS", "Resolve DNS through an encrypted HTTPS resolver.", current.secureDnsEnabled)
+            strictDns = toggle(this, "Strict DNS mode", "Do not fall back to the system resolver if the custom resolver fails.", current.secureDnsStrict)
+            addField(this, resolver)
+            addView(TextView(this).apply {
+                text = "Strict mode is fail-closed. Enter a valid HTTPS resolver URL even when Secure DNS is currently switched off."
+                textSize = 11f
+                setTextColor(secondaryText)
+                setPadding(dp(2), dp(1), dp(2), dp(4))
+            })
+        }
+
+        section("Mode & protection notes", "Know which network route each browsing mode uses.") {
+            addView(TextView(this).apply {
+                text = "• Normal tabs use Cefrium. 1VPN is an optional browser-only proxy.\n\n• Private tabs use an isolated GeckoView session and do not use Tor.\n\n• Guest mode uses the isolated GeckoView + Tor route. If Tor is unavailable, Guest mode must not silently fall back to a direct connection.\n\n• These browser settings do not protect other apps on your phone. Some protections are engine-specific or best-effort."
+                textSize = 12f
+                setTextColor(secondaryText)
+                setLineSpacing(dp(2).toFloat(), 1f)
+            })
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Nova settings")
+            .setView(scroll)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
+                setTextColor(accent)
+                setOnClickListener {
+                    val value = home.text.toString().trim()
+                    val valid = value == NOVA_HOME_URL || runCatching {
+                        URI(value).let { it.scheme in listOf("http", "https") && !it.host.isNullOrBlank() }
+                    }.getOrDefault(false)
+                    if (!valid) {
+                        home.error = "Use nova://home or a valid HTTP(S) address"
+                        home.requestFocus()
+                        return@setOnClickListener
+                    }
+                    val dnsUrl = resolver.text.toString().trim()
+                    val validDns = runCatching {
+                        URI(dnsUrl).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null }
+                    }.getOrDefault(false)
+                    if (!validDns) {
+                        resolver.error = "Enter a valid HTTPS resolver URL"
+                        resolver.requestFocus()
+                        return@setOnClickListener
+                    }
+                    val next = settings.update { it.copy(
+                        homePage = value,
+                        homePageTheme = homeThemes[homeTheme.selectedItemPosition.coerceIn(0, homeThemes.lastIndex)],
+                        searchProvider = providers[provider.selectedItemPosition.coerceIn(0, providers.lastIndex)],
+                        dataSaver = dataSaver.isChecked,
+                        oneVpnEnabled = oneVpn.isChecked,
+                        trackingProtection = trackingProtection.isChecked,
+                        globalPrivacyControl = globalPrivacyControl.isChecked,
+                        fingerprintingProtection = fingerprintingProtection.isChecked,
+                        secureDnsEnabled = secureDns.isChecked,
+                        secureDnsUrl = dnsUrl,
+                        secureDnsStrict = strictDns.isChecked
+                    ) }
+                    providerButton.text = next.searchProvider.label.take(3).uppercase()
+                    val privacyChanged = current.dataSaver != next.dataSaver ||
+                        current.trackingProtection != next.trackingProtection ||
+                        current.globalPrivacyControl != next.globalPrivacyControl ||
+                        current.fingerprintingProtection != next.fingerprintingProtection ||
+                        current.secureDnsEnabled != next.secureDnsEnabled || current.secureDnsUrl != next.secureDnsUrl ||
+                        current.secureDnsStrict != next.secureDnsStrict || current.oneVpnEnabled != next.oneVpnEnabled
+                    if (privacyChanged && !restartLiveSessionsForPrivacyChange { settings.update { current } }) return@setOnClickListener
+                    if (!privacyChanged && currentUrl == NOVA_HOME_URL) navigate(value)
+                    val savedMessage = when {
+                        current.dataSaver != next.dataSaver && next.dataSaver -> "Data Saver enabled for Cefrium normal tabs"
+                        current.dataSaver != next.dataSaver -> "Data Saver disabled"
+                        current.oneVpnEnabled != next.oneVpnEnabled -> if (next.oneVpnEnabled) "1VPN enabled for regular tabs" else "1VPN disabled"
+                        current.secureDnsEnabled != next.secureDnsEnabled -> if (next.secureDnsEnabled) "Secure DNS enabled" else "Secure DNS disabled"
+                        else -> "Settings saved"
+                    }
+                    Toast.makeText(this@MainActivity, savedMessage, Toast.LENGTH_SHORT).show()
+                    dialog.dismiss()
+                }
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(secondaryText)
+        }
+        dialog.show()
     }
 
     private fun restartLiveSessionsForPrivacyChange(rollbackSettings: () -> Unit): Boolean {
