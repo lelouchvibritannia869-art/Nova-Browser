@@ -22,7 +22,7 @@ Last audited: 2026-12-01. This document separates source implementation, automat
 - Providers: ChatGPT, Claude, Perplexity, Grok, Gemini, DeepSeek and Kimi; models are editable.
 - User-supplied API keys are AES-GCM encrypted with Android Keystore and sent only to the selected provider.
 - AI chat history is per tab. Normal-tab history persists locally; Private/Guest history is memory-only.
-- Page text is extracted only after the user requests a summary. Cefrium uses its page evaluator; GeckoView uses a session-bound native page-reader delegate; responses are accepted only from the requesting GeckoSession. Page text is sent to the selected provider and is treated as untrusted input.
+- Page text is extracted only after the user requests a summary. Cefrium uses its page evaluator; GeckoView page reading is allowed only when exactly one GeckoSession is registered; requests fail closed while multiple Gecko sessions are open, preventing same-URL cross-session text leakage under the pinned GeckoView 149 API. Page text is sent to the selected provider and is treated as untrusted input.
 - Devices with 5 GB physical RAM or less, including 4 GB phones, retain one live native engine; larger devices may retain two. Android memory-pressure callbacks reduce the cap to one.
 
 ## Supabase verification

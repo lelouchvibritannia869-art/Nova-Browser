@@ -77,6 +77,13 @@ browser.runtime.onConnect.addListener(port => {
   port.onMessage.addListener(message => {
     if (!message || typeof message !== "object") return;
     if (message.type === "ready") { readyTabs.add(tabId); return; }
+    if (message.type === "page_text") {
+      if (nativePort) {
+        try { nativePort.postMessage({ ...message, tabId }); }
+        catch (_) { sendUnavailable(message.requestId); }
+      } else sendUnavailable(message.requestId);
+      return;
+    }
     if (message.type === "extract_unavailable") sendUnavailable(message.requestId);
   });
   port.onDisconnect.addListener(() => {

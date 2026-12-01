@@ -10,8 +10,7 @@
   "permissions": [
     "nativeMessaging",
     "geckoViewAddons",
-    "tabs",
-    "nativeMessagingFromContent"
+    "tabs"
   ],
   "background": {
     "scripts": [

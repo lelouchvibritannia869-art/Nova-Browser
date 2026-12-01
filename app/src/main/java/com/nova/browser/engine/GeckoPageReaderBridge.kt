@@ -3,15 +3,16 @@ package com.nova.browser.engine
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
-import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.WebExtension
+import java.util.IdentityHashMap
 import java.util.UUID
 
 /**
- * One native-message bridge per GeckoRuntime. Every page-text response is delivered by a
- * session-scoped WebExtension delegate and checked against the exact requesting GeckoSession.
+ * GeckoView 149 has no session-scoped native-message delegate. To prevent same-URL
+ * cross-session disclosure, this bridge only reads a page while exactly one GeckoSession
+ * is registered. Requests fail closed whenever more than one session is alive.
  */
 object GeckoPageReaderBridge {
     private const val EXTENSION_ID = "nova-page-reader@nova.browser"
@@ -25,6 +26,7 @@ object GeckoPageReaderBridge {
     private var installing = false
     private var nativePort: WebExtension.Port? = null
     private val pending = linkedMapOf<String, PendingRequest>()
+    private val registeredSessions = IdentityHashMap<GeckoSession, String>()
 
     private data class PendingRequest(
         val ownerId: String,
@@ -36,11 +38,45 @@ object GeckoPageReaderBridge {
         var sentPort: WebExtension.Port? = null
     )
 
+    fun registerSession(session: GeckoSession, ownerId: String) {
+        val hasMultipleSessions = synchronized(lock) {
+            registeredSessions[session] = ownerId
+            registeredSessions.size > 1
+        }
+        if (hasMultipleSessions) failPendingRequests()
+    }
+
+    fun unregisterSession(session: GeckoSession) {
+        synchronized(lock) { registeredSessions.remove(session) }
+    }
+
+    private fun isExclusiveSession(session: GeckoSession): Boolean = synchronized(lock) {
+        GeckoPageReaderSessionPolicy.canRead(session, registeredSessions.keys)
+    }
+
     private val portDelegate = object : WebExtension.PortDelegate {
         override fun onPortMessage(message: Any, port: WebExtension.Port) {
             val payload = message as? JSONObject ?: return
-            if (payload.optString("type") != "unavailable") return
-            complete(payload.optString("requestId"), null)
+            val requestId = payload.optString("requestId")
+            val request = synchronized(lock) { pending[requestId] } ?: return
+            when (payload.optString("type")) {
+                "unavailable" -> complete(requestId, null)
+                "page_text" -> {
+                    if (!isExclusiveSession(request.expectedSession)) {
+                        complete(requestId, null)
+                        return
+                    }
+                    if (payload.optString("url") != request.expectedUrl || payload.optInt("tabId", -1) < 0) return
+                    if (!runCatching(request.isStillCurrent).getOrDefault(false)) {
+                        complete(requestId, null)
+                        return
+                    }
+                    val title = payload.optString("title").trim()
+                    val text = payload.optString("text").trim()
+                    val result = listOf(title, text).filter { it.isNotBlank() }.joinToString("\n\n").take(16_000)
+                    complete(requestId, result.takeIf { it.isNotBlank() })
+                }
+            }
         }
 
         override fun onDisconnect(port: WebExtension.Port) {
@@ -57,34 +93,8 @@ object GeckoPageReaderBridge {
         override fun onConnect(port: WebExtension.Port) {
             port.setDelegate(portDelegate)
             synchronized(lock) { nativePort = port }
-            // Reset the extension reconnect budget only after a real native connection exists.
             runCatching { port.postMessage(JSONObject().put("type", "ready")) }
             sendPendingRequests()
-        }
-
-        override fun onMessage(
-            nativeApp: String,
-            message: Any,
-            sender: WebExtension.MessageSender
-        ): GeckoResult<Any>? {
-            if (nativeApp != NATIVE_APP) return null
-            val payload = message as? JSONObject ?: return null
-            if (payload.optString("type") != "page_text") return null
-            val requestId = payload.optString("requestId")
-            val request = synchronized(lock) { pending[requestId] } ?: return null
-            // GeckoView supplies the originating GeckoSession for content-script messages.
-            // Never accept text from another session, even when both sessions show the same URL.
-            if (sender.session !== request.expectedSession) return null
-            if (payload.optString("url") != request.expectedUrl || payload.optInt("tabId", -1) < 0) return null
-            if (!runCatching(request.isStillCurrent).getOrDefault(false)) {
-                complete(requestId, null)
-                return null
-            }
-            val title = payload.optString("title").trim()
-            val text = payload.optString("text").trim()
-            val result = listOf(title, text).filter { it.isNotBlank() }.joinToString("\n\n").take(16_000)
-            complete(requestId, result.takeIf { it.isNotBlank() })
-            return null
         }
     }
 
@@ -96,18 +106,21 @@ object GeckoPageReaderBridge {
         isStillCurrent: () -> Boolean,
         callback: (String?) -> Unit
     ) {
-        if (url.isBlank() || !(url.startsWith("https://") || url.startsWith("http://"))) {
+        if (url.isBlank() || !(url.startsWith("https://") || url.startsWith("http://")) || !isExclusiveSession(session)) {
             callback(null)
             return
         }
         val requestId = UUID.randomUUID().toString()
         val timeout = Runnable { complete(requestId, null) }
         synchronized(lock) {
+            if (!GeckoPageReaderSessionPolicy.canRead(session, registeredSessions.keys)) {
+                callback(null)
+                return
+            }
             pending[requestId] = PendingRequest(ownerId, session, url, isStillCurrent, callback, timeout)
         }
         handler.postDelayed(timeout, REQUEST_TIMEOUT_MS)
         ensureInstalled(runtime)
-        bindSession(session)
         sendPendingRequests()
     }
 
@@ -116,17 +129,17 @@ object GeckoPageReaderBridge {
         ids.forEach { complete(it, null) }
     }
 
-    fun unregisterSession(session: GeckoSession) {
-        if (synchronized(lock) { installedExtension == null }) return
-        runCatching { session.setMessageDelegate(null, NATIVE_APP) }
-    }
-
     fun ensureInstalled(runtime: GeckoRuntime) {
         synchronized(lock) {
             if (installedRuntime === runtime || installing) return
             installing = true
         }
         runtime.webExtensionController.ensureBuiltIn(EXTENSION_URI, EXTENSION_ID).accept({ extension ->
+            if (extension == null) {
+                synchronized(lock) { installing = false }
+                failPendingRequests()
+                return@accept
+            }
             extension.setMessageDelegate(messageDelegate, NATIVE_APP)
             val finishInstall = {
                 synchronized(lock) {
@@ -134,7 +147,6 @@ object GeckoPageReaderBridge {
                     installedExtension = extension
                     installing = false
                 }
-                bindPendingSessions()
                 sendPendingRequests()
             }
             runCatching {
@@ -149,25 +161,17 @@ object GeckoPageReaderBridge {
         })
     }
 
-    private fun bindSession(session: GeckoSession) {
-        if (synchronized(lock) { installedExtension == null }) return
-        runCatching { session.setMessageDelegate(messageDelegate, NATIVE_APP) }
-    }
-
-    private fun bindPendingSessions() {
-        if (synchronized(lock) { installedExtension == null }) return
-        val sessions = synchronized(lock) { pending.values.map { it.expectedSession }.distinct() }
-        sessions.forEach { session ->
-            runCatching { session.setMessageDelegate(messageDelegate, NATIVE_APP) }
-        }
-    }
-
     private fun sendPendingRequests() {
         val snapshot = synchronized(lock) {
             val port = nativePort ?: return
-            port to pending.filterValues { it.sentPort !== port }.map { it.key to it.value.expectedUrl }
+            port to pending.map { (id, request) -> Triple(id, request.expectedUrl, request.expectedSession) }
+                .filter { (id, _, _) -> pending[id]?.sentPort !== port }
         }
-        snapshot.second.forEach { (id, url) ->
+        snapshot.second.forEach { (id, url, session) ->
+            if (!isExclusiveSession(session)) {
+                complete(id, null)
+                return@forEach
+            }
             val current = synchronized(lock) { pending[id]?.isStillCurrent }
             if (current == null || !runCatching(current).getOrDefault(false)) {
                 complete(id, null)

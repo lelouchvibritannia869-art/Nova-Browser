@@ -59,6 +59,7 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     var onCrashRecovered: (() -> Unit)? = null
 
     init {
+        GeckoPageReaderBridge.registerSession(session, pageReaderOwnerId)
         GeckoPageReaderBridge.ensureInstalled(runtime)
         configureSession(session)
         session.open(runtime)
@@ -133,6 +134,7 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
                     lastUrl = uri
                     GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
                     GeckoPageReaderBridge.unregisterSession(session)
+                    GeckoPageReaderBridge.registerSession(newSession, pageReaderOwnerId)
                     view.releaseSession()
                     session.close()
                     this@GeckoBrowserEngine.session = nextSession
