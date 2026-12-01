@@ -47,4 +47,26 @@ class BrowserSyncMergePolicyTest {
             BrowserSyncMergePolicy.merge(local.toString(), unsupported.toString())
         }
     }
+    @Test
+    fun preservesLocalDeletionsDuringUploadWithoutDroppingRemoteOnlyItems() {
+        fun snapshot(bookmarks: JSONArray, history: JSONArray, tabs: JSONArray) = JSONObject()
+            .put("version", 1).put("bookmarks", bookmarks).put("history", history)
+            .put("tabs", tabs).put("activeTabId", "local-tab").put("settings", JSONObject())
+
+        val localBookmark = JSONObject().put("url", "https://deleted.example").put("createdAt", 10)
+        val localHistory = JSONObject().put("url", "https://deleted.example").put("visitedAt", 20)
+        val localTab = JSONObject().put("id", "local-tab").put("url", "https://deleted.example").put("lastAccessedAt", 30)
+        val remoteOnlyBookmark = JSONObject().put("url", "https://remote-only.example").put("createdAt", 40)
+        val before = snapshot(JSONArray().put(localBookmark), JSONArray().put(localHistory), JSONArray().put(localTab))
+        val latest = snapshot(JSONArray(), JSONArray(), JSONArray())
+        val merged = snapshot(JSONArray().put(localBookmark).put(remoteOnlyBookmark), JSONArray().put(localHistory), JSONArray().put(localTab))
+
+        val result = JSONObject(BrowserSyncMergePolicy.preserveLocalDeletions(before.toString(), latest.toString(), merged.toString()))
+        assertEquals(1, result.getJSONArray("bookmarks").length())
+        assertEquals("https://remote-only.example", result.getJSONArray("bookmarks").getJSONObject(0).getString("url"))
+        assertEquals(0, result.getJSONArray("history").length())
+        assertEquals(0, result.getJSONArray("tabs").length())
+        assertEquals("", result.getString("activeTabId"))
+    }
+
 }

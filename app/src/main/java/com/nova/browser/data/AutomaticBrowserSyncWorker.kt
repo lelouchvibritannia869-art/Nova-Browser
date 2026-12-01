@@ -54,24 +54,36 @@ class AutomaticBrowserSyncWorker(context: Context, params: WorkerParameters) : W
                 }
                 val merged = BrowserSyncMergePolicy.merge(latestLocal, remoteBrowser)
                 codec.validateBrowserSnapshot(merged)
+                var cloudUpdatedAt = remote.updatedAt
                 if (merged != remoteBrowser) {
                     val updated = RecoverableSyncCrypto.replaceBrowser(remote.bundle, merged, passphrase)
                     if (!canContinue()) return Result.success()
-                    sync.upload(updated, remote.updatedAt, startingUserId)
+                    cloudUpdatedAt = sync.upload(updated, cloudUpdatedAt, startingUserId)
                 }
                 // All user edits and account/disable changes share this lock. Merge one
                 // final time inside it so no edit can be overwritten between export/apply.
+                var correctedSnapshot: String? = null
                 val applied = synchronized(BROWSER_STATE_LOCK) {
                     if (!canContinue()) false else {
                         val currentLocal = codec.exportBrowserSnapshot()
-                        val finalMerged = BrowserSyncMergePolicy.merge(currentLocal, merged)
+                        val unionMerged = BrowserSyncMergePolicy.merge(currentLocal, merged)
+                        val finalMerged = BrowserSyncMergePolicy.preserveLocalDeletions(latestLocal, currentLocal, unionMerged)
                         codec.validateBrowserSnapshot(finalMerged)
                         codec.importBrowserSnapshot(finalMerged)
+                        if (finalMerged != merged) correctedSnapshot = finalMerged
                         applicationContext.sendBroadcast(Intent(BrowserSyncSignals.ACTION_BROWSER_SYNC_APPLIED).setPackage(applicationContext.packageName))
                         true
                     }
                 }
                 if (!applied) return Result.success()
+                // The first upload may have completed before a user deletion. Publish
+                // the deletion-aware result with the returned ETag so the next device
+                // does not re-import the just-deleted item.
+                correctedSnapshot?.let { corrected ->
+                    if (!canContinue()) return Result.success()
+                    val correctedBundle = RecoverableSyncCrypto.replaceBrowser(remote.bundle, corrected, passphrase)
+                    sync.upload(correctedBundle, cloudUpdatedAt, startingUserId)
+                }
             }
             Result.success()
         } catch (_: SupabaseSyncRepository.AccountChangedException) {
