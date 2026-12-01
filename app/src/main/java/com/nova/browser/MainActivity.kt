@@ -435,14 +435,16 @@ class MainActivity : ComponentActivity() {
                         if (currentUrl.isNotBlank()) tab.copy(url = currentUrl) else tab
                     }
                 }
+                val wasActive = oldId == previousId
                 val closed = runCatching {
                     oldEngine.setActive(false)
-                    browserContainer.removeView(oldEngine.view)
+                    if (wasActive) browserContainer.removeView(oldEngine.view)
                     oldEngine.close()
                 }
                 if (closed.isFailure) {
                     // Do not start another engine when native teardown is uncertain.
-                    runCatching {
+                    // Only reattach the engine that was actually hosting the active tab.
+                    if (wasActive) runCatching {
                         oldEngine.setActive(true)
                         if (oldEngine.view.parent is ViewGroup) (oldEngine.view.parent as ViewGroup).removeView(oldEngine.view)
                         browserContainer.removeAllViews()
