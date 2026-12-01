@@ -34,6 +34,7 @@ class SupabaseAuthRepository(context: Context) {
         post("auth/v1/otp", JSONObject().put("email", normalized).put("create_user", true))
     }
 
+    @Synchronized
     fun verifyEmailCode(email: String, code: String): NovaAccountSession {
         val normalized = email.trim().lowercase()
         require(EMAIL.matches(normalized)) { "Enter a valid email address" }
@@ -56,11 +57,13 @@ class SupabaseAuthRepository(context: Context) {
         return session
     }
 
-    fun currentSession(): NovaAccountSession? = synchronized(BROWSER_STATE_LOCK) { readSession() }
+    @Synchronized
+    fun currentSession(): NovaAccountSession? = readSession()
 
     /** Refreshes shortly before expiry and persists the rotated refresh token. */
+    @Synchronized
     fun refreshSession(): NovaAccountSession? {
-        val current = currentSession() ?: return null
+        val current = readSession() ?: return null
         if (current.expiresAtEpochSeconds > System.currentTimeMillis() / 1000L + 60L) return current
         return try {
             val response = post("auth/v1/token?grant_type=refresh_token", JSONObject().put("refresh_token", current.refreshToken))
@@ -72,31 +75,21 @@ class SupabaseAuthRepository(context: Context) {
                 refreshToken = response.optString("refresh_token").ifBlank { current.refreshToken },
                 expiresAtEpochSeconds = response.optLong("expires_at", System.currentTimeMillis() / 1000L + response.optLong("expires_in", 3600L))
             )
-            synchronized(BROWSER_STATE_LOCK) {
-                val latest = readSession()
-                if (latest?.refreshToken == current.refreshToken) {
-                    store(next)
-                    next
-                } else latest
-            }
+            store(next)
+            next
         } catch (error: Exception) {
-            if (error is SupabaseHttpException && error.statusCode in 400..401) {
-                synchronized(BROWSER_STATE_LOCK) {
-                    if (readSession()?.refreshToken == current.refreshToken) clearSession()
-                }
-            }
+            if (error is SupabaseHttpException && error.statusCode in 400..401) clearSession()
             throw error
         }
     }
 
+    @Synchronized
     fun signOut() {
-        synchronized(BROWSER_STATE_LOCK) {
-            val current = readSession()
-            try {
-                if (current != null) post("auth/v1/logout", JSONObject(), current.accessToken)
-            } finally {
-                clearSession()
-            }
+        val current = readSession()
+        try {
+            if (current != null) post("auth/v1/logout", JSONObject(), current.accessToken)
+        } finally {
+            clearSession()
         }
     }
 
@@ -123,7 +116,7 @@ class SupabaseAuthRepository(context: Context) {
         }
     }
 
-    private fun store(session: NovaAccountSession) = synchronized(BROWSER_STATE_LOCK) {
+    private fun store(session: NovaAccountSession) {
         val json = JSONObject().put("userId", session.userId).put("email", session.email)
             .put("accessToken", session.accessToken).put("refreshToken", session.refreshToken)
             .put("expiresAt", session.expiresAtEpochSeconds).toString().toByteArray(Charsets.UTF_8)
@@ -153,7 +146,7 @@ class SupabaseAuthRepository(context: Context) {
         }
     }
 
-    private fun clearSession() = synchronized(BROWSER_STATE_LOCK) { prefs.edit().remove(KEY_SESSION).commit() }
+    private fun clearSession() { prefs.edit().remove(KEY_SESSION).commit() }
 
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

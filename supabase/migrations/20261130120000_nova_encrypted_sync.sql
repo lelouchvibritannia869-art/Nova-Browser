@@ -15,9 +15,7 @@ create table if not exists public.nova_encrypted_vault (
 alter table public.nova_sync_state enable row level security;
 alter table public.nova_encrypted_vault enable row level security;
 
-revoke insert, update, delete on table public.nova_sync_state from authenticated;
-grant select on table public.nova_sync_state to authenticated;
-grant select, insert, update, delete on table public.nova_sync_state to service_role;
+grant select, insert, update, delete on table public.nova_sync_state to authenticated, service_role;
 grant select, insert, update, delete on table public.nova_encrypted_vault to authenticated, service_role;
 
 drop policy if exists "Users read their own Nova sync state" on public.nova_sync_state;
@@ -85,9 +83,9 @@ create or replace function public.nova_upload_sync_bundle(
 )
 returns jsonb
 language plpgsql
-security definer
+security invoker
 set search_path = pg_catalog, public
-set row_security = off
+set row_security = on
 as $$
 declare
     v_user_id uuid := auth.uid();
