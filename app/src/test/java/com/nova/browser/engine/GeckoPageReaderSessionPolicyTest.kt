@@ -6,13 +6,13 @@ import org.junit.Test
 
 class GeckoPageReaderSessionPolicyTest {
     @Test
-    fun permitsEachRegisteredSessionWhenSeveralAreOpen() {
+    fun rejectsPageReadsWhenSeveralSessionsAreRegistered() {
         val first = Any()
         val second = Any()
         val registered = listOf(first, second)
 
-        assertTrue(GeckoPageReaderSessionPolicy.canRead(first, registered))
-        assertTrue(GeckoPageReaderSessionPolicy.canRead(second, registered))
+        assertFalse(GeckoPageReaderSessionPolicy.canRead(first, registered))
+        assertFalse(GeckoPageReaderSessionPolicy.canRead(second, registered))
     }
 
     @Test
@@ -23,6 +23,13 @@ class GeckoPageReaderSessionPolicyTest {
 
         assertTrue(GeckoPageReaderSessionPolicy.canBindPort(first, registered))
         assertTrue(GeckoPageReaderSessionPolicy.canBindPort(second, registered))
+    }
+
+    @Test
+    fun permitsReadingOnlyTheSingleRegisteredSession() {
+        val session = Any()
+        assertTrue(GeckoPageReaderSessionPolicy.canRead(session, listOf(session)))
+        assertFalse(GeckoPageReaderSessionPolicy.canRead(session, emptyList()))
     }
 
     @Test
