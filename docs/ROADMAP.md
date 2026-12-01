@@ -59,3 +59,5 @@ Nova provides 1VPN only as a browser-scoped HTTPS proxy for regular Cefrium tabs
 ## Batch C AI reliability update (2026-12-01)
 - AI provider requests now have an explicit Cancel control. Cancelling disconnects the active HTTP connection, prevents a cancelled response from being appended, and is triggered when clearing chat, closing the AI dialog, closing the tab, or destroying the activity.
 - Added unit tests for request cancellation and device-local privacy settings during cloud restore.
+
+- Engine construction no longer registers an engine as a side effect. The active-tab path publishes it only after the view is attached; the explicit engine handoff keeps its own rollback path.

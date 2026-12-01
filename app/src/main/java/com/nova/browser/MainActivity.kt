@@ -291,7 +291,7 @@ class MainActivity : ComponentActivity() {
         selectTab(active)
     }
 
-    private fun createEngine(tab: BrowserTab, load: Boolean, register: Boolean = true): BrowserEngine {
+    private fun createEngine(tab: BrowserTab, load: Boolean): BrowserEngine {
         val browserSettings = settings.read()
         // GeckoView does not expose a supported profile proxy API. Keep VPN/Tor routing on Cefrium.
         val networkPlan = BrowserNetworkRoutingPolicy.select(
@@ -302,7 +302,6 @@ class MainActivity : ComponentActivity() {
             EngineType.CEFRIUM -> CefriumBrowserEngine(this, route)
             EngineType.GECKO -> GeckoBrowserEngine(this, privateMode = tab.mode != TabMode.NORMAL, contextId = contextIdFor(tab.mode))
         }
-        if (register) engines[tab.id] = engine
         if (engine is CefriumBrowserEngine) {
             engine.onProxyFailure = { error -> runOnUiThread {
                 if (tab.id == tabManager.activeTabId && engines[tab.id] === engine) {
@@ -426,7 +425,7 @@ class MainActivity : ComponentActivity() {
         if (pendingPageSummaryRequest?.tabId != id) pendingPageSummaryRequest = null
         val existing = engines[id]
         val engine = existing ?: try {
-            createEngine(selected, load = true, register = false)
+            createEngine(selected, load = true)
         } catch (error: Throwable) {
             if (previousId != null && previousId != id) tabManager.select(previousId)
             status.text = "Nova · ${if (selected.mode == TabMode.GUEST) "Tor" else if (selected.mode == TabMode.NORMAL && settings.read().oneVpnEnabled) "1VPN" else "Browser"} route unavailable"
@@ -1039,7 +1038,7 @@ class MainActivity : ComponentActivity() {
         val replacementTab = active.copy(
             url = url, engine = EngineType.GECKO, engineOverride = true, isLoading = true, progress = 0
         )
-        val replacement = runCatching { createEngine(replacementTab, load = false, register = false) }
+        val replacement = runCatching { createEngine(replacementTab, load = false) }
             .getOrElse {
                 Toast.makeText(this, "Gecko could not be started. The original page engine was kept.", Toast.LENGTH_LONG).show()
                 return
