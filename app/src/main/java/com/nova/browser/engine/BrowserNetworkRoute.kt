@@ -1,5 +1,8 @@
 package com.nova.browser.engine
 
+import java.net.InetAddress
+import java.net.URI
+
 /** Network route is selected per browser profile, never at the Android device level. */
 enum class BrowserNetworkRoute {
     DIRECT,
@@ -19,6 +22,17 @@ data class BrowserNetworkPlan(
  * - Private tabs remain on their isolated GeckoView path.
  */
 object BrowserNetworkRoutingPolicy {
+    /** Protected proxy routes must never be used to reach services on the device itself. */
+    fun blocksLoopbackDestination(route: BrowserNetworkRoute, url: String): Boolean {
+        if (route == BrowserNetworkRoute.DIRECT) return false
+        val host = runCatching { URI(url).host }.getOrNull()
+            ?.trim('[', ']')?.trimEnd('.')?.lowercase() ?: return false
+        if (host == "localhost" || host.endsWith(".localhost")) return true
+        if (host.contains(':') || host.all { it.isDigit() || it == '.' }) {
+            return runCatching { InetAddress.getByName(host).isLoopbackAddress }.getOrDefault(false)
+        }
+        return false
+    }
     fun select(
         mode: TabMode,
         oneVpnEnabled: Boolean,

@@ -59,17 +59,17 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     var onCrashRecovered: (() -> Unit)? = null
 
     init {
+        GeckoPageReaderBridge.registerSession(session, pageReaderOwnerId)
         try {
             GeckoPageReaderBridge.ensureInstalled(runtime)
             configureSession(session)
             session.open(runtime)
             view.setSession(session)
-            GeckoPageReaderBridge.registerSession(session, pageReaderOwnerId)
         } catch (error: Throwable) {
+            GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
             GeckoPageReaderBridge.unregisterSession(session)
             runCatching { view.releaseSession() }
             runCatching { session.close() }
-            closed = true
             throw error
         }
     }
@@ -135,24 +135,29 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
                 // Tabs are owned by the app shell. Replace the visible session until a
                 // dedicated target=_blank tab flow is available.
-                val previousSession = this@GeckoBrowserEngine.session
                 val nextSession = GeckoSession(sessionSettings)
                 configureSession(nextSession)
-                return try {
+                return runCatching {
                     nextSession.open(runtime)
                     GeckoPageReaderBridge.registerSession(nextSession, pageReaderOwnerId)
+                    try {
+                        view.releaseSession()
+                        view.setSession(nextSession)
+                    } catch (error: Throwable) {
+                        runCatching { view.releaseSession() }
+                        runCatching { view.setSession(session) }
+                        GeckoPageReaderBridge.unregisterSession(nextSession)
+                        runCatching { nextSession.close() }
+                        throw error
+                    }
                     GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
-                    view.releaseSession()
-                    view.setSession(nextSession)
-                    previousSession.close()
+                    GeckoPageReaderBridge.unregisterSession(session)
                     this@GeckoBrowserEngine.session = nextSession
                     lastUrl = uri
-                    GeckoPageReaderBridge.unregisterSession(previousSession)
+                    runCatching { session.close() }
                     GeckoResult.fromValue(nextSession)
-                } catch (error: Throwable) {
+                }.getOrElse { error ->
                     GeckoPageReaderBridge.unregisterSession(nextSession)
-                    runCatching { view.releaseSession() }
-                    runCatching { view.setSession(previousSession) }
                     runCatching { nextSession.close() }
                     onPageError?.invoke(uri)
                     null
@@ -178,7 +183,6 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     }
 
     private fun recoverSession(target: GeckoSession) {
-        if (closed || target !== session) return
         runCatching {
             target.open(runtime)
             if (target === session) view.setSession(target)
@@ -237,16 +241,11 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
         if (closed) return
         mediaPlaying = false
         GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
+        GeckoPageReaderBridge.unregisterSession(session)
         runCatching { onMediaPlaybackChanged?.invoke(false) }
         // Always attempt to close the session even if detaching the view fails.
         runCatching { view.releaseSession() }
-        try {
-            session.close()
-            GeckoPageReaderBridge.unregisterSession(session)
-            closed = true
-        } catch (error: Throwable) {
-            runCatching { view.setSession(session) }
-            throw error
-        }
+        session.close()
+        closed = true
     }
 }

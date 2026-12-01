@@ -98,19 +98,33 @@ class BrowserSyncSnapshotCodec(context: Context) {
 
     fun importBrowserSnapshot(raw: String) = synchronized(BROWSER_STATE_LOCK) {
         validateBrowserSnapshot(raw)
-        val previousSnapshot = exportBrowserSnapshot()
+        val previous = exportBrowserSnapshot()
         try {
             applyBrowserSnapshot(raw)
         } catch (error: Throwable) {
-            // Repositories use separate preferences; restore the previous validated snapshot
-            // if any write fails so callers never observe a half-applied cloud import.
-            runCatching { applyBrowserSnapshot(previousSnapshot) }
+            runCatching { applyBrowserSnapshot(previous) }.onFailure(error::addSuppressed)
+            throw error
+        }
+    }
+
+    /** Restores browser state and the password vault as one rollback-protected operation. */
+    fun importSnapshots(browserRaw: String, vaultRaw: String) = synchronized(BROWSER_STATE_LOCK) {
+        check(vault.isUnlocked()) { "Unlock the password vault before restoring synced passwords" }
+        validateBrowserSnapshot(browserRaw)
+        validateVaultSnapshot(vaultRaw)
+        val previousBrowser = exportBrowserSnapshot()
+        val previousVault = exportVaultSnapshot()
+        try {
+            applyBrowserSnapshot(browserRaw)
+            importVaultSnapshot(vaultRaw)
+        } catch (error: Throwable) {
+            runCatching { applyBrowserSnapshot(previousBrowser) }.onFailure(error::addSuppressed)
+            runCatching { importVaultSnapshot(previousVault) }.onFailure(error::addSuppressed)
             throw error
         }
     }
 
     private fun applyBrowserSnapshot(raw: String) {
-        validateBrowserSnapshot(raw)
         val root = JSONObject(raw)
         require(root.getInt("version") == BROWSER_VERSION) { "Unsupported browser sync version" }
         val bookmarkItems = mutableListOf<Bookmark>()

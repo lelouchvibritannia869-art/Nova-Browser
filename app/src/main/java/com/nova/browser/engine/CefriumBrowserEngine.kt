@@ -1,4 +1,436 @@
-      """
+package com.nova.browser.engine
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.webkit.ValueCallback
+import com.cefrium.Cefrium
+import com.cefrium.CefriumBrowser
+import com.cefrium.CefriumDownloadClient
+import com.cefrium.CefriumResourceInterceptor
+import com.cefrium.CefriumContentRequest
+import com.cefrium.CefriumContentResponse
+import com.cefrium.CefriumNavigationClient
+import com.cefrium.CefriumSecureDnsMode
+import com.cefrium.CefriumProfile
+import com.nova.browser.engine.BrowserNetworkRoute
+import com.nova.browser.data.BrowserSettingsRepository
+import com.nova.browser.data.OfflineCapturedResource
+import com.nova.browser.data.OfflineSnapshotRecord
+import com.nova.browser.data.OfflineSnapshotPolicy
+import com.nova.browser.data.OfflineSnapshotRepository
+import java.io.File
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.net.URLConnection
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import org.json.JSONObject
+import org.json.JSONTokener
+import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
+import java.util.UUID
+
+private object CefriumProxyFailureRegistry {
+    private val callbacks = java.util.IdentityHashMap<CefriumBrowser, (Int, Boolean) -> Unit>()
+
+    fun register(browser: CefriumBrowser, callback: (Int, Boolean) -> Unit) {
+        synchronized(callbacks) { callbacks[browser] = callback }
+    }
+
+    fun unregister(browser: CefriumBrowser) {
+        synchronized(callbacks) { callbacks.remove(browser) }
+    }
+
+    fun dispatch(browser: CefriumBrowser, error: Int, mainFrame: Boolean) {
+        val callback = synchronized(callbacks) { callbacks[browser] }
+        callback?.invoke(error, mainFrame)
+    }
+}
+
+@Suppress("DEPRECATION")
+class CefriumBrowserEngine(
+    activity: Activity,
+    val networkRoute: BrowserNetworkRoute = BrowserNetworkRoute.DIRECT
+) : BrowserEngine {
+    private val browser: CefriumBrowser
+    private val profile: CefriumProfile
+    @Volatile private var activeVpnHost: String? = null
+    @Volatile private var activeVpnGeneration: Long = 0L
+    @Volatile private var protectedRouteFailed = false
+    private val vpnEngineId = UUID.randomUUID().toString()
+    var onProxyFailure: ((Int) -> Unit)? = null
+    private val browserContext = activity.applicationContext
+    override val view: View get() = browser.surfaceContainer
+    override val type: EngineType = EngineType.CEFRIUM
+    override var onPageStarted: ((String) -> Unit)? = null
+    override var onPageError: ((String?) -> Unit)? = null
+    override var onTitleChanged: ((String) -> Unit)? = null
+    var onExternalDownloadCompleted: ((String, String, String) -> Unit)? = null
+    var onDownloadFailed: ((String) -> Unit)? = null
+    var onMediaPlaybackChanged: ((Boolean) -> Unit)? = null
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val offlineSnapshots = OfflineSnapshotRepository(activity.applicationContext)
+    @Volatile private var dataSaverEnabled = false
+    @Volatile private var offlineSnapshotId: String? = null
+    @Volatile private var currentPageUrl = ""
+    private val currentPageBytes = AtomicLong(0L)
+    private val currentPageBlockedRequests = AtomicInteger(0)
+    private val resourceOwners = ConcurrentHashMap<String, String>()
+    @Volatile private var captureState: CaptureState? = null
+    var onPageDataUsageChanged: ((Long, Int) -> Unit)? = null
+    var onOfflineCaptureFinished: ((OfflineSnapshotRecord?, String?) -> Unit)? = null
+
+    private class CaptureState(initialUrl: String, val title: String) {
+        @Volatile var targetUrl: String = initialUrl
+        @Volatile var mainFrameSucceeded: Boolean = false
+        @Volatile var overflow: Boolean = false
+        val owners = ConcurrentHashMap<String, String>()
+        val buffers = ConcurrentHashMap<String, ByteArrayOutputStream>()
+        val resources = ConcurrentHashMap<String, OfflineCapturedResource>()
+        val failedResources = AtomicInteger(0)
+        val blockedResources = AtomicInteger(0)
+        val bufferedBytes = AtomicLong(0L)
+        @Volatile var lazyResourcesTriggered = false
+    }
+    private var active = false
+    private var inPictureInPicture = false
+    private var closed = false
+    @Volatile private var mediaPlaying = false
+    @Volatile private var safeGetNavigation = true
+    private val completedDownloadIds = ConcurrentHashMap.newKeySet<Int>()
+
+    private val mediaPoll = object : Runnable {
+        override fun run() {
+            if (closed || (!active && !inPictureInPicture)) return
+            runCatching {
+                browser.evaluateJavaScript(MEDIA_PLAYING_SCRIPT, ValueCallback { result ->
+                    val playing = result?.trim()?.trim('"') == "true"
+                    if (playing != mediaPlaying) {
+                        mediaPlaying = playing
+                        onMediaPlaybackChanged?.invoke(playing)
+                    }
+                    if (!closed && (active || inPictureInPicture)) handler.postDelayed(this, MEDIA_POLL_MS)
+                })
+            }.onFailure {
+                if (!closed && (active || inPictureInPicture)) handler.postDelayed(this, MEDIA_POLL_MS)
+            }
+        }
+    }
+
+    init {
+        val settings = BrowserSettingsRepository(activity).read()
+        dataSaverEnabled = settings.dataSaver && networkRoute != BrowserNetworkRoute.TOR
+        val dnsMode = when {
+            !settings.secureDnsEnabled -> CefriumSecureDnsMode.OFF
+            settings.secureDnsStrict -> CefriumSecureDnsMode.SECURE
+            else -> CefriumSecureDnsMode.AUTOMATIC
+        }
+        val dnsTemplate = if (settings.secureDnsEnabled && settings.secureDnsStrict) toDnsTemplate(settings.secureDnsUrl) else null
+        if (!Cefrium.setSecureDns(dnsMode, dnsTemplate)) {
+            android.util.Log.w(TAG, "Cefrium rejected the selected secure-DNS mode")
+        }
+
+        if (settings.trackingProtection) {
+            runCatching {
+                Cefrium.downloadAndLoadEasyList(activity.applicationContext)
+                Cefrium.loadYouTubeAdRules()
+            }.onFailure { android.util.Log.w(TAG, "Could not initialize Cefrium ad filters", it) }
+        }
+
+        // Guest uses a dedicated in-memory profile; proxy failure never falls back to direct.
+        browser = if (networkRoute == BrowserNetworkRoute.TOR) {
+            CefriumBrowser.createWithSurface(activity, true)
+        } else {
+            CefriumBrowser.createWithSurface(activity)
+        }
+        profile = browser.getProfile()
+        try {
+            configureNetworkRoute()
+        } catch (error: Throwable) {
+            CefriumProxyFailureRegistry.unregister(browser)
+            runCatching { OneVpnProxyProvider.clearActiveProfileHost(vpnEngineId, activeVpnGeneration) }
+            runCatching { if (!browser.isClosed()) browser.close() }
+            throw error
+        }
+        browser.setResourceInterceptor(object : CefriumResourceInterceptor {
+            override fun shouldBlockRequest(request: CefriumBrowser.ResourceRequest): Boolean {
+                if (networkRoute != BrowserNetworkRoute.DIRECT &&
+                    (protectedRouteFailed || BrowserNetworkRoutingPolicy.blocksLoopbackDestination(networkRoute, request.url))) return true
+                if (offlineSnapshotId != null) return false
+                val type = request.getType()
+                if (dataSaverEnabled && DataSaverPolicy.shouldBlock(type.name)) {
+                    currentPageBlockedRequests.incrementAndGet()
+                    return true
+                }
+                if (isHttpUrl(request.url)) {
+                    val requestUrl = request.url.substringBefore('#')
+                    val owner = if (request.isMainFrame) requestUrl else request.topLevelUrl.orEmpty().substringBefore('#')
+                    resourceOwners[requestUrl] = owner
+                    if (request.method.equals("GET", true)) {
+                        if (request.isMainFrame) captureState?.targetUrl = requestUrl
+                        captureState?.owners?.set(requestUrl, owner)
+                    }
+                }
+                return false
+            }
+
+            override fun onResponseData(url: String, chunk: ByteBuffer) {
+                val state = captureState ?: return
+                val normalizedUrl = url.substringBefore('#')
+                if (state.owners[normalizedUrl] != state.targetUrl || state.overflow) return
+                val source = chunk.asReadOnlyBuffer()
+                val size = source.remaining()
+                if (size <= 0) return
+                val total = state.bufferedBytes.addAndGet(size.toLong())
+                if (total > MAX_CAPTURE_BYTES) {
+                    state.overflow = true
+                    state.buffers.clear()
+                    state.resources.clear()
+                    return
+                }
+                val bytes = ByteArray(size)
+                source.get(bytes)
+                val output = state.buffers.computeIfAbsent(normalizedUrl) { ByteArrayOutputStream() }
+                synchronized(output) { output.write(bytes) }
+            }
+
+            override fun onResourceRedirect(oldUrl: String, newUrl: String) {
+                val state = captureState
+                if (state != null) {
+                    val oldOwner = state.owners.remove(oldUrl.substringBefore('#'))
+                    if (oldUrl.substringBefore('#') == state.targetUrl) state.targetUrl = newUrl.substringBefore('#')
+                    if (oldOwner != null) state.owners[newUrl.substringBefore('#')] =
+                        if (oldOwner == oldUrl.substringBefore('#')) newUrl.substringBefore('#') else oldOwner
+                }
+                resourceOwners.remove(oldUrl.substringBefore('#'))?.let { owner ->
+                    resourceOwners[newUrl.substringBefore('#')] =
+                        if (owner == oldUrl.substringBefore('#')) newUrl.substringBefore('#') else owner
+                }
+            }
+
+            override fun onResourceLoadComplete(url: String, statusCode: Int, receivedBytes: Long) {
+                val normalizedUrl = url.substringBefore('#')
+                val owner = resourceOwners.remove(normalizedUrl)
+                if (owner == currentPageUrl) {
+                    currentPageBytes.addAndGet(receivedBytes.coerceAtLeast(0L))
+                    handler.post { onPageDataUsageChanged?.invoke(currentPageBytes.get(), currentPageBlockedRequests.get()) }
+                }
+                val state = captureState ?: return
+                val captureOwner = state.owners.remove(normalizedUrl)
+                if (captureOwner != state.targetUrl) return
+                if (normalizedUrl == state.targetUrl) state.mainFrameSucceeded = OfflineSnapshotPolicy.isSuccessfulResourceStatus(statusCode)
+                if (!OfflineSnapshotPolicy.isSuccessfulResourceStatus(statusCode)) {
+                    state.failedResources.incrementAndGet()
+                    state.buffers.remove(normalizedUrl)
+                    return
+                }
+                val output = state.buffers.remove(normalizedUrl)
+                val body = output?.let { synchronized(it) { it.toByteArray() } } ?: ByteArray(0)
+                val mime = mimeTypeForUrl(normalizedUrl, normalizedUrl == state.targetUrl)
+                if (!state.resources.containsKey(normalizedUrl) && state.resources.size >= MAX_CAPTURE_RESOURCES) {
+                    state.overflow = true
+                    state.buffers.clear()
+                    state.resources.clear()
+                    return
+                }
+                state.resources[normalizedUrl] = OfflineCapturedResource(normalizedUrl, mime, statusCode, body)
+            }
+
+            override fun onRequestFiltered(url: String, method: String, blocked: Boolean) {
+                if (blocked) captureState?.blockedResources?.incrementAndGet()
+            }
+
+            override fun shouldInterceptRequest(request: CefriumContentRequest): CefriumContentResponse? {
+                val snapshotId = offlineSnapshotId ?: return null
+                if (!isHttpUrl(request.url)) return null
+                if (!request.method.equals("GET", true) && !request.method.equals("HEAD", true)) {
+                    return CefriumContentResponse("text/plain", ByteArrayInputStream("Offline pages only support GET and HEAD requests".toByteArray()))
+                        .setStatus(405, "Method Not Allowed")
+                }
+                val stored = offlineSnapshots.openResource(snapshotId, request.url)
+                    ?: return CefriumContentResponse("text/plain", ByteArrayInputStream("This resource was not saved for offline use".toByteArray()))
+                        .setStatus(504, "Gateway Timeout")
+                val responseBody = if (OfflineSnapshotPolicy.shouldReturnResponseBody(request.method)) {
+                    stored.body
+                } else {
+                    runCatching { stored.body.close() }
+                    ByteArrayInputStream(ByteArray(0))
+                }
+                return CefriumContentResponse(stored.mimeType, responseBody)
+                    .setStatus(stored.statusCode, if (OfflineSnapshotPolicy.isSuccessfulResourceStatus(stored.statusCode)) "OK" else "Saved Response")
+                    .setContentLength(stored.contentLength)
+                    .also { if (stored.mimeType.startsWith("text/") || stored.mimeType.contains("javascript")) it.setCharset("utf-8") }
+            }
+        })
+        browser.setAdBlockEnabled(settings.trackingProtection)
+        browser.setJavaScriptEnabled(true)
+        browser.setMediaSessionEnabled(true)
+        installPrivacySignals(settings.globalPrivacyControl, settings.fingerprintingProtection)
+
+        browser.setNavigationClient(object : CefriumNavigationClient {
+            override fun onHttpAuthRequest(
+                browser: CefriumBrowser,
+                host: String,
+                realm: String,
+                port: Int,
+                isProxy: Boolean,
+                callback: CefriumBrowser.HttpAuthCallback
+            ) {
+                if (networkRoute == BrowserNetworkRoute.ONE_VPN && isProxy && OneVpnProxyProvider.isKnownHost(host)) {
+                    callback.proceed(OneVpnProxyProvider.USERNAME, OneVpnProxyProvider.PASSWORD)
+                } else callback.cancel()
+            }
+            override fun onBeforeNavigate(browser: CefriumBrowser, request: com.cefrium.CefriumNavigationRequest): Boolean {
+                if (networkRoute != BrowserNetworkRoute.DIRECT &&
+                    (protectedRouteFailed || BrowserNetworkRoutingPolicy.blocksLoopbackDestination(networkRoute, request.url))) return true
+                safeGetNavigation = SafeEngineHandoffPolicy.nextIsSafe(
+                    safeGetNavigation, request.method, request.isForMainFrame, request.isRedirect
+                )
+                val capture = captureState
+                if (capture != null && request.isForMainFrame && !request.isRedirect &&
+                    request.url.substringBefore('#') != capture.targetUrl) {
+                    captureState = null
+                    handler.removeCallbacks(finishCaptureRunnable)
+                    handler.post { onOfflineCaptureFinished?.invoke(null, "Offline save cancelled because the page navigated") }
+                }
+                return false
+            }
+            override fun onUrlChanged(browser: CefriumBrowser, url: String) {
+                    if (url.isNotBlank()) onPageStarted?.invoke(url)
+            }
+            override fun onLoadStart(browser: CefriumBrowser, url: String) {
+                if (url.isNotBlank()) {
+                    currentPageUrl = url.substringBefore('#')
+                    resourceOwners.clear()
+                    currentPageBytes.set(0L)
+                    currentPageBlockedRequests.set(0)
+                    captureState?.let { if (isHttpUrl(url)) it.targetUrl = url.substringBefore('#') }
+                    onPageStarted?.invoke(url)
+                }
+            }
+            override fun onLoadError(browser: CefriumBrowser, error: com.cefrium.CefriumLoadError) {
+                captureState?.mainFrameSucceeded = false
+                onPageError?.invoke(browser.url)
+                scheduleCaptureFinish()
+            }
+            override fun onLoadingStateChanged(browser: CefriumBrowser, loading: Boolean, canGoBack: Boolean, canGoForward: Boolean) {
+                if (!loading) {
+                    scheduleCaptureFinish()
+                    val bytes = currentPageBytes.get()
+                    val blocked = currentPageBlockedRequests.get()
+                    onPageDataUsageChanged?.invoke(bytes, blocked)
+                }
+            }
+        })
+
+        browser.setOnTitleChangedListener { title ->
+            if (!title.isNullOrBlank()) onTitleChanged?.invoke(title)
+        }
+
+        browser.setDownloadClient(object : CefriumDownloadClient {
+            override fun onBeforeDownload(
+                browser: CefriumBrowser,
+                item: CefriumBrowser.DownloadItem,
+                callback: CefriumBrowser.BeforeDownloadCallback
+            ) {
+                if (networkRoute == BrowserNetworkRoute.TOR) {
+                    callback.cancel()
+                    return
+                }
+                val base = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: activity.filesDir
+                val directory = File(base, "Nova").apply { mkdirs() }
+                val suggested = item.suggestedName.orEmpty().ifBlank { "nova-download" }
+                val safeName = suggested.replace(Regex("[^A-Za-z0-9._-]"), "_").take(110).ifBlank { "nova-download" }
+                callback.allow(File(directory, "${System.currentTimeMillis()}_$safeName").absolutePath)
+            }
+            override fun onDownloadUpdated(browser: CefriumBrowser, item: CefriumBrowser.DownloadItem) {
+                if (item.isComplete && completedDownloadIds.add(item.id)) {
+                    val path = item.fullPath
+                    if (!path.isNullOrBlank()) onExternalDownloadCompleted?.invoke(item.url.orEmpty(), item.suggestedName.orEmpty(), path)
+                    else onDownloadFailed?.invoke(item.url.orEmpty())
+                } else if (item.isInterrupted || item.isCanceled) onDownloadFailed?.invoke(item.url.orEmpty())
+            }
+        })
+        registerProxyFailureCallback()
+    }
+
+    private fun registerProxyFailureCallback() {
+        if (networkRoute != BrowserNetworkRoute.DIRECT) {
+            CefriumProxyFailureRegistry.register(browser) { error, mainFrame ->
+                protectedRouteFailed = true
+                if (mainFrame) handler.post { if (!closed) onProxyFailure?.invoke(error) }
+            }
+        }
+    }
+
+    private fun configureNetworkRoute() {
+        profile.setProxyErrorListener { failedBrowser, _, error, mainFrame ->
+            CefriumProxyFailureRegistry.dispatch(failedBrowser, error, mainFrame)
+        }
+        when (networkRoute) {
+            BrowserNetworkRoute.DIRECT -> {
+                profile.clearProxy()
+                OneVpnProxyProvider.clearActiveProfileHost(vpnEngineId)
+                profile.setWebRtcIpHandlingPolicy(CefriumProfile.WEBRTC_DEFAULT)
+            }
+            BrowserNetworkRoute.ONE_VPN -> {
+                activeVpnHost = OneVpnProxyProvider.initialHost()
+                check(profile.setProxy("https://${activeVpnHost}:443")) {
+                    "Cefrium rejected the 1VPN HTTPS proxy; browsing was stopped to prevent a direct connection"
+                }
+                check(profile.setWebRtcIpHandlingPolicy(CefriumProfile.WEBRTC_DISABLE_NON_PROXIED_UDP)) {
+                    "Cefrium could not disable WebRTC paths that bypass the 1VPN proxy"
+                }
+                activeVpnGeneration = OneVpnProxyProvider.setActiveProfileHost(vpnEngineId, activeVpnHost)
+                OneVpnProxyProvider.refreshHosts { host ->
+                    android.os.Handler(Looper.getMainLooper()).post {
+                        if (!closed && host != activeVpnHost) {
+                            val previousHost = activeVpnHost
+                            val nextGeneration = OneVpnProxyProvider.updateActiveProfileHost(
+                                vpnEngineId, previousHost, host, activeVpnGeneration
+                            ) {
+                                val applied = profile.setProxy("https://$host:443")
+                                if (applied) protectedRouteFailed = false
+                                applied
+                            }
+                            if (nextGeneration != null) {
+                                activeVpnHost = host
+                                activeVpnGeneration = nextGeneration
+                            }
+                        }
+                    }
+                }
+            }
+            BrowserNetworkRoute.TOR -> {
+                check(profile.setProxy("socks5://${TorProxyAvailability.SOCKS_HOST}:${TorProxyAvailability.SOCKS_PORT}")) {
+                    "Cefrium rejected the Orbot SOCKS proxy; Guest mode browsing was stopped"
+                }
+                check(profile.setWebRtcIpHandlingPolicy(CefriumProfile.WEBRTC_DISABLE_NON_PROXIED_UDP)) {
+                    "Cefrium could not disable WebRTC paths that bypass Tor"
+                }
+            }
+        }
+    }
+
+    private fun installPrivacySignals(gpc: Boolean, fingerprinting: Boolean) {
+        if (gpc) browser.addDocumentStartJavaScript(
+            """
+            (() => {
+              try {
+                Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', { configurable: true, get: () => true });
+                Object.defineProperty(Navigator.prototype, 'doNotTrack', { configurable: true, get: () => '1' });
+              } catch (_) {}
+            })();
+            """.trimIndent(), setOf("*")
+        )
+        if (fingerprinting) browser.addDocumentStartJavaScript(
+            """
             (() => {
               const define = (name, value) => {
                 try { Object.defineProperty(Navigator.prototype, name, { configurable: true, get: () => value }); } catch (_) {}
@@ -66,8 +498,13 @@
     fun pageDataUsage(): Pair<Long, Int> = currentPageBytes.get() to currentPageBlockedRequests.get()
 
     private fun scheduleCaptureFinish() {
-        if (captureState != null) {
-            handler.removeCallbacks(finishCaptureRunnable)
+        val state = captureState ?: return
+        handler.removeCallbacks(finishCaptureRunnable)
+        if (!state.lazyResourcesTriggered && state.mainFrameSucceeded) {
+            state.lazyResourcesTriggered = true
+            runCatching { browser.evaluateJavaScript(OFFLINE_LAZY_RESOURCE_SCRIPT, ValueCallback { }) }
+            handler.postDelayed(finishCaptureRunnable, CAPTURE_LAZY_SETTLE_MS)
+        } else {
             handler.postDelayed(finishCaptureRunnable, CAPTURE_SETTLE_MS)
         }
     }
@@ -177,14 +614,17 @@
         handler.removeCallbacksAndMessages(null)
         mediaPlaying = false
         runCatching { onMediaPlaybackChanged?.invoke(false) }
-        // Keep the proxy owner and error callback registered if native close fails;
-        // MainActivity keeps the tab alive and may retry closing it.
-        if (!browser.isClosed()) browser.close()
         if (networkRoute == BrowserNetworkRoute.ONE_VPN) {
             OneVpnProxyProvider.clearActiveProfileHost(vpnEngineId, activeVpnGeneration)
         }
-        if (networkRoute != BrowserNetworkRoute.DIRECT) unregisterProxyErrorCallback()
-        closed = true
+        CefriumProxyFailureRegistry.unregister(browser)
+        try {
+            if (!browser.isClosed()) browser.close()
+            closed = true
+        } catch (error: Throwable) {
+            registerProxyFailureCallback()
+            throw error
+        }
     }
 
     private fun mimeTypeForUrl(url: String, isMainFrame: Boolean): String {
@@ -206,12 +646,6 @@
         }
     }
 
-    private fun isLoopbackUrl(value: String): Boolean = runCatching {
-        val host = URI(value).host?.lowercase(java.util.Locale.ROOT)?.removePrefix("[")?.removeSuffix("]") ?: return@runCatching false
-        host == "localhost" || host.endsWith(".localhost") || host == "::1" || host == "0.0.0.0" ||
-            host.split('.').let { parts -> parts.size == 4 && parts[0] == "127" && parts.all { part -> part.toIntOrNull()?.let { it in 0..255 } == true } }
-    }.getOrDefault(false)
-
     private fun isHttpUrl(value: String): Boolean = runCatching {
         URI(value).let { it.scheme?.lowercase(java.util.Locale.ROOT) in setOf("http", "https") && !it.host.isNullOrBlank() }
     }.getOrDefault(false)
@@ -225,17 +659,32 @@
         }
     }
 
-    private class ProxyErrorDispatcher {
-        val callbacks = WeakHashMap<CefriumBrowser, (Int) -> Unit>()
-        var installed = false
-    }
-
     private companion object {
-        val PROXY_ERROR_LOCK = Any()
-        val proxyErrorDispatchers = WeakHashMap<CefriumProfile, ProxyErrorDispatcher>()
         const val TAG = "NovaCefrium"
         const val MEDIA_POLL_MS = 900L
         const val CAPTURE_SETTLE_MS = 1_500L
+        const val CAPTURE_LAZY_SETTLE_MS = 5_000L
+        val OFFLINE_LAZY_RESOURCE_SCRIPT = """
+            (() => {
+              try {
+                const root = document.scrollingElement || document.documentElement;
+                document.querySelectorAll('img[loading="lazy"],iframe[loading="lazy"]').forEach(node => { node.loading = 'eager'; });
+                const oldX = window.scrollX, oldY = window.scrollY;
+                const maxY = Math.max(root ? root.scrollHeight : 0, document.body ? document.body.scrollHeight : 0);
+                const step = Math.max(320, window.innerHeight || 600);
+                let y = 0, count = 0;
+                const tick = () => {
+                  window.scrollTo(oldX, y);
+                  y += step;
+                  count += 1;
+                  if (y <= maxY && count < 24) window.setTimeout(tick, 140);
+                  else window.setTimeout(() => window.scrollTo(oldX, oldY), 180);
+                };
+                tick();
+                return true;
+              } catch (_) { return false; }
+            })();
+        """.trimIndent()
         const val MAX_CAPTURE_BYTES = 24L * 1024L * 1024L
         const val MAX_CAPTURE_RESOURCES = 512
         const val MEDIA_PLAYING_SCRIPT =

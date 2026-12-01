@@ -27,9 +27,8 @@ class AutomaticBrowserSyncWorker(context: Context, params: WorkerParameters) : W
         val startingSession = try { auth.refreshSession() } catch (_: Exception) { return Result.retry() }
             ?: return Result.success()
         val startingUserId = startingSession.userId
-        val syncState = applicationContext.getSharedPreferences("nova_browser_sync_state", Context.MODE_PRIVATE)
-        val baselineKey = "last_cloud_browser_snapshot_$startingUserId"
         val passphrase = credentials.load() ?: return Result.failure()
+        val deletionJournal = BrowserSyncDeletionJournal(applicationContext, startingUserId)
         fun canContinue(): Boolean = !isStopped && credentials.isAutoSyncEnabled() &&
             auth.currentSession()?.userId == startingUserId
         return try {
@@ -41,34 +40,36 @@ class AutomaticBrowserSyncWorker(context: Context, params: WorkerParameters) : W
             if (remote == null) {
                 val latestLocal = synchronized(BROWSER_STATE_LOCK) {
                     if (!canContinue()) return Result.success()
-                    BrowserSyncMergePolicy.recordLocalDeletions(syncState.getString(baselineKey, null), codec.exportBrowserSnapshot())
+                    codec.exportBrowserSnapshot()
                 }
-                codec.validateBrowserSnapshot(latestLocal)
                 val initial = RecoverableSyncCrypto.encrypt(latestLocal, EMPTY_VAULT_SNAPSHOT, passphrase)
                 if (!canContinue()) return Result.success()
                 sync.upload(initial, null, startingUserId)
-                check(syncState.edit().putString(baselineKey, latestLocal).commit())
+                deletionJournal.acknowledge(latestLocal)
             } else {
                 val remoteBrowser = RecoverableSyncCrypto.decryptBrowser(remote.bundle, passphrase)
                 codec.validateBrowserSnapshot(remoteBrowser)
                 // Re-read after network I/O so edits made while downloading are included.
-                val baseline = syncState.getString(baselineKey, null)
                 val latestLocal = synchronized(BROWSER_STATE_LOCK) {
                     if (!canContinue()) return Result.success()
-                    BrowserSyncMergePolicy.recordLocalDeletions(baseline, codec.exportBrowserSnapshot())
+                    codec.exportBrowserSnapshot()
                 }
-                val merged = BrowserSyncMergePolicy.merge(latestLocal, remoteBrowser)
+                val deletionMarkers = deletionJournal.deletedSinceAcknowledged(latestLocal)
+                val merged = BrowserSyncMergePolicy.applyDeletionMarkers(
+                    BrowserSyncMergePolicy.merge(latestLocal, remoteBrowser), deletionMarkers
+                )
                 codec.validateBrowserSnapshot(merged)
-                if (merged != remoteBrowser) {
+                val acknowledgedRemote = if (merged != remoteBrowser) {
                     val updated = RecoverableSyncCrypto.replaceBrowser(remote.bundle, merged, passphrase)
                     if (!canContinue()) return Result.success()
                     sync.upload(updated, remote.updatedAt, startingUserId)
-                }
+                    merged
+                } else remoteBrowser
                 // All user edits and account/disable changes share this lock. Merge one
                 // final time inside it so no edit can be overwritten between export/apply.
                 val applied = synchronized(BROWSER_STATE_LOCK) {
                     if (!canContinue()) false else {
-                        val currentLocal = BrowserSyncMergePolicy.recordLocalDeletions(baseline, codec.exportBrowserSnapshot())
+                        val currentLocal = codec.exportBrowserSnapshot()
                         val mergedWithLatest = BrowserSyncMergePolicy.merge(currentLocal, merged)
                         val finalMerged = BrowserSyncMergePolicy.preserveLocalDeletions(
                             baseLocalJson = latestLocal,
@@ -77,15 +78,14 @@ class AutomaticBrowserSyncWorker(context: Context, params: WorkerParameters) : W
                         )
                         codec.validateBrowserSnapshot(finalMerged)
                         codec.importBrowserSnapshot(finalMerged)
+                        // Acknowledge only the state confirmed in the cloud. Deletions made
+                        // while upload was in flight remain detectable on the next pass.
+                        deletionJournal.acknowledge(acknowledgedRemote)
                         applicationContext.sendBroadcast(Intent(BrowserSyncSignals.ACTION_BROWSER_SYNC_APPLIED).setPackage(applicationContext.packageName))
                         true
                     }
                 }
                 if (!applied) return Result.success()
-                // Keep the snapshot known to be on the server as the baseline. If a local
-                // deletion happened during upload, the next pass sees it against this baseline
-                // and publishes a durable tombstone rather than resurrecting the remote item.
-                check(syncState.edit().putString(baselineKey, merged).commit())
             }
             Result.success()
         } catch (_: SupabaseSyncRepository.AccountChangedException) {
