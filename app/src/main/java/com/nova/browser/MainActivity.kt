@@ -2052,8 +2052,32 @@ class MainActivity : ComponentActivity() {
                 setTextColor(secondaryText)
                 setPadding(dp(2), dp(4), 0, dp(6))
             })
+            val themedAdapter = object : ArrayAdapter<String>(
+                this@MainActivity, android.R.layout.simple_spinner_item, entries
+            ) {
+                init { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+
+                override fun getView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup): android.view.View {
+                    return (super.getView(position, convertView, parent) as TextView).apply {
+                        setTextColor(primaryText)
+                        textSize = 14f
+                        gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
+                        setPadding(dp(8), dp(8), dp(8), dp(8))
+                    }
+                }
+
+                override fun getDropDownView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup): android.view.View {
+                    return (super.getDropDownView(position, convertView, parent) as TextView).apply {
+                        setTextColor(primaryText)
+                        textSize = 14f
+                        gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                        setBackgroundColor(surface)
+                    }
+                }
+            }
             val spinner = Spinner(this).apply {
-                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, entries)
+                adapter = themedAdapter
                 setSelection(selected.coerceIn(0, (entries.size - 1).coerceAtLeast(0)))
                 backgroundTintList = android.content.res.ColorStateList.valueOf(accent)
             }
@@ -2138,8 +2162,18 @@ class MainActivity : ComponentActivity() {
             })
         }
 
+        val dialogTitle = TextView(this).apply {
+            text = "Nova settings"
+            textSize = 20f
+            includeFontPadding = false
+            gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(primaryText)
+            setPadding(dp(24), dp(20), dp(24), dp(12))
+            setBackgroundColor(surface)
+        }
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Nova settings")
+            .setCustomTitle(dialogTitle)
             .setView(scroll)
             .setPositiveButton("Save", null)
             .setNegativeButton("Cancel", null)
@@ -2188,6 +2222,7 @@ class MainActivity : ComponentActivity() {
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(secondaryText)
         }
         dialog.show()
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(surface))
     }
 
     private fun restartLiveSessionsForPrivacyChange(rollbackSettings: () -> Unit): Boolean {
