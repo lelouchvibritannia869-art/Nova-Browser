@@ -2133,16 +2133,36 @@ class MainActivity : ComponentActivity() {
         var fingerprintingProtection = CheckBox(this)
         var secureDns = CheckBox(this)
         var strictDns = CheckBox(this)
-        val resolver = field("DNS-over-HTTPS resolver", current.secureDnsUrl, "https://cloudflare-dns.com/dns-query", true)
+        val dnsProviders = listOf(
+            "Cloudflare" to "https://cloudflare-dns.com/dns-query",
+            "Google Public DNS" to "https://dns.google/dns-query",
+            "Quad9" to "https://dns.quad9.net/dns-query",
+            "AdGuard DNS" to "https://dns.adguard-dns.com/dns-query",
+            "Mullvad DNS" to "https://dns.mullvad.net/dns-query",
+            "Control D" to "https://freedns.controld.com/p0"
+        )
+        val customDnsIndex = dnsProviders.size
+        val selectedDnsIndex = dnsProviders.indexOfFirst { it.second == current.secureDnsUrl }
+            .let { if (it >= 0) it else customDnsIndex }
+        val dnsProvider = selector("DNS provider", dnsProviders.map { it.first } + "Custom", selectedDnsIndex)
+        val resolver = field("Custom DNS URL", if (selectedDnsIndex == customDnsIndex) current.secureDnsUrl else "", "https://example.com/dns-query", true)
+        (resolver.tag as? LinearLayout)?.visibility = if (selectedDnsIndex == customDnsIndex) View.VISIBLE else View.GONE
+        dnsProvider.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                (resolver.tag as? LinearLayout)?.visibility = if (position == customDnsIndex) View.VISIBLE else View.GONE
+            }
+        }
         section("Privacy & protection", "Protection is applied by the browser engine where supported.") {
             trackingProtection = toggle(this, "Block ads and trackers", "Uses GeckoView protection and Cefrium filter lists.", current.trackingProtection)
             globalPrivacyControl = toggle(this, "Send Global Privacy Control", "Exposes the preference to supported page scripts; a Sec-GPC request header is not added to every request.", current.globalPrivacyControl)
             fingerprintingProtection = toggle(this, "Reduce fingerprinting", "Best-effort reduction of common JavaScript fingerprinting signals in Cefrium.", current.fingerprintingProtection)
             secureDns = toggle(this, "Use Secure DNS", "Resolve DNS through an encrypted HTTPS resolver.", current.secureDnsEnabled)
             strictDns = toggle(this, "Strict DNS mode", "Do not fall back to the system resolver if the custom resolver fails.", current.secureDnsStrict)
+            addSelector(this, dnsProvider)
             addField(this, resolver)
             addView(TextView(this).apply {
-                text = "Strict mode is fail-closed. Enter a valid HTTPS resolver URL even when Secure DNS is currently switched off."
+                text = "Choose a provider or select Custom to enter your own HTTPS DNS resolver. Strict mode will not fall back to your system DNS if the selected resolver fails."
                 textSize = 11f
                 includeFontPadding = false
                 gravity = android.view.Gravity.START
@@ -2182,12 +2202,17 @@ class MainActivity : ComponentActivity() {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
                 setTextColor(primaryText)
                 setOnClickListener {
-                    val dnsUrl = resolver.text.toString().trim()
+                    val selectedDnsIndex = dnsProvider.selectedItemPosition
+                    val dnsUrl = if (selectedDnsIndex in dnsProviders.indices) {
+                        dnsProviders[selectedDnsIndex].second
+                    } else {
+                        resolver.text.toString().trim()
+                    }
                     val validDns = runCatching {
                         URI(dnsUrl).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null }
                     }.getOrDefault(false)
                     if (!validDns) {
-                        resolver.error = "Enter a valid HTTPS resolver URL"
+                        resolver.error = "Enter a valid HTTPS DNS resolver URL"
                         resolver.requestFocus()
                         return@setOnClickListener
                     }
