@@ -10,7 +10,7 @@ class BrowserNetworkRoutingPolicyTest {
         val normal = BrowserNetworkRoutingPolicy.select(TabMode.NORMAL, oneVpnEnabled = false)
         val private = BrowserNetworkRoutingPolicy.select(TabMode.PRIVATE, oneVpnEnabled = true, engineOverride = EngineType.CEFRIUM)
 
-        assertEquals(BrowserNetworkPlan(EngineType.CEFRIUM, BrowserNetworkRoute.TOR), guest)
+        assertEquals(BrowserNetworkPlan(EngineType.GECKO, BrowserNetworkRoute.TOR), guest)
         assertEquals(BrowserNetworkRoute.DIRECT, normal.route)
         assertEquals(BrowserNetworkPlan(EngineType.GECKO, BrowserNetworkRoute.DIRECT), private)
     }
@@ -25,9 +25,9 @@ class BrowserNetworkRoutingPolicyTest {
     }
 
     @Test
-    fun manualEngineOverrideStillWorksWhenVpnIsOff() {
+    fun regularTabsStayOnCefriumWhenVpnIsOff() {
         val normal = BrowserNetworkRoutingPolicy.select(TabMode.NORMAL, oneVpnEnabled = false, engineOverride = EngineType.GECKO)
-        assertEquals(BrowserNetworkPlan(EngineType.GECKO, BrowserNetworkRoute.DIRECT), normal)
+        assertEquals(BrowserNetworkPlan(EngineType.CEFRIUM, BrowserNetworkRoute.DIRECT), normal)
     }
     @Test
     fun ephemeralEnginesAreNotEvictedWhileTheirTabsRemainOpen() {

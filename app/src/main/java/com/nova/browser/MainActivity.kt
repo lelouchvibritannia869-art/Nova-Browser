@@ -538,7 +538,10 @@ class MainActivity : ComponentActivity() {
         if (activeId != null && currentUrl.isNotBlank()) {
             tabManager.update(activeId) { it.copy(url = currentUrl) }
         }
-        for ((id, engine) in engines.entries.toList()) {
+        // Close background engines first and the active Cefrium engine last.
+        // If any background engine refuses teardown, the current tab is still usable.
+        val teardownOrder = engines.entries.toList().sortedBy { if (it.key == activeId) 1 else 0 }
+        for ((id, engine) in teardownOrder) {
             runCatching { engine.setActive(false) }
             val closed = runCatching {
                 if (engine.view.parent is ViewGroup) (engine.view.parent as ViewGroup).removeView(engine.view)
