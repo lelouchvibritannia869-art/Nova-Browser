@@ -79,7 +79,6 @@ import com.nova.browser.engine.CefriumBrowserEngine
 import com.nova.browser.engine.BrowserNetworkRoute
 import com.nova.browser.engine.BrowserNetworkRoutingPolicy
 import com.nova.browser.engine.BrowserEngineEvictionPolicy
-import com.nova.browser.engine.TorProxyAvailability
 import com.nova.browser.engine.EngineSelectionPolicy
 import com.nova.browser.engine.EngineType
 import com.nova.browser.engine.EphemeralContextRegistry
@@ -144,11 +143,10 @@ class MainActivity : ComponentActivity() {
     private val aiImageExecutor = Executors.newSingleThreadExecutor()
     private val newsExecutor = Executors.newSingleThreadExecutor()
     @Volatile private var activeAiImageRequest: AiRequestCancellation? = null
-    private val torProbeExecutor = Executors.newSingleThreadExecutor()
-    private val torProbeInFlight = AtomicBoolean(false)
     private var ephemeralMemoryWarningShown = false
     private fun aiGeneration(tabId: String): Long = AiConversationGenerationRegistry.generation(tabId)
     private var memoryPressure = false
+    private var isolatedModeLaunched = false
     private var desktopMode = false
     private var activeWorkspace = "Default"
     private var currentUrl = NOVA_HOME_URL
@@ -299,13 +297,16 @@ class MainActivity : ComponentActivity() {
     private fun createEngine(tab: BrowserTab, load: Boolean): BrowserEngine {
         val browserSettings = settings.read()
         // GeckoView does not expose a supported profile proxy API. Keep VPN/Tor routing on Cefrium.
+        require(tab.mode == TabMode.NORMAL) {
+            "Private and Guest Gecko sessions must run in the isolated Gecko process."
+        }
         val networkPlan = BrowserNetworkRoutingPolicy.select(
             tab.mode, browserSettings.oneVpnEnabled, if (tab.engineOverride) tab.engine else null
         )
         val route = networkPlan.route
         val engine: BrowserEngine = when (networkPlan.engine) {
             EngineType.CEFRIUM -> CefriumBrowserEngine(this, route)
-            EngineType.GECKO -> GeckoBrowserEngine(this, privateMode = tab.mode != TabMode.NORMAL, contextId = contextIdFor(tab.mode))
+            EngineType.GECKO -> error("GeckoView is hosted only in Nova's isolated browser process.")
         }
         if (engine is CefriumBrowserEngine) {
             engine.onProxyFailure = { error -> runOnUiThread {
@@ -527,38 +528,54 @@ class MainActivity : ComponentActivity() {
         }.isSuccess
     }
 
-    private fun createTab(mode: TabMode = TabMode.NORMAL, url: String = settings.read().homePage) {
-        if (mode == TabMode.GUEST) {
-            if (!torProbeInFlight.compareAndSet(false, true)) {
-                Toast.makeText(this, "Checking Tor connection…", Toast.LENGTH_SHORT).show()
+    /**
+     * Private and Guest run in a dedicated Gecko process. Close main-process
+     * native engines first so low-RAM phones never keep both engines live.
+     */
+    private fun launchIsolatedMode(mode: TabMode, url: String) {
+        require(mode == TabMode.PRIVATE || mode == TabMode.GUEST)
+        val activeId = tabManager.activeTabId
+        if (activeId != null && currentUrl.isNotBlank()) {
+            tabManager.update(activeId) { it.copy(url = currentUrl) }
+        }
+        for ((id, engine) in engines.entries.toList()) {
+            runCatching { engine.setActive(false) }
+            val closed = runCatching {
+                if (engine.view.parent is ViewGroup) (engine.view.parent as ViewGroup).removeView(engine.view)
+                engine.close()
+            }
+            if (closed.isFailure) {
+                if (id == activeId) runCatching {
+                    engine.setActive(true)
+                    browserContainer.removeAllViews()
+                    browserContainer.addView(engine.view, FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                    ))
+                    browser = engine
+                }
+                Toast.makeText(this, "Nova could not close the current engine safely. Private/Guest mode was not started.", Toast.LENGTH_LONG).show()
                 return
             }
-            TorProxyAvailability.checkAsync(torProbeExecutor, mainExecutor, probe = { TorProxyAvailability.isReady(applicationContext) }) { ready ->
-                torProbeInFlight.set(false)
-                if (isFinishing || isDestroyed) return@checkAsync
-                if (ready) createTabInternal(mode, url) else showTorNotConnectedDialog()
-            }
+            engines.remove(id, engine)
+        }
+        browserContainer.removeAllViews()
+        isolatedModeLaunched = true
+        val launch = Intent(this, IsolatedGeckoActivity::class.java)
+            .putExtra(IsolatedGeckoActivity.EXTRA_MODE, mode.name)
+            .putExtra(IsolatedGeckoActivity.EXTRA_INITIAL_URL, url)
+        runCatching { startActivity(launch) }.onFailure { error ->
+            isolatedModeLaunched = false
+            activeId?.let { selectTab(it) }
+            Toast.makeText(this, error.message ?: "Nova could not open the isolated browser mode.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun createTab(mode: TabMode = TabMode.NORMAL, url: String = settings.read().homePage) {
+        if (mode == TabMode.PRIVATE || mode == TabMode.GUEST) {
+            launchIsolatedMode(mode, url)
             return
         }
         createTabInternal(mode, url)
-    }
-
-    private fun showTorNotConnectedDialog() {
-        val orbotPackage = TorProxyAvailability.ORBOT_PACKAGE
-        val launchOrbot = packageManager.getLaunchIntentForPackage(orbotPackage)
-        AlertDialog.Builder(this)
-            .setTitle("Tor is not connected")
-            .setMessage(if (launchOrbot != null) {
-                "Guest mode is Tor-only. Start Orbot and wait until it reports Connected, then open Guest mode again."
-            } else {
-                "Guest mode is Tor-only and requires Orbot. Install Orbot, connect it, then open Guest mode again."
-            })
-            .setPositiveButton(if (launchOrbot != null) "Open Orbot" else "Install Orbot") { _, _ ->
-                if (launchOrbot != null) runCatching { startActivity(launchOrbot) }
-                else runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$orbotPackage"))) }
-                    .onFailure { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$orbotPackage"))) }
-            }
-            .setNegativeButton("Cancel", null).show()
     }
 
     private fun createTabInternal(mode: TabMode, url: String) {
@@ -2307,23 +2324,29 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         persistTabs()
-        if (::browser.isInitialized) {
-            browser.setActive(false)
-            browser.onHostPause()
+        tabManager.activeTabId?.let { engines[it] }?.let { activeEngine ->
+            activeEngine.setActive(false)
+            activeEngine.onHostPause()
         }
         super.onPause()
     }
     override fun onStop() {
-        if (::browser.isInitialized) browser.onHostStop()
+        tabManager.activeTabId?.let { engines[it] }?.onHostStop()
         super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
         memoryPressure = false
-        if (::browser.isInitialized) {
-            browser.setActive(true)
-            browser.onHostResume()
+        if (isolatedModeLaunched) {
+            isolatedModeLaunched = false
+            tabManager.activeTabId?.let { selectTab(it) }
+        } else {
+            tabManager.activeTabId?.let { engines[it] }?.let { activeEngine ->
+                browser = activeEngine
+                activeEngine.setActive(true)
+                activeEngine.onHostResume()
+            }
         }
     }
     override fun onTrimMemory(level: Int) {

@@ -38,13 +38,10 @@ object BrowserNetworkRoutingPolicy {
         oneVpnEnabled: Boolean,
         engineOverride: EngineType? = null
     ): BrowserNetworkPlan = when {
-        mode == TabMode.GUEST -> BrowserNetworkPlan(EngineType.CEFRIUM, BrowserNetworkRoute.TOR)
+        mode == TabMode.GUEST -> BrowserNetworkPlan(EngineType.GECKO, BrowserNetworkRoute.TOR)
         mode == TabMode.PRIVATE -> BrowserNetworkPlan(EngineType.GECKO, BrowserNetworkRoute.DIRECT)
         oneVpnEnabled -> BrowserNetworkPlan(EngineType.CEFRIUM, BrowserNetworkRoute.ONE_VPN)
-        else -> BrowserNetworkPlan(
-            engineOverride ?: EngineSelectionPolicy.preferredEngine(mode),
-            BrowserNetworkRoute.DIRECT
-        )
+        else -> BrowserNetworkPlan(EngineType.CEFRIUM, BrowserNetworkRoute.DIRECT)
     }
 }
 

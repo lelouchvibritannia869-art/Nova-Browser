@@ -14,7 +14,7 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.HttpsURLConnection
 
-/** Guest mode is enabled only when Orbot is installed and the SOCKS route exits through Tor. */
+/** Tor readiness checks used by Nova Guest mode. */
 object TorProxyAvailability {
     const val ORBOT_PACKAGE = "org.torproject.android"
     const val SOCKS_HOST = "127.0.0.1"
@@ -31,6 +31,47 @@ object TorProxyAvailability {
         worker.execute {
             val ready = runCatching(probe).getOrDefault(false)
             callbackExecutor.execute { callback(ready) }
+        }
+    }
+
+    fun verifiesTorExit(port: Int, timeoutMs: Int = 20_000): Boolean {
+        if (port !in 1..65_535) return false
+        val connectionRef = AtomicReference<HttpsURLConnection?>()
+        val task = FutureTask<Boolean> {
+            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(SOCKS_HOST, port))
+            val connection = (URL(TOR_CHECK_URL).openConnection(proxy) as HttpsURLConnection).apply {
+                connectTimeout = timeoutMs.coerceAtLeast(1)
+                readTimeout = timeoutMs.coerceAtLeast(1)
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json")
+            }
+            connectionRef.set(connection)
+            try {
+                if (connection.responseCode != 200) return@FutureTask false
+                val payload = connection.inputStream.use { input ->
+                    val output = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(512)
+                    while (output.size() <= MAX_TOR_RESPONSE_BYTES) {
+                        val count = input.read(buffer, 0, minOf(buffer.size, MAX_TOR_RESPONSE_BYTES + 1 - output.size()))
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                    }
+                    if (output.size() > MAX_TOR_RESPONSE_BYTES) return@FutureTask false
+                    output.toString(Charsets.UTF_8.name())
+                }
+                isTorCheckResponse(payload)
+            } finally {
+                connection.disconnect()
+            }
+        }
+        Thread(task, "Nova-Embedded-Tor-Exit-Check").apply { isDaemon = true; start() }
+        return try {
+            task.get(timeoutMs.coerceAtLeast(1).toLong(), TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            connectionRef.get()?.disconnect()
+            task.cancel(true)
+            false
         }
     }
 

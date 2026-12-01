@@ -1,0 +1,224 @@
+package com.nova.browser
+
+import android.app.AlertDialog
+import android.content.*
+import android.graphics.Color
+import android.os.Bundle
+import android.os.IBinder
+import android.os.Process
+import android.text.InputType
+import android.view.Gravity
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.*
+import androidx.activity.ComponentActivity
+import androidx.core.content.ContextCompat
+import com.nova.browser.data.BrowserSettingsRepository
+import com.nova.browser.engine.*
+import org.mozilla.geckoview.*
+import org.torproject.jni.TorService
+import java.io.File
+import java.net.URLEncoder
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+class IsolatedGeckoActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_MODE = "com.nova.browser.extra.ISOLATED_GECKO_MODE"
+        const val EXTRA_INITIAL_URL = "com.nova.browser.extra.ISOLATED_GECKO_URL"
+    }
+    private lateinit var mode: TabMode
+    private lateinit var settings: BrowserSettingsRepository
+    private lateinit var address: EditText
+    private lateinit var status: TextView
+    private lateinit var web: GeckoView
+    private val executor = Executors.newSingleThreadExecutor()
+    private var session: GeckoSession? = null
+    private var runtime: GeckoRuntime? = null
+    private var torService: TorService? = null
+    private var torConnection: ServiceConnection? = null
+    private var torBound = false
+    private var receiverRegistered = false
+    @Volatile private var torReady = false
+    @Volatile private var closing = false
+    private var runtimeStarted = false
+    private val guest get() = mode == TabMode.GUEST
+    private val route get() = if (guest) BrowserNetworkRoute.TOR else BrowserNetworkRoute.DIRECT
+
+    private val torReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.getStringExtra(TorService.EXTRA_STATUS) == TorService.STATUS_ON) torReady = true
+        }
+    }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        mode = runCatching { TabMode.valueOf(intent.getStringExtra(EXTRA_MODE) ?: "PRIVATE") }
+            .getOrDefault(TabMode.PRIVATE)
+        if (mode != TabMode.PRIVATE && mode != TabMode.GUEST) { finish(); return }
+        settings = BrowserSettingsRepository(this)
+        buildUi()
+        if (guest) startTor() else startGecko(null)
+    }
+
+    private fun buildUi() {
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK) }
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fun button(text: String, click: () -> Unit) = Button(this).apply {
+            this.text = text; isAllCaps = false; setOnClickListener { click() }
+        }
+        bar.addView(button("‹") { session?.goBack() })
+        bar.addView(button("↻") { session?.reload() })
+        address = EditText(this).apply {
+            hint = "Search or enter address"; singleLine = true
+            setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setOnEditorActionListener { _, action, _ ->
+                if (action == EditorInfo.IME_ACTION_GO) { navigate(text.toString()); true } else false
+            }
+        }
+        bar.addView(address, LinearLayout.LayoutParams(0, 48, 1f))
+        bar.addView(button("Go") { navigate(address.text.toString()) })
+        status = TextView(this).apply { setTextColor(Color.LTGRAY); textSize = 12f; text = if (guest) "Guest · Starting Tor" else "Private · Direct" }
+        web = GeckoView(this)
+        root.addView(bar); root.addView(status); root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
+    }
+
+    private fun startTor() {
+        ContextCompat.registerReceiver(this, torReceiver, IntentFilter(TorService.ACTION_STATUS), ContextCompat.RECEIVER_NOT_EXPORTED)
+        receiverRegistered = true
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                val service = (binder as? TorService.LocalBinder)?.service
+                if (service == null) { fail("Could not bind Guardian Project TorService."); return }
+                torService = service
+                executor.execute {
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(150)
+                    var port = 0
+                    while (!closing && System.nanoTime() < deadline) {
+                        if (torReady) { port = service.socksPort; if (port in 1..65535) break }
+                        try { Thread.sleep(500) } catch (_: InterruptedException) { return@execute }
+                    }
+                    val verified = port in 1..65535 && !closing && TorProxyAvailability.verifiesTorExit(port, 20000)
+                    runOnUiThread {
+                        if (closing || isFinishing || isDestroyed) return@runOnUiThread
+                        if (verified) startGecko(port) else fail("Tor could not establish a verified Tor exit.")
+                    }
+                }
+            }
+            override fun onServiceDisconnected(name: ComponentName?) {
+                torService = null
+                if (guest && runtimeStarted && !closing) runOnUiThread {
+                    status.text = "Guest · Tor connection lost"
+                    Toast.makeText(this@IsolatedGeckoActivity, "Tor lost. Direct fallback is disabled.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        torConnection = connection
+        torBound = runCatching { bindService(Intent(this, TorService::class.java), connection, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
+        if (!torBound) fail("Android could not start the embedded Tor daemon.")
+    }
+
+    private fun startGecko(port: Int?) {
+        if (runtimeStarted || closing) return
+        try {
+            val builder = GeckoRuntimeSettings.Builder()
+            if (guest) {
+                val socksPort = requireNotNull(port)
+                val config = File(cacheDir, "nova-guest-gecko-tor.yaml")
+                config.writeText(GeckoTorRuntimeConfig.yaml(socksPort))
+                builder.configFilePath(config.absolutePath)
+            } else builder.configFilePath("")
+            val created = GeckoRuntime.create(applicationContext, builder.build())
+            runtime = created
+            val saved = settings.read()
+            if (guest) created.settings.setTrustedRecursiveResolverMode(GeckoRuntimeSettings.TRR_MODE_OFF)
+            else {
+                created.settings.setTrustedRecursiveResolverUri(saved.secureDnsUrl)
+                created.settings.setTrustedRecursiveResolverMode(
+                    if (!saved.secureDnsEnabled) GeckoRuntimeSettings.TRR_MODE_OFF
+                    else if (saved.secureDnsStrict) GeckoRuntimeSettings.TRR_MODE_ONLY else GeckoRuntimeSettings.TRR_MODE_FIRST)
+            }
+            created.settings.setGlobalPrivacyControl(saved.globalPrivacyControl)
+            created.settings.setFingerprintingProtection(guest || saved.fingerprintingProtection)
+            created.settings.setFingerprintingProtectionPrivateBrowsing(true)
+            val sessionSettings = GeckoSessionSettings.Builder().usePrivateMode(true)
+                .useTrackingProtection(saved.trackingProtection)
+                .contextId(if (guest) "nova-guest-ephemeral" else "nova-private-ephemeral").build()
+            val next = GeckoSession(sessionSettings)
+            next.progressDelegate = object : GeckoSession.ProgressDelegate {
+                override fun onPageStart(session: GeckoSession, url: String) {
+                    runOnUiThread { address.setText(url); status.text = if (guest) "Guest · Tor" else "Private · Direct" }
+                }
+            }
+            next.contentDelegate = object : GeckoSession.ContentDelegate {
+                override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
+                    response.body?.close()
+                    runOnUiThread { Toast.makeText(this@IsolatedGeckoActivity, "Downloads are disabled in isolated mode.", Toast.LENGTH_LONG).show() }
+                }
+            }
+            next.open(created); web.setSession(next); session = next
+            runtimeStarted = true
+            val initial = intent.getStringExtra(EXTRA_INITIAL_URL).orEmpty().ifBlank { homeUrl() }
+            navigate(initial)
+        } catch (error: Throwable) { fail(error.message ?: "GeckoView could not start.") }
+    }
+
+    private fun homeUrl(): String {
+        val saved = settings.read()
+        return if (saved.homePage.isBlank() || saved.homePage == "nova://home" || saved.homePage == "about:home")
+            NovaHomePage.dataUri(saved.searchProvider, saved.homePageTheme) else saved.homePage
+    }
+
+    private fun navigate(input: String) {
+        val raw = input.trim()
+        if (raw.isEmpty()) return
+        val resolved = runCatching { NovaCore.resolveNavigation(raw) }.getOrNull() ?: return
+        val saved = settings.read()
+        val target = when {
+            resolved.startsWith("SEARCH:") -> saved.searchProvider.template + URLEncoder.encode(resolved.removePrefix("SEARCH:"), "UTF-8")
+            resolved == "about:home" || resolved == "nova://home" -> homeUrl()
+            else -> resolved
+        }
+        if (BrowserNetworkRoutingPolicy.blocksLoopbackDestination(route, target)) {
+            Toast.makeText(this, "Local-device addresses are blocked in this mode.", Toast.LENGTH_LONG).show()
+            return
+        }
+        address.setText(target)
+        session?.loadUri(target)
+    }
+
+    private fun fail(message: String) {
+        if (isFinishing || isDestroyed) return
+        status.text = "Guest · Tor unavailable"
+        AlertDialog.Builder(this).setTitle("Guest mode unavailable")
+            .setMessage(message + "\nNova will not open Guest pages through a direct connection.")
+            .setPositiveButton("Retry") { _, _ -> stopTor(); startTor() }
+            .setNegativeButton("Close") { _, _ -> finish() }
+            .setOnCancelListener { finish() }.show()
+    }
+
+    private fun stopTor() {
+        torService = null
+        torConnection?.let { if (torBound) runCatching { unbindService(it) } }
+        torBound = false; torConnection = null
+        runCatching { stopService(Intent(this, TorService::class.java)) }
+    }
+
+    override fun onPause() { session?.setActive(false); super.onPause() }
+    override fun onResume() { super.onResume(); session?.setActive(true) }
+
+    override fun onDestroy() {
+        closing = true
+        runCatching { web.releaseSession() }
+        runCatching { session?.close() }; session = null
+        runCatching { runtime?.shutdown() }; runtime = null
+        stopTor()
+        if (receiverRegistered) runCatching { unregisterReceiver(torReceiver) }
+        executor.shutdownNow()
+        super.onDestroy()
+        if (isFinishing) Process.killProcess(Process.myPid())
+    }
+}
