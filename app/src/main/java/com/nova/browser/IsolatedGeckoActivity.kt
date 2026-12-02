@@ -135,7 +135,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
                 config.writeText(GeckoTorRuntimeConfig.yaml(socksPort))
                 builder.configFilePath(config.absolutePath)
             } else builder.configFilePath("")
-            val created = GeckoRuntime.create(applicationContext, builder.build())
+            val created = runtime ?: GeckoRuntime.create(applicationContext, builder.build())
             runtime = created
             val saved = settings.read()
             if (guest) created.settings.setTrustedRecursiveResolverMode(GeckoRuntimeSettings.TRR_MODE_OFF)
