@@ -32,6 +32,15 @@ class NovaHomePageTest {
         assertTrue(page.contains("prefers-reduced-motion"))
     }
 
+    @Test fun searchMovesToTopAndShowsLiveRecommendationsWithoutGoButton() {
+        val page = html(SearchProvider.PERPLEXITY)
+        assertTrue(page.contains("search-suggestions"))
+        assertTrue(page.contains("window.requestAnimationFrame"))
+        assertTrue(page.contains("latest news"))
+        assertTrue(page.contains("input.addEventListener"))
+        assertTrue(!page.contains("<button type="))
+    }
+
     @Test fun startPageKeepsThemePalettesAndProviderLabel() {
         val dark = html(SearchProvider.PERPLEXITY, HomePageTheme.MIDNIGHT)
         val light = html(SearchProvider.PERPLEXITY, HomePageTheme.LIGHT)

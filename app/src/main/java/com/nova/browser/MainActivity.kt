@@ -127,6 +127,7 @@ class MainActivity : ComponentActivity() {
     private val activeAiRequests = java.util.concurrent.ConcurrentHashMap<String, AiRequestCancellation>()
     private lateinit var browserContainer: FrameLayout
     private lateinit var browserChrome: LinearLayout
+    private lateinit var addressBar: LinearLayout
     private lateinit var address: AutoCompleteTextView
     private lateinit var suggestionsAdapter: ArrayAdapter<String>
     private lateinit var currentAddressSuggestions: List<String>
@@ -197,7 +198,7 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(pageBackground)
         }
-        val addressBar = LinearLayout(this).apply {
+        addressBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(7), dp(8), dp(4))
@@ -250,7 +251,7 @@ class MainActivity : ComponentActivity() {
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
                 override fun afterTextChanged(s: Editable?) { updateAddressSuggestions(s?.toString().orEmpty()) }
             })
-            imeOptions = EditorInfo.IME_ACTION_GO
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
             setTextColor(foreground)
             setHintTextColor(muted)
@@ -260,12 +261,12 @@ class MainActivity : ComponentActivity() {
                 setColor(surface)
             }
             setOnEditorActionListener { _, actionId, _ ->
-                if (actionId == EditorInfo.IME_ACTION_GO) { navigateInput(text.toString()); true } else false
+                if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_GO) { navigateInput(text.toString()); true } else false
             }
         }
         addressBar.addView(address, LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(2), 0, dp(3), 0) })
         providerButton = action(addressBar, settings.read().searchProvider.label.take(3).uppercase(), 0.72f) { chooseSearchProvider() }
-        action(addressBar, "Go", 0.55f, accent = true) { navigateInput(address.text.toString()) }
+        // Enter/Search submits the address; no separate Go button is shown.
 
         action(toolbar, "‹", click = { if (::browser.isInitialized) browser.goBack() })
         action(toolbar, "›", click = { if (::browser.isInitialized) browser.goForward() })
@@ -447,6 +448,7 @@ class MainActivity : ComponentActivity() {
             tabManager.update(tab.id) { it.copy(url = storedUrl, title = pageTitle, isLoading = false, progress = 100) }
             if (tab.id == tabManager.activeTabId) {
                 currentUrl = storedUrl
+                updateAddressBarVisibility(isNovaHome)
                 address.setText(if (isNovaHome) "" else url)
                 val engineName = if (engine is CefriumBrowserEngine && engine.isOfflineMode()) "Offline copy" else engineLabel(engine.type)
                 status.text = "Nova · ${tab.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · $engineName"
@@ -562,6 +564,7 @@ class MainActivity : ComponentActivity() {
         }
         val isHomeTab = selected.url == "about:home" || selected.url == NOVA_HOME_URL
         currentUrl = if (isHomeTab) NOVA_HOME_URL else selected.url
+        updateAddressBarVisibility(isHomeTab)
         activeWorkspace = selected.workspace
         address.setText(if (isHomeTab) "" else selected.url)
         val routeLabel = when {
@@ -1109,6 +1112,7 @@ class MainActivity : ComponentActivity() {
             val selected = records[position]
             if (engine.openOfflineSnapshot(selected.id)) {
                 currentUrl = selected.originalUrl
+                updateAddressBarVisibility(false)
                 address.setText(selected.originalUrl)
                 status.text = "Nova · Normal · Offline copy"
                 persistTabs()
@@ -1255,11 +1259,16 @@ class MainActivity : ComponentActivity() {
         val engineUrl = if (isNovaHome) NovaHomePage.dataUri(homeSettings.searchProvider, homeSettings.homePageTheme) else requested
         val storedUrl = if (isNovaHome) NOVA_HOME_URL else requested
         currentUrl = storedUrl
+        updateAddressBarVisibility(isNovaHome)
         address.setText(if (isNovaHome) "" else requested)
         val load = runCatching { browser.loadUrl(engineUrl) }
         if (load.isFailure) { status.text = "Page could not be opened"; Toast.makeText(this, "Could not open this page", Toast.LENGTH_SHORT).show(); return }
         tabManager.update(active.id) { it.copy(url = storedUrl, title = if (isNovaHome) "Nova" else requested, isLoading = true, progress = 0) }
         persistTabs(); status.text = "Nova · ${if (isNovaHome) "Home" else "Loading"} · ${engineLabel(browser.type)}"
+    }
+
+    private fun updateAddressBarVisibility(isHome: Boolean) {
+        if (::addressBar.isInitialized) addressBar.visibility = if (isHome) View.GONE else View.VISIBLE
     }
 
     private fun completeFilePrompt(uris: List<Uri>) {
