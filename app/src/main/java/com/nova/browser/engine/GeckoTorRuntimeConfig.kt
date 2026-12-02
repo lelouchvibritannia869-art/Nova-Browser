@@ -4,40 +4,42 @@ internal object GeckoTorRuntimeConfig {
         require(port in 1..65535)
         return """
             prefs:
-              network.proxy.type.int: 1
-              network.proxy.socks.string: "127.0.0.1"
-              network.proxy.socks_port.int: $port
-              network.proxy.socks_version.int: 5
-              network.proxy.socks_remote_dns.boolean: true
-              network.proxy.no_proxies_on.string: ""
-              network.proxy.failover_direct.boolean: false
-              network.trr.mode.int: 5
-              network.dns.disablePrefetch.boolean: true
-              network.prefetch-next.boolean: false
-              network.http.speculative-parallel-limit.int: 0
-              network.http.http3.enable.boolean: false
-              media.peerconnection.enabled.boolean: false
-              privacy.resistFingerprinting.boolean: true
-              privacy.firstparty.isolate.boolean: true
+              network.proxy.type: 1
+              network.proxy.socks: "127.0.0.1"
+              network.proxy.socks_port: $port
+              network.proxy.socks_version: 5
+              network.proxy.socks_remote_dns: true
+              network.proxy.no_proxies_on: ""
+              network.proxy.allow_hijacking_localhost: true
+              network.proxy.failover_direct: false
+              network.trr.mode: 5
+              network.dns.disablePrefetch: true
+              network.prefetch-next: false
+              network.http.speculative-parallel-limit: 0
+              network.http.http3.enable: false
+              media.peerconnection.enabled: false
+              privacy.resistFingerprinting: true
+              privacy.firstparty.isolate: true
         """.trimIndent() + "\n"
     }
     fun oneVpnYaml(port: Int): String {
         require(port in 1..65535)
         return """
             prefs:
-              network.proxy.type.int: 1
-              network.proxy.socks.string: "127.0.0.1"
-              network.proxy.socks_port.int: $port
-              network.proxy.socks_version.int: 5
-              network.proxy.socks_remote_dns.boolean: true
-              network.proxy.no_proxies_on.string: ""
-              network.proxy.failover_direct.boolean: false
-              network.trr.mode.int: 5
-              network.dns.disablePrefetch.boolean: true
-              network.prefetch-next.boolean: false
-              network.http.speculative-parallel-limit.int: 0
-              network.http.http3.enable.boolean: false
-              media.peerconnection.enabled.boolean: false
+              network.proxy.type: 1
+              network.proxy.socks: "127.0.0.1"
+              network.proxy.socks_port: $port
+              network.proxy.socks_version: 5
+              network.proxy.socks_remote_dns: true
+              network.proxy.no_proxies_on: ""
+              network.proxy.allow_hijacking_localhost: true
+              network.proxy.failover_direct: false
+              network.trr.mode: 5
+              network.dns.disablePrefetch: true
+              network.prefetch-next: false
+              network.http.speculative-parallel-limit: 0
+              network.http.http3.enable: false
+              media.peerconnection.enabled: false
         """.trimIndent() + "\n"
     }
 

@@ -2,6 +2,7 @@ package com.nova.browser
 
 import android.app.AlertDialog
 import android.content.*
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import android.os.IBinder
@@ -39,7 +40,9 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private var torConnection: ServiceConnection? = null
     private var torBound = false
     private var receiverRegistered = false
-    @Volatile private var torReady = false
+    private var torReady: Boolean
+        get() = IsolatedGeckoProcessState.torReady
+        set(value) { IsolatedGeckoProcessState.torReady = value }
     @Volatile private var closing = false
     private var runtimeStarted = false
     private val guest get() = mode == TabMode.GUEST
@@ -47,7 +50,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
 
     private val torReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.getStringExtra(TorService.EXTRA_STATUS) == TorService.STATUS_ON) torReady = true
+            torReady = intent.getStringExtra(TorService.EXTRA_STATUS) == TorService.STATUS_ON
         }
     }
 
@@ -92,7 +95,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
                 val service = (binder as? TorService.LocalBinder)?.service
-                if (service == null) { fail("Could not bind Guardian Project TorService."); return }
+                if (service == null) { fail("Could not bind Guardian Project TorService.", retry = { stopTor(); startTor() }); return }
                 torService = service
                 executor.execute {
                     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(150)
@@ -104,12 +107,13 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     val verified = port in 1..65535 && !closing && TorProxyAvailability.verifiesTorExit(port, 20000)
                     runOnUiThread {
                         if (closing || isFinishing || isDestroyed) return@runOnUiThread
-                        if (verified) startGecko(port) else fail("Tor could not establish a verified Tor exit.")
+                        if (verified) startGecko(port) else fail("Tor could not establish a verified Tor exit.", retry = { stopTor(); startTor() })
                     }
                 }
             }
             override fun onServiceDisconnected(name: ComponentName?) {
                 torService = null
+                torReady = false
                 if (guest && runtimeStarted && !closing) runOnUiThread {
                     status.text = "Guest · Tor connection lost"
                     Toast.makeText(this@IsolatedGeckoActivity, "Tor lost. Direct fallback is disabled.", Toast.LENGTH_LONG).show()
@@ -118,7 +122,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         }
         torConnection = connection
         torBound = runCatching { bindService(Intent(this, TorService::class.java), connection, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
-        if (!torBound) fail("Android could not start the embedded Tor daemon.")
+        if (!torBound) fail("Android could not start the embedded Tor daemon.", retry = { stopTor(); startTor() })
     }
 
     private fun startGecko(port: Int?) {
@@ -163,7 +167,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
             runtimeStarted = true
             val initial = intent.getStringExtra(EXTRA_INITIAL_URL).orEmpty().ifBlank { homeUrl() }
             navigate(initial)
-        } catch (error: Throwable) { fail(error.message ?: "GeckoView could not start.") }
+        } catch (error: Throwable) { fail(error.message ?: "GeckoView could not start.", retry = { startGecko(port) }) }
     }
 
     private fun homeUrl(): String {
@@ -175,8 +179,13 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private fun navigate(input: String) {
         val raw = input.trim()
         if (raw.isEmpty()) return
-        val resolved = runCatching { NovaCore.resolveNavigation(raw) }.getOrNull() ?: return
         val saved = settings.read()
+        val generatedHome = NovaHomePage.dataUri(saved.searchProvider, saved.homePageTheme)
+        val resolved = when {
+            raw == "about:home" || raw == "nova://home" -> raw
+            raw == generatedHome -> generatedHome
+            else -> runCatching { NovaCore.resolveNavigation(raw) }.getOrNull() ?: return
+        }
         val target = when {
             resolved.startsWith("SEARCH:") -> saved.searchProvider.template + URLEncoder.encode(resolved.removePrefix("SEARCH:"), "UTF-8")
             resolved == "about:home" || resolved == "nova://home" -> homeUrl()
@@ -190,21 +199,43 @@ class IsolatedGeckoActivity : ComponentActivity() {
         session?.loadUri(target)
     }
 
-    private fun fail(message: String) {
+    private fun fail(message: String, retry: (() -> Unit)? = null) {
         if (isFinishing || isDestroyed) return
-        status.text = "Guest · Tor unavailable"
-        AlertDialog.Builder(this).setTitle("Guest mode unavailable")
-            .setMessage(message + "\nNova will not open Guest pages through a direct connection.")
-            .setPositiveButton("Retry") { _, _ -> stopTor(); startTor() }
+        status.text = if (guest) "Guest · Tor unavailable" else "Private · Gecko unavailable"
+        val retryAction = retry ?: { if (guest) { stopTor(); startTor() } else startGecko(null) }
+        val title = if (guest) "Guest mode unavailable" else "Private mode unavailable"
+        val safetyNote = if (guest) "\nNova will not open Guest pages through a direct connection." else "\nPrivate mode remains isolated and does not use Tor."
+        AlertDialog.Builder(this).setTitle(title)
+            .setMessage(message + safetyNote)
+            .setPositiveButton("Retry") { _, _ -> retryAction() }
             .setNegativeButton("Close") { _, _ -> finish() }
             .setOnCancelListener { finish() }.show()
     }
 
     private fun stopTor() {
+        torReady = false
         torService = null
         torConnection?.let { if (torBound) runCatching { unbindService(it) } }
         torBound = false; torConnection = null
+        if (receiverRegistered) {
+            runCatching { unregisterReceiver(torReceiver) }
+            receiverRegistered = false
+        }
         runCatching { stopService(Intent(this, TorService::class.java)) }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val currentAddress = address.text.toString()
+        runCatching { web.releaseSession() }
+        buildUi()
+        address.setText(currentAddress)
+        session?.let { web.setSession(it) }
+        status.text = when {
+            guest && runtimeStarted -> "Guest · Tor"
+            guest -> "Guest · Starting Tor"
+            else -> "Private · Direct"
+        }
     }
 
     override fun onPause() { session?.setActive(false); super.onPause() }
