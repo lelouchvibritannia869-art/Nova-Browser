@@ -1323,47 +1323,227 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showTabs() {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(4)) }
+        val light = settings.read().homePageTheme.name == "LIGHT"
+        val page = if (light) Color.rgb(245, 244, 248) else Color.rgb(23, 21, 29)
+        val surface = if (light) Color.WHITE else Color.rgb(36, 33, 44)
+        val foreground = if (light) Color.rgb(64, 56, 74) else Color.rgb(231, 225, 239)
+        val muted = if (light) Color.rgb(130, 123, 137) else Color.rgb(184, 177, 194)
+        val accent = Color.rgb(155, 134, 200)
+        val border = if (light) Color.rgb(234, 230, 239) else Color.rgb(56, 51, 66)
+        val dialog = android.app.Dialog(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(14), dp(18), dp(14))
+            setBackgroundColor(page)
+        }
+        fun label(text: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
+            this.text = text; textSize = size; setTextColor(color)
+            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        fun control(text: String, description: String, onClick: () -> Unit) = TextView(this).apply {
+            this.text = text; contentDescription = description; textSize = 23f
+            gravity = Gravity.CENTER; setTextColor(accent)
+            setPadding(dp(8), 0, dp(8), 0); minWidth = dp(40); minHeight = dp(42)
+            setOnClickListener { onClick() }
+        }
+        var selectedMode = TabMode.NORMAL
+        var gridMode = true
+        var searchVisible = false
         val search = EditText(this).apply {
-            hint = "Search tabs by title, address, group or workspace"
-            setSingleLine(true)
-            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            hint = "Search tabs by title or address"; setSingleLine(true)
+            textSize = 14f; setTextColor(foreground); setHintTextColor(muted)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(surface); cornerRadius = dp(15).toFloat(); setStroke(dp(1), border)
+            }
+            visibility = View.GONE
         }
-        val workspacePicker = Spinner(this)
-        val list = ListView(this)
-        val workspaces = listOf("All workspaces") + tabManager.all().map { it.workspace }.distinct().sorted()
-        workspacePicker.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, workspaces)
-        box.addView(search)
-        box.addView(workspacePicker)
-        box.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(380)))
-        var rows = tabManager.all()
-        fun refresh() {
-            val filter = workspacePicker.selectedItem?.toString() ?: "All workspaces"
+        val title = label("Your tabs", 23f, foreground, true)
+        val subtitle = label("", 12f, muted)
+        val headerText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(title); addView(subtitle) }
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        header.addView(headerText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(14), 0, dp(24)) }
+        scroll.addView(content)
+        val tabsBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(surface); cornerRadius = dp(24).toFloat() }
+        }
+        val chipViews = linkedMapOf<TabMode, TextView>()
+        val searchRow = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val sectionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val sectionTitle = label("Normal browsing", 13f, muted, true)
+        sectionRow.addView(sectionTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val layoutToggle = control("▦", "Switch grid or list layout") { gridMode = !gridMode; refreshTabs() }
+        sectionRow.addView(layoutToggle)
+        fun rounded(color: Int, stroke: Int = color, radius: Int = 16) = android.graphics.drawable.GradientDrawable().apply {
+            setColor(color); cornerRadius = dp(radius).toFloat(); setStroke(dp(1), stroke)
+        }
+        fun addTabCard(parent: LinearLayout, tab: BrowserTab, compact: Boolean) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(dp(9), dp(9), dp(9), dp(9))
+                background = rounded(surface, if (tab.id == tabManager.activeTabId) accent else border, 17)
+                isClickable = true; isFocusable = true
+                setOnClickListener { dialog.dismiss(); selectTab(tab.id) }
+                setOnLongClickListener { showTabActions(tab); true }
+            }
+            if (!compact) {
+                val preview = FrameLayout(this).apply {
+                    background = rounded(if (light) Color.rgb(247, 245, 250) else Color.rgb(29, 26, 36), border, 11)
+                }
+                val host = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(9), dp(10), dp(8)) }
+                val previewTop = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                val dot = TextView(this).apply {
+                    text = tab.title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "N"
+                    textSize = 13f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                    background = rounded(accent, accent, 8)
+                    layoutParams = LinearLayout.LayoutParams(dp(27), dp(27))
+                }
+                previewTop.addView(dot)
+                previewTop.addView(label("  NOVA", 10f, muted, true))
+                host.addView(previewTop)
+                val previewTitle = label(tab.title.take(48), 13f, foreground, true)
+                previewTitle.maxLines = 2
+                val previewUrl = label(tab.url.removePrefix("https://").removePrefix("http://").take(48), 10f, muted)
+                val spacer = View(this); host.addView(spacer, LinearLayout.LayoutParams(1, dp(9)))
+                host.addView(previewTitle); host.addView(previewUrl)
+                preview.addView(host, FrameLayout.LayoutParams(-1, -1))
+                val close = TextView(this).apply {
+                    text = "×"; textSize = 19f; gravity = Gravity.CENTER; setTextColor(muted)
+                    background = rounded(surface, border, 20)
+                    layoutParams = FrameLayout.LayoutParams(dp(28), dp(28), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(5), dp(5), 0) }
+                    setOnClickListener { closeTab(tab.id); refreshTabs() }
+                    contentDescription = "Close ${tab.title}"
+                }
+                preview.addView(close)
+                card.addView(preview, LinearLayout.LayoutParams(-1, dp(112)))
+            }
+            val info = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, 0) }
+            val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val name = label(tab.title.ifBlank { "New tab" }, 13f, foreground, true); name.maxLines = 1; name.ellipsize = android.text.TextUtils.TruncateAt.END
+            val addressText = label(tab.url.removePrefix("https://").removePrefix("http://").take(42), 10f, muted); addressText.maxLines = 1; addressText.ellipsize = android.text.TextUtils.TruncateAt.END
+            details.addView(name); details.addView(addressText)
+            info.addView(details, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (tab.id == tabManager.activeTabId) info.addView(label("ACTIVE", 8f, accent, true))
+            card.addView(info)
+            parent.addView(card)
+        }
+        fun refreshTabs() {
+            val count = tabManager.all().count { it.mode == selectedMode }
+            val modeName = when (selectedMode) { TabMode.NORMAL -> "Normal"; TabMode.PRIVATE -> "Private"; TabMode.GUEST -> "Guest" }
+            title.text = "Your tabs"
+            subtitle.text = "$count ${if (count == 1) "tab" else "tabs"} · $modeName"
+            sectionTitle.text = when (selectedMode) {
+                TabMode.NORMAL -> "Normal browsing"
+                TabMode.PRIVATE -> "Private browsing"
+                TabMode.GUEST -> "Guest browsing · Tor protected"
+            }
+            chipViews.forEach { (mode, chip) ->
+                val active = mode == selectedMode
+                chip.setTextColor(if (active) Color.WHITE else accent)
+                chip.background = rounded(if (active) accent else Color.TRANSPARENT, if (active) accent else Color.TRANSPARENT, 22)
+                chip.alpha = if (active) 1f else .92f
+            }
+            content.removeAllViews()
+            if (selectedMode != TabMode.NORMAL) {
+                val note = when (selectedMode) {
+                    TabMode.PRIVATE -> "Private browsing opens in its own GeckoView session. It does not use Tor, and its pages are not mixed with Normal tabs. Tap + to start a Private session."
+                    TabMode.GUEST -> "Guest browsing uses an isolated GeckoView session through Tor. If Tor is unavailable, Nova will not connect directly. Tap + to start a Guest session."
+                    else -> ""
+                }
+                val empty = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                    setPadding(dp(24), dp(44), dp(24), dp(44)); background = rounded(surface, border, 20)
+                }
+                empty.addView(label(if (selectedMode == TabMode.PRIVATE) "Private session" else "Guest session", 18f, foreground, true))
+                val message = label(note, 13f, muted); message.gravity = Gravity.CENTER; message.setPadding(0, dp(10), 0, 0)
+                empty.addView(message)
+                content.addView(empty, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+                return
+            }
             val query = search.text.toString().trim().lowercase()
-            rows = tabManager.all().filter { tab ->
-                (filter == "All workspaces" || tab.workspace == filter) &&
-                    (query.isBlank() || listOf(tab.title, tab.url, tab.groupName.orEmpty(), tab.workspace, tab.mode.name)
-                        .any { it.lowercase().contains(query) })
+            val rows = tabManager.all().filter { tab -> tab.mode == TabMode.NORMAL &&
+                (query.isBlank() || tab.title.lowercase().contains(query) || tab.url.lowercase().contains(query))
+            }.sortedByDescending { it.lastAccessedAt }
+            if (rows.isEmpty()) {
+                val empty = label(if (query.isBlank()) "No normal tabs yet. Tap + to open one." else "No tabs match your search.", 14f, muted)
+                empty.gravity = Gravity.CENTER; empty.setPadding(dp(20), dp(54), dp(20), dp(54))
+                content.addView(empty)
+                return
             }
-            val labels = rows.map { tab ->
-                val mode = if (tab.mode == TabMode.NORMAL) "Normal" else tab.mode.name.lowercase().replaceFirstChar { it.uppercase() }
-                val group = tab.groupName?.let { " · Group: $it" }.orEmpty()
-                "[$mode] ${tab.title}\n${tab.workspace}$group · ${tab.url}"
+            if (gridMode) {
+                rows.chunked(2).forEach { pair ->
+                    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
+                    pair.forEach { tab ->
+                        val holder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                        addTabCard(holder, tab, false)
+                        row.addView(holder, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            if (pair.indexOf(tab) == 0) rightMargin = dp(6) else leftMargin = dp(6)
+                            bottomMargin = dp(12)
+                        })
+                    }
+                    if (pair.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                    content.addView(row)
+                }
+            } else {
+                rows.forEach { tab ->
+                    val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(12), dp(12), dp(12)); background = rounded(surface, border, 14); isClickable = true; setOnClickListener { dialog.dismiss(); selectTab(tab.id) } }
+                    val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                    val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                    info.addView(label(tab.title, 14f, foreground, true)); info.addView(label(tab.url.take(80), 11f, muted))
+                    line.addView(info, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    val close = control("×", "Close ${tab.title}") { closeTab(tab.id); refreshTabs() }
+                    line.addView(close); row.addView(line)
+                    row.setOnLongClickListener { showTabActions(tab); true }
+                    content.addView(row, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(9) })
+                }
             }
-            list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_2, android.R.id.text1, labels)
         }
-        workspacePicker.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = refresh()
+        listOf(TabMode.NORMAL, TabMode.PRIVATE, TabMode.GUEST).forEach { mode ->
+            val chip = TextView(this).apply {
+                text = when (mode) { TabMode.NORMAL -> "Normal"; TabMode.PRIVATE -> "Private"; TabMode.GUEST -> "Guest" }
+                textSize = 12f; gravity = Gravity.CENTER; setPadding(dp(13), dp(10), dp(13), dp(10)); isClickable = true
+                setOnClickListener { selectedMode = mode; refreshTabs() }
+            }
+            chipViews[mode] = chip
+            tabsBar.addView(chip, LinearLayout.LayoutParams(0, dp(40), 1f))
         }
-        search.addTextChangedListener(simpleWatcher { refresh() })
-        list.setOnItemClickListener { _, _, position, _ -> selectTab(rows[position].id) }
-        list.setOnItemLongClickListener { _, _, position, _ -> showTabActions(rows[position]); true }
-        AlertDialog.Builder(this).setTitle("Tabs · ${tabManager.count()}").setView(box)
-            .setPositiveButton("+ New tab") { _, _ -> createTab() }
-            .setNeutralButton("Private tab") { _, _ -> createTab(TabMode.PRIVATE) }
-            .setNegativeButton("Close", null).show()
-        refresh()
+        header.addView(control("+", "Add tab") {
+            dialog.dismiss()
+            createTab(selectedMode, settings.read().homePage)
+        })
+        header.addView(control("⌕", "Search tabs") {
+            searchVisible = !searchVisible; search.visibility = if (searchVisible) View.VISIBLE else View.GONE
+            if (searchVisible) { search.requestFocus(); val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager; imm.showSoftInput(search, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }
+        })
+        val more = control("⋮", "More tab options") { }
+        more.setOnClickListener {
+            PopupMenu(this, more).apply {
+                menu.add(if (gridMode) "Switch to list view" else "Switch to grid view").setOnMenuItemClickListener { gridMode = !gridMode; refreshTabs(); true }
+                menu.add("Close tab switcher").setOnMenuItemClickListener { dialog.dismiss(); true }
+                show()
+            }
+        }
+        header.addView(more)
+        searchRow.addView(search)
+        search.addTextChangedListener(simpleWatcher { refreshTabs() })
+        root.addView(header)
+        root.addView(tabsBar, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(17) })
+        root.addView(searchRow, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+        root.addView(sectionRow, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(15); bottomMargin = dp(8) })
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        dialog.setContentView(root)
+        dialog.setOnDismissListener { }
+        dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(page))
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            statusBarColor = page; navigationBarColor = page
+            decorView.systemUiVisibility = if (light) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
+        }
+        refreshTabs()
     }
 
     private fun showTabActions(tab: BrowserTab) {
