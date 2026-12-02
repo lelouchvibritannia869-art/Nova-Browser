@@ -3,6 +3,7 @@
 #include <QTemporaryDir>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QLockFile>
 #include <QtTest>
 #include <QUrlQuery>

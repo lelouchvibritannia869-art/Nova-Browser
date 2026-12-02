@@ -327,7 +327,7 @@ bool BrowserDataStore::saveToDisk() {
 bool BrowserDataStore::isSafeWebUrl(const QUrl &url) { return nova::isSafeWebUrl(url); }
 
 bool BrowserDataStore::addBookmark(const QUrl &url, const QString &title) {
-    if (!isSafeWebUrl(url)) return false;
+    if (!isSafeWebUrl(url)) { lastError_ = QStringLiteral("Only safe HTTP(S) URLs can be bookmarked."); return false; }
     QLockFile lock(filePath_ + QStringLiteral(".lock"));
     if (!reloadForWrite(lock)) return false;
     for (const auto &item : bookmarks_)
@@ -346,7 +346,7 @@ bool BrowserDataStore::addBookmark(const QUrl &url, const QString &title) {
 }
 
 bool BrowserDataStore::recordVisit(const QUrl &url, const QString &title) {
-    if (!isSafeWebUrl(url)) return false;
+    if (!isSafeWebUrl(url)) { lastError_ = QStringLiteral("Only safe HTTP(S) URLs can be added to history."); return false; }
     QLockFile lock(filePath_ + QStringLiteral(".lock"));
     if (!reloadForWrite(lock)) return false;
     const QJsonArray previous = history_;
@@ -364,7 +364,7 @@ bool BrowserDataStore::recordVisit(const QUrl &url, const QString &title) {
 }
 
 bool BrowserDataStore::removeBookmark(const QUrl &url) {
-    if (!isSafeWebUrl(url)) return false;
+    if (!isSafeWebUrl(url)) { lastError_ = QStringLiteral("Only safe HTTP(S) bookmarks can be removed."); return false; }
     QLockFile lock(filePath_ + QStringLiteral(".lock"));
     if (!reloadForWrite(lock)) return false;
     const QJsonArray previous = bookmarks_;
