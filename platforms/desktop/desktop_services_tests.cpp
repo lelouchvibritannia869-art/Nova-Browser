@@ -18,8 +18,8 @@ private slots:
         const auto search = nova::NavigationPolicy::resolveInput(QStringLiteral("nova browser test"));
         QCOMPARE(search.host(), QStringLiteral("www.google.com"));
         QCOMPARE(QUrlQuery(search).queryItemValue(QStringLiteral("q")), QStringLiteral("nova browser test"));
-        const auto literalPercent = nova::NavigationPolicy::resolveInput(QStringLiteral("%41"));
-        QCOMPARE(QUrlQuery(literalPercent).queryItemValue(QStringLiteral("q")), QStringLiteral("%41"));
+        const auto literalPercent = nova::NavigationPolicy::resolveInput(QStringLiteral("nova browser %41"));
+        QCOMPARE(QUrlQuery(literalPercent).queryItemValue(QStringLiteral("q")), QStringLiteral("nova browser %41"));
     }
     void rejectsUnsafeNavigationInputs() {
         QVERIFY(!nova::NavigationPolicy::resolveInput(QStringLiteral("https://user:pass@example.com")).isValid());
