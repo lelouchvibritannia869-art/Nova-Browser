@@ -186,7 +186,7 @@ class MainActivity : ComponentActivity() {
         val surface = if (lightTheme) Color.WHITE else Color.rgb(31, 32, 38)
         val foreground = if (lightTheme) Color.rgb(32, 33, 36) else Color.WHITE
         val muted = if (lightTheme) Color.rgb(104, 112, 125) else Color.LTGRAY
-        val purple = Color.rgb(168, 85, 247)
+        val purple = Color.rgb(169, 154, 203)
         window.statusBarColor = pageBackground
         window.navigationBarColor = pageBackground
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
@@ -2016,7 +2016,7 @@ class MainActivity : ComponentActivity() {
         val primaryText = if (night) Color.rgb(245, 246, 252) else Color.rgb(27, 29, 42)
         val secondaryText = if (night) Color.WHITE else Color.rgb(105, 111, 130)
         val outline = if (night) Color.rgb(55, 58, 75) else Color.rgb(226, 229, 238)
-        val accent = Color.rgb(168, 85, 247)
+        val accent = Color.rgb(169, 154, 203)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(18))
