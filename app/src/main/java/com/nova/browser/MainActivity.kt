@@ -2113,7 +2113,7 @@ class MainActivity : ComponentActivity() {
             secureDns = toggle(this, "Use Secure DNS", "Resolve DNS through an encrypted HTTPS resolver.", current.secureDnsEnabled)
             strictDns = toggle(this, "Strict DNS mode", "Do not fall back to the system resolver if the custom resolver fails.", current.secureDnsStrict)
             addField(this, resolver)
-            addView(TextView(this).apply {
+            addView(TextView(this@MainActivity).apply {
                 text = "Strict mode is fail-closed. Enter a valid HTTPS resolver URL even when Secure DNS is currently switched off."
                 textSize = 11f
                 setTextColor(secondaryText)
@@ -2122,7 +2122,7 @@ class MainActivity : ComponentActivity() {
         }
 
         section("Mode & protection notes", "Know which network route each browsing mode uses.") {
-            addView(TextView(this).apply {
+            addView(TextView(this@MainActivity).apply {
                 text = "• Normal tabs use Cefrium. 1VPN is an optional browser-only proxy.\n\n• Private tabs use an isolated GeckoView session and do not use Tor.\n\n• Guest mode uses the isolated GeckoView + Tor route. If Tor is unavailable, Guest mode must not silently fall back to a direct connection.\n\n• These browser settings do not protect other apps on your phone. Some protections are engine-specific or best-effort."
                 textSize = 12f
                 setTextColor(secondaryText)
@@ -2552,7 +2552,6 @@ class MainActivity : ComponentActivity() {
         aiImageExecutor.shutdownNow()
         newsExecutor.shutdownNow()
         downloadExecutor.shutdown()
-        torProbeExecutor.shutdownNow()
         accountExecutor.shutdown()
         aiExecutor.shutdown()
         super.onDestroy()
