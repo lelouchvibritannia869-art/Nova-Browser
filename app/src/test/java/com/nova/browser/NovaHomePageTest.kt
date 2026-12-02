@@ -46,7 +46,10 @@ class NovaHomePageTest {
         assertTrue(page.contains("voice-search"))
         assertTrue(page.contains("Voice search"))
         assertTrue(page.contains("lens-search"))
-        assertTrue(page.contains("https://lens.google.com/"))
+        assertTrue(page.contains("https://lens.google.com/upload"))
+        assertTrue(page.contains("lens-glass"))
+        assertTrue(page.contains("lens-core"))
+        assertTrue(page.contains("Search with Google Lens"))
         assertTrue(page.contains("SpeechRecognition"))
         assertTrue(page.contains("Google Lens"))
     }
