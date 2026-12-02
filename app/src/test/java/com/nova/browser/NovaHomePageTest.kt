@@ -41,6 +41,16 @@ class NovaHomePageTest {
         assertTrue(!page.contains("<button type="))
     }
 
+    @Test fun searchBarOffersVoiceSearchAndGoogleLensActions() {
+        val page = html(SearchProvider.PERPLEXITY)
+        assertTrue(page.contains("voice-search"))
+        assertTrue(page.contains("Voice search"))
+        assertTrue(page.contains("lens-search"))
+        assertTrue(page.contains("https://lens.google.com/"))
+        assertTrue(page.contains("SpeechRecognition"))
+        assertTrue(page.contains("Google Lens"))
+    }
+
     @Test fun startPageKeepsThemePalettesAndProviderLabel() {
         val dark = html(SearchProvider.PERPLEXITY, HomePageTheme.MIDNIGHT)
         val light = html(SearchProvider.PERPLEXITY, HomePageTheme.LIGHT)
