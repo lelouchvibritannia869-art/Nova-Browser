@@ -186,7 +186,7 @@ class MainActivity : ComponentActivity() {
         val surface = if (lightTheme) Color.WHITE else Color.rgb(31, 32, 38)
         val foreground = if (lightTheme) Color.rgb(32, 33, 36) else Color.WHITE
         val muted = if (lightTheme) Color.rgb(104, 112, 125) else Color.LTGRAY
-        val purple = Color.rgb(124, 58, 237)
+        val purple = Color.rgb(168, 85, 247)
         window.statusBarColor = pageBackground
         window.navigationBarColor = pageBackground
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
@@ -215,7 +215,7 @@ class MainActivity : ComponentActivity() {
             contentDescription = when (label) { "‹" -> "Back"; "›" -> "Forward"; "⌂" -> "Home"; "⋮" -> "More options"; "Go" -> "Search or open address"; else -> if (label.length <= 3) "Choose search engine" else "Open tabs" }
             isAllCaps = false
             textSize = 14f
-            setTextColor(if (accent) Color.WHITE else foreground)
+            setTextColor(if (accent) Color.rgb(32, 16, 48) else foreground)
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
                 setColor(if (accent) purple else surface)
@@ -2016,7 +2016,7 @@ class MainActivity : ComponentActivity() {
         val primaryText = if (night) Color.rgb(245, 246, 252) else Color.rgb(27, 29, 42)
         val secondaryText = if (night) Color.WHITE else Color.rgb(105, 111, 130)
         val outline = if (night) Color.rgb(55, 58, 75) else Color.rgb(226, 229, 238)
-        val accent = Color.rgb(124, 58, 237)
+        val accent = Color.rgb(168, 85, 247)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(18))

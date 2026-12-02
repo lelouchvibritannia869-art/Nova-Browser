@@ -28,7 +28,7 @@ class NovaHomePageTest {
         assertTrue(page.contains("Quick access"))
         assertTrue(page.contains("Wikipedia"))
         assertTrue(page.contains("Perplexity"))
-        assertTrue(page.contains("--accent:#7C3AED"))
+        assertTrue(page.contains("--accent:#A855F7"))
         assertTrue(page.contains("prefers-reduced-motion"))
     }
 
@@ -47,7 +47,7 @@ class NovaHomePageTest {
         assertTrue(page.contains("Voice search"))
         assertTrue(page.contains("lens-search"))
         assertTrue(page.contains("2.6"))
-        assertTrue(page.contains("#7C3AED"))
+        assertTrue(page.contains("#A855F7"))
         assertTrue(page.contains("<circle"))
         assertTrue(page.contains("https://lens.google.com/upload"))
         assertTrue(page.contains("id=\"voice-search\""))
