@@ -52,7 +52,7 @@ jobs:
           path: nova-desktop-${{ matrix.platform }}.*
           if-no-files-found: error
   macos-platforms:
-    name: macOS desktop and iOS Simulator
+    name: macOS desktop and iOS compatibility tests
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -81,8 +81,8 @@ jobs:
         run: brew install xcodegen
       - name: Generate Xcode project
         run: xcodegen generate --spec platforms/ios/project.yml
-      - name: Run iOS resolver unit tests
-        run: xcodebuild test -project platforms/ios/Nova.xcodeproj -scheme Nova -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO
+      - name: Run iOS resolver unit tests on Apple Silicon compatibility target
+        run: xcodebuild test -project platforms/ios/Nova.xcodeproj -scheme Nova -destination 'platform=macOS,variant=Designed for [iPad,iPhone]' -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO
       - name: Build iOS simulator package
         run: xcodebuild build -project platforms/ios/Nova.xcodeproj -scheme Nova -sdk iphonesimulator -configuration Release -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO
       - name: Package iOS simulator app
