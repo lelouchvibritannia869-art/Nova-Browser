@@ -1582,7 +1582,7 @@ class MainActivity : ComponentActivity() {
             card.addView(info)
             parent.addView(card)
         }
-        refreshTabs = {
+        refreshTabs = refreshTabs@{
             val count = tabManager.all().count { it.mode == selectedMode }
             val modeName = when (selectedMode) { TabMode.NORMAL -> "Normal"; TabMode.PRIVATE -> "Private"; TabMode.GUEST -> "Guest" }
             title.text = "Your tabs"
@@ -1613,7 +1613,7 @@ class MainActivity : ComponentActivity() {
                 val message = label(note, 13f, muted); message.gravity = Gravity.CENTER; message.setPadding(0, dp(10), 0, 0)
                 empty.addView(message)
                 content.addView(empty, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-                return
+                return@refreshTabs
             }
             val query = search.text.toString().trim().lowercase()
             val rows = tabManager.all().filter { tab -> tab.mode == TabMode.NORMAL &&
@@ -1623,7 +1623,7 @@ class MainActivity : ComponentActivity() {
                 val empty = label(if (query.isBlank()) "No normal tabs yet. Tap + to open one." else "No tabs match your search.", 14f, muted)
                 empty.gravity = Gravity.CENTER; empty.setPadding(dp(20), dp(54), dp(20), dp(54))
                 content.addView(empty)
-                return
+                return@refreshTabs
             }
             if (gridMode) {
                 rows.chunked(2).forEach { pair ->
