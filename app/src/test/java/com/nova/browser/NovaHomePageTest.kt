@@ -1,19 +1,42 @@
 package com.nova.browser
 
 import com.nova.browser.data.SearchProvider
+import com.nova.browser.data.HomePageTheme
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
 
 class NovaHomePageTest {
-    @Test fun startPageIsLocalAndUsesSelectedSearchProvider() {
-        val uri = NovaHomePage.dataUri(SearchProvider.PERPLEXITY)
+    private fun html(provider: SearchProvider, theme: HomePageTheme = HomePageTheme.KALI_DRAGON): String {
+        val uri = NovaHomePage.dataUri(provider, theme)
         assertTrue(uri.startsWith("data:text/html;base64,"))
-        val html = String(Base64.getDecoder().decode(uri.substringAfter(',')), Charsets.UTF_8)
-        assertTrue(html.contains("NOVA"))
-        assertTrue(html.contains("action=\"https://www.perplexity.ai/search\""))
-        assertTrue(html.contains("name=\"q\""))
-        assertTrue(html.contains("https://www.youtube.com/"))
-        assertTrue(html.contains("https://github.com/"))
+        return String(Base64.getDecoder().decode(uri.substringAfter(',')), Charsets.UTF_8)
+    }
+
+    @Test fun startPageIsLocalAndUsesSelectedSearchProvider() {
+        val page = html(SearchProvider.PERPLEXITY)
+        assertTrue(page.contains("Nova"))
+        assertTrue(page.contains("action=\"https://www.perplexity.ai/search\""))
+        assertTrue(page.contains("name=\"q\""))
+        assertTrue(page.contains("https://www.youtube.com/"))
+        assertTrue(page.contains("https://github.com/"))
+    }
+
+    @Test fun startPageHasChromeStyleSearchAndQuickAccess() {
+        val page = html(SearchProvider.PERPLEXITY)
+        assertTrue(page.contains("Search or enter a website"))
+        assertTrue(page.contains("Quick access"))
+        assertTrue(page.contains("Wikipedia"))
+        assertTrue(page.contains("Perplexity"))
+        assertTrue(page.contains("--accent:#7C3AED"))
+        assertTrue(page.contains("prefers-reduced-motion"))
+    }
+
+    @Test fun startPageKeepsThemePalettesAndProviderLabel() {
+        val dark = html(SearchProvider.PERPLEXITY, HomePageTheme.MIDNIGHT)
+        val light = html(SearchProvider.PERPLEXITY, HomePageTheme.LIGHT)
+        assertTrue(dark.contains("--bg:#101827"))
+        assertTrue(light.contains("--bg:#f5f6f8"))
+        assertTrue(dark.contains("Searching with <strong>Perplexity</strong>"))
     }
 }
