@@ -83,6 +83,7 @@ class GeckoBrowserEngine(
     override var onPageError: ((String?) -> Unit)? = null
     override var onPageStarted: ((String) -> Unit)? = null
     override var onTitleChanged: ((String) -> Unit)? = null
+    override var onInternalNavigation: ((String) -> Boolean)? = null
     var onFilePrompt: ((FilePrompt) -> GeckoResult<PromptResponse>?)? = null
     var onCrashRecovered: (() -> Unit)? = null
 
@@ -151,6 +152,17 @@ class GeckoBrowserEngine(
             }
         }
         target.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<GeckoSession.NavigationDelegate.AllowOrDeny>? {
+                if (request.uri == NOVA_QUICK_SETTINGS_URL) {
+                    onInternalNavigation?.invoke(request.uri)
+                    return GeckoResult.fromValue(GeckoSession.NavigationDelegate.AllowOrDeny.DENY)
+                }
+                return GeckoResult.fromValue(GeckoSession.NavigationDelegate.AllowOrDeny.ALLOW)
+            }
+
             override fun onLoadError(
                 session: GeckoSession,
                 uri: String?,

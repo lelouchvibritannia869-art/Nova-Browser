@@ -11,6 +11,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.content.res.Configuration
@@ -34,6 +35,8 @@ import android.widget.Filter.FilterResults
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ProgressBar
+import android.widget.PopupWindow
+import android.widget.Switch
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
@@ -86,6 +89,7 @@ import com.nova.browser.engine.GeckoBrowserEngine
 import com.nova.browser.engine.MemoryBudgetPolicy
 import com.nova.browser.engine.PictureInPicturePolicy
 import com.nova.browser.engine.TabMode
+import com.nova.browser.engine.NOVA_QUICK_SETTINGS_URL
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.FilePrompt
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
@@ -363,6 +367,16 @@ class MainActivity : ComponentActivity() {
         val engine: BrowserEngine = when (networkPlan.engine) {
             EngineType.CEFRIUM -> CefriumBrowserEngine(this, route)
             EngineType.GECKO -> GeckoBrowserEngine(this, networkRoute = route)
+        }
+        engine.onInternalNavigation = { requestedUrl ->
+            if (requestedUrl == NOVA_QUICK_SETTINGS_URL && tabManager.activeTabId == tab.id && currentUrl == NOVA_HOME_URL) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && tabManager.activeTabId == tab.id && currentUrl == NOVA_HOME_URL) {
+                        showQuickSettings()
+                    }
+                }
+                true
+            } else false
         }
         if (engine is GeckoBrowserEngine && route == BrowserNetworkRoute.ONE_VPN) {
             engine.onProxyFailure = { runOnUiThread {
@@ -742,6 +756,139 @@ class MainActivity : ComponentActivity() {
                 android.util.Log.e("NovaBrowser", "Could not persist the current tab snapshot", error)
                 if (!isFinishing && !isDestroyed) Toast.makeText(this, "Tabs remain open, but their latest state could not be saved.", Toast.LENGTH_LONG).show()
             }
+    }
+
+    private fun showQuickSettings() {
+        if (!::browser.isInitialized || !::settings.isInitialized || !::browserContainer.isInitialized) return
+        val initial = settings.read()
+        val light = initial.homePageTheme.name == "LIGHT"
+        val surface = if (light) Color.WHITE else Color.rgb(36, 33, 44)
+        val foreground = if (light) Color.rgb(64, 56, 74) else Color.rgb(231, 225, 239)
+        val muted = if (light) Color.rgb(130, 123, 137) else Color.rgb(184, 177, 194)
+        val outline = if (light) Color.rgb(234, 230, 239) else Color.rgb(56, 51, 66)
+        val purple = Color.rgb(155, 134, 200)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(surface)
+                cornerRadius = dp(15).toFloat()
+                setStroke(dp(1), outline)
+            }
+        }
+        val popup = PopupWindow(panel, dp(224), ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
+            isOutsideTouchable = true
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            elevation = dp(12).toFloat()
+        }
+        panel.addView(TextView(this).apply {
+            text = "Quick Settings"
+            textSize = 12f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(foreground)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(3), 0, 0, dp(4))
+        }, LinearLayout.LayoutParams(-1, dp(26)))
+
+        fun addSetting(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean, Switch) -> Unit) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(3), 0, dp(1), 0)
+                minimumHeight = dp(30)
+            }
+            val title = TextView(this).apply {
+                text = label
+                textSize = 11.5f
+                includeFontPadding = false
+                setTextColor(if (enabled) foreground else muted)
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(title, LinearLayout.LayoutParams(0, -1, 1f))
+            val toggle = Switch(this).apply {
+                isChecked = checked
+                isEnabled = enabled
+                showText = false
+                minWidth = dp(40)
+                minimumWidth = dp(40)
+                minimumHeight = dp(25)
+                scaleX = 0.82f
+                scaleY = 0.82f
+                thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+                trackTintList = android.content.res.ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(purple, if (light) Color.rgb(205, 201, 211) else Color.rgb(91, 85, 101))
+                )
+            }
+            row.addView(toggle, LinearLayout.LayoutParams(dp(44), dp(30)))
+            toggle.setOnCheckedChangeListener { _, value -> onChange(value, toggle) }
+            row.alpha = if (enabled) 1f else 0.55f
+            panel.addView(row, LinearLayout.LayoutParams(-1, dp(30)))
+        }
+
+        fun applyPrivacySetting(toggle: Switch, transform: (com.nova.browser.data.BrowserSettings) -> com.nova.browser.data.BrowserSettings) {
+            val before = settings.read()
+            val after = settings.update(transform)
+            if (after != before && !restartLiveSessionsForPrivacyChange { settings.update { before } }) {
+                toggle.isChecked = when {
+                    after.trackingProtection != before.trackingProtection -> before.trackingProtection
+                    after.dataSaver != before.dataSaver -> before.dataSaver
+                    after.fingerprintingProtection != before.fingerprintingProtection -> before.fingerprintingProtection
+                    after.secureDnsEnabled != before.secureDnsEnabled -> before.secureDnsEnabled
+                    else -> before.oneVpnEnabled
+                }
+            }
+        }
+
+        addSetting("Block ads and trackers", initial.trackingProtection) { value, toggle ->
+            applyPrivacySetting(toggle) { it.copy(trackingProtection = value) }
+        }
+        addSetting("Data Saver", initial.dataSaver, enabled = browser.type == EngineType.CEFRIUM) { value, toggle ->
+            applyPrivacySetting(toggle) { it.copy(dataSaver = value) }
+        }
+        addSetting("Reduce fingerprinting", initial.fingerprintingProtection) { value, toggle ->
+            applyPrivacySetting(toggle) { it.copy(fingerprintingProtection = value) }
+        }
+        addSetting("Use Secure DNS", initial.secureDnsEnabled) { value, toggle ->
+            applyPrivacySetting(toggle) { it.copy(secureDnsEnabled = value) }
+        }
+        addSetting("1VPN browser proxy", initial.oneVpnEnabled) { value, toggle ->
+            applyPrivacySetting(toggle) { it.copy(oneVpnEnabled = value) }
+        }
+        addSetting("Desktop site", desktopMode) { value, _ ->
+            desktopMode = value
+            browser.setDesktopMode(value)
+            Toast.makeText(this, if (value) "Desktop site enabled" else "Mobile site enabled", Toast.LENGTH_SHORT).show()
+        }
+
+        val divider = View(this).apply { setBackgroundColor(outline) }
+        panel.addView(divider, LinearLayout.LayoutParams(-1, dp(1)).apply {
+            topMargin = dp(4); bottomMargin = dp(3)
+        })
+        fun addLink(label: String, action: () -> Unit) {
+            val link = TextView(this).apply {
+                text = label
+                textSize = 11.5f
+                includeFontPadding = false
+                setTextColor(foreground)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(3), 0, 0, 0)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { popup.dismiss(); action() }
+                val selectable = android.util.TypedValue()
+                theme.resolveAttribute(android.R.attr.selectableItemBackground, selectable, true)
+                background = if (selectable.resourceId != 0) {
+                    androidx.core.content.ContextCompat.getDrawable(this@MainActivity, selectable.resourceId)
+                } else null
+            }
+            panel.addView(link, LinearLayout.LayoutParams(-1, dp(27)))
+        }
+        addLink("Downloads") { showDownloads() }
+        addLink("Bookmarks") { showBookmarks() }
+        addLink("History") { showHistory() }
+        addLink("All settings") { showSettings() }
+        popup.showAtLocation(window.decorView, Gravity.TOP or Gravity.END, dp(12), dp(66))
     }
 
     private fun showMenu(anchor: View) {

@@ -4,6 +4,8 @@ import android.content.Intent
 import android.view.View
 
 enum class EngineType { CEFRIUM, GECKO }
+
+const val NOVA_QUICK_SETTINGS_URL = "nova://quick-settings"
 enum class TabMode { NORMAL, PRIVATE, GUEST }
 
 object PictureInPicturePolicy {
@@ -29,6 +31,9 @@ interface BrowserEngine {
     var onPageStarted: ((String) -> Unit)?
     var onPageError: ((String?) -> Unit)?
     var onTitleChanged: ((String) -> Unit)?
+    var onInternalNavigation: ((String) -> Boolean)?
+        get() = null
+        set(value) {}
     fun loadUrl(url: String)
     fun goBack()
     fun goForward() {}
