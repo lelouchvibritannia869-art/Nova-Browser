@@ -884,6 +884,10 @@ class MainActivity : ComponentActivity() {
             }
             panel.addView(link, LinearLayout.LayoutParams(-1, dp(27)))
         }
+        addLink("AI Assistant") { showAiAssistant() }
+        if (browser is CefriumBrowserEngine && tabManager.active()?.mode == TabMode.NORMAL) {
+            addLink("Site privacy settings") { showSitePrivacySettings() }
+        }
         addLink("Downloads") { showDownloads() }
         addLink("Bookmarks") { showBookmarks() }
         addLink("History") { showHistory() }
@@ -1519,6 +1523,7 @@ class MainActivity : ComponentActivity() {
             background = android.graphics.drawable.GradientDrawable().apply { setColor(surface); cornerRadius = dp(24).toFloat() }
         }
         val chipViews = linkedMapOf<TabMode, TextView>()
+        var refreshTabs: () -> Unit = {}
         val searchRow = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val sectionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val sectionTitle = label("Normal browsing", 13f, muted, true)
@@ -1577,7 +1582,7 @@ class MainActivity : ComponentActivity() {
             card.addView(info)
             parent.addView(card)
         }
-        fun refreshTabs() {
+        refreshTabs = {
             val count = tabManager.all().count { it.mode == selectedMode }
             val modeName = when (selectedMode) { TabMode.NORMAL -> "Normal"; TabMode.PRIVATE -> "Private"; TabMode.GUEST -> "Guest" }
             title.text = "Your tabs"
@@ -1813,7 +1818,7 @@ class MainActivity : ComponentActivity() {
             minWidth = 0
             minimumWidth = 0
             setPadding(0, 0, 0, 0)
-            background = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            this.background = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
             setTextColor(foreground)
         }
         val closeButton = Button(this).apply {
@@ -1823,7 +1828,7 @@ class MainActivity : ComponentActivity() {
             minWidth = 0
             minimumWidth = 0
             setPadding(0, 0, 0, 0)
-            background = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            this.background = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
             setTextColor(foreground)
         }
         header.addView(trashButton, LinearLayout.LayoutParams(dp(42), dp(44)))
@@ -1834,7 +1839,7 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), 0, dp(10), 0)
-            background = android.graphics.drawable.GradientDrawable().apply {
+            this.background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(surface)
                 cornerRadius = dp(13).toFloat()
                 setStroke(dp(1), divider)
@@ -1846,9 +1851,9 @@ class MainActivity : ComponentActivity() {
             textSize = 14f
             setTextColor(foreground)
             setHintTextColor(muted)
-            singleLine = true
+            setSingleLine(true)
             inputType = android.text.InputType.TYPE_CLASS_TEXT
-            background = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            this.background = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
             setPadding(dp(3), 0, 0, 0)
         }
         searchBox.addView(search, LinearLayout.LayoutParams(0, dp(42), 1f))
@@ -1858,7 +1863,7 @@ class MainActivity : ComponentActivity() {
 
         val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
         val rowsColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(rowsColumn, ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        scroll.addView(rowsColumn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         page.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         val selectedUrls = linkedSetOf<String>()
@@ -1906,7 +1911,7 @@ class MainActivity : ComponentActivity() {
                 val host = runCatching { java.net.URI(entry.url).host.orEmpty() }.getOrDefault("")
                 val favicon = label(host.firstOrNull()?.uppercaseChar()?.toString() ?: "•", 11f, accent, true).apply {
                     gravity = Gravity.CENTER
-                    background = android.graphics.drawable.GradientDrawable().apply {
+                    this.background = android.graphics.drawable.GradientDrawable().apply {
                         setColor(selectedBackground)
                         cornerRadius = dp(7).toFloat()
                     }

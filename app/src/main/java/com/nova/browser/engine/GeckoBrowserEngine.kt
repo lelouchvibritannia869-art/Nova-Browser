@@ -5,6 +5,7 @@ import android.net.Uri
 import android.content.Context
 import java.io.File
 import com.nova.browser.data.BrowserSettingsRepository
+import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.MediaSession
 import org.mozilla.geckoview.GeckoRuntime
@@ -155,12 +156,12 @@ class GeckoBrowserEngine(
             override fun onLoadRequest(
                 session: GeckoSession,
                 request: GeckoSession.NavigationDelegate.LoadRequest
-            ): GeckoResult<GeckoSession.NavigationDelegate.AllowOrDeny>? {
+            ): GeckoResult<AllowOrDeny>? {
                 if (request.uri == NOVA_QUICK_SETTINGS_URL) {
                     onInternalNavigation?.invoke(request.uri)
-                    return GeckoResult.fromValue(GeckoSession.NavigationDelegate.AllowOrDeny.DENY)
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
                 }
-                return GeckoResult.fromValue(GeckoSession.NavigationDelegate.AllowOrDeny.ALLOW)
+                return GeckoResult.fromValue(AllowOrDeny.ALLOW)
             }
 
             override fun onLoadError(

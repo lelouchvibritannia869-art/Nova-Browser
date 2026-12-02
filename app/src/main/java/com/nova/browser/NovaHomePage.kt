@@ -80,7 +80,7 @@ input{min-width:0;flex:1;border:0;outline:0;background:transparent;color:var(--f
 
     private fun escapeHtml(value: String): String = value
         .replace("&", "&amp;")
-        .replace(""", "&quot;")
+        .replace(34.toChar().toString(), "&quot;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
 }
