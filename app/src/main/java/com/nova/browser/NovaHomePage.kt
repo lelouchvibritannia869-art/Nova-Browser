@@ -11,9 +11,9 @@ object NovaHomePage {
         val safeAction = escapeHtml(action)
         val safeProvider = escapeHtml(provider.label)
         val palette = when (theme) {
-            HomePageTheme.KALI_DRAGON -> "--bg:#101114;--fg:#f5f5f7;--muted:#a6a8b0;--panel:#1d1f25;--border:#343640;--mark:rgba(124,58,237,.13);--tile:#202229"
-            HomePageTheme.MIDNIGHT -> "--bg:#101827;--fg:#f2f6ff;--muted:#aab8ce;--panel:#1b2940;--border:#35445d;--mark:rgba(124,58,237,.18);--tile:#202e46"
-            HomePageTheme.LIGHT -> "--bg:#f5f6f8;--fg:#202124;--muted:#68707d;--panel:#fff;--border:#e1e4e9;--mark:rgba(124,58,237,.09);--tile:#fff"
+            HomePageTheme.KALI_DRAGON -> "--bg:#101114;--fg:#f5f5f7;--muted:#a6a8b0;--panel:#1d1f25;--border:#343640;--mark:rgba(168,85,247,.13);--tile:#202229"
+            HomePageTheme.MIDNIGHT -> "--bg:#101827;--fg:#f2f6ff;--muted:#aab8ce;--panel:#1b2940;--border:#35445d;--mark:rgba(168,85,247,.18);--tile:#202e46"
+            HomePageTheme.LIGHT -> "--bg:#f5f6f8;--fg:#202124;--muted:#68707d;--panel:#fff;--border:#e1e4e9;--mark:rgba(168,85,247,.09);--tile:#fff"
         }
         val mark = if (theme == HomePageTheme.KALI_DRAGON) "<div class=\"dragon\" aria-hidden=\"true\">🐉</div>" else ""
         val html = """<!doctype html>
@@ -41,7 +41,7 @@ input{min-width:0;flex:1;border:0;outline:0;background:transparent;color:var(--f
 </style></head>
 <body>$mark<main>
 <header><div class="brand"><span class="brand-mark" aria-hidden="true">N</span><div class="logo">Nova</div></div><p class="tagline">A faster place to start browsing</p></header>
-<form class="search" action="$safeAction" method="get" role="search"><span class="search-icon" aria-hidden="true">⌕</span><input id="nova-search-input" name="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Search or enter a website" aria-label="Search the web"><button id="voice-search" class="search-action" type="button" aria-label="Voice search" title="Voice search"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v4m-4 0h8"/></svg></button><a id="lens-search" class="search-action lens-action" href="https://lens.google.com/upload" target="_blank" rel="noopener noreferrer" aria-label="Google Lens" title="Google Lens"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="lens-blue" d="M4 9V6a2 2 0 0 1 2-2h3"/><path class="lens-red" d="M15 4h3a2 2 0 0 1 2 2v3"/><path class="lens-yellow" d="M20 15v3a2 2 0 0 1-2 2h-3"/><path class="lens-green" d="M9 20H6a2 2 0 0 1-2-2v-3"/><circle cx=\"12\" cy=\"12\" r=\"2.6\" fill=\"#7C3AED\" stroke=\"none\"/></svg></a></form>
+<form class="search" action="$safeAction" method="get" role="search"><span class="search-icon" aria-hidden="true">⌕</span><input id="nova-search-input" name="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Search or enter a website" aria-label="Search the web"><button id="voice-search" class="search-action" type="button" aria-label="Voice search" title="Voice search"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v4m-4 0h8"/></svg></button><a id="lens-search" class="search-action lens-action" href="https://lens.google.com/upload" target="_blank" rel="noopener noreferrer" aria-label="Google Lens" title="Google Lens"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="lens-blue" d="M4 9V6a2 2 0 0 1 2-2h3"/><path class="lens-red" d="M15 4h3a2 2 0 0 1 2 2v3"/><path class="lens-yellow" d="M20 15v3a2 2 0 0 1-2 2h-3"/><path class="lens-green" d="M9 20H6a2 2 0 0 1-2-2v-3"/><circle cx=\"12\" cy=\"12\" r=\"2.6\" fill=\"#A855F7\" stroke=\"none\"/></svg></a></form>
 <div id="search-suggestions" class="search-suggestions" role="listbox" aria-label="Search recommendations"></div>
 <p class="provider">Searching with <strong>$safeProvider</strong></p>
 <h2 class="section-title">Quick access</h2>
