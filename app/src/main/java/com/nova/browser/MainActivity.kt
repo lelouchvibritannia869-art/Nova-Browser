@@ -1630,29 +1630,279 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showHistory() {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(4)) }
-        val search = EditText(this).apply { hint = "Search history" }
-        val list = ListView(this); box.addView(search); box.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(380)))
-        var rows = emptyList<com.nova.browser.engine.NavigationRecord>()
+        val dark = settings.read().darkMode
+        val background = Color.parseColor(if (dark) "#17151D" else "#F5F4F8")
+        val surface = Color.parseColor(if (dark) "#24212C" else "#FFFFFF")
+        val foreground = Color.parseColor(if (dark) "#E7E1EF" else "#40384A")
+        val muted = Color.parseColor(if (dark) "#B8B1C2" else "#827B89")
+        val divider = Color.parseColor(if (dark) "#393442" else "#E9E5EE")
+        val accent = Color.parseColor("#9B86C8")
+        val selectedBackground = Color.parseColor(if (dark) "#342D40" else "#F0EBF8")
+        val dialog = android.app.Dialog(this)
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(background)
+            setPadding(dp(15), dp(8), dp(15), dp(8))
+        }
+        fun label(textValue: String, size: Float, color: Int, bold: Boolean = false) =
+            TextView(this).apply {
+                text = textValue
+                textSize = size
+                setTextColor(color)
+                if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                gravity = Gravity.CENTER_VERTICAL
+            }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, 0, dp(5))
+        }
+        val title = label("History", 21f, foreground, true)
+        header.addView(title, LinearLayout.LayoutParams(0, dp(48), 1f))
+        val trashButton = Button(this).apply {
+            text = "🗑"
+            textSize = 18f
+            isAllCaps = false
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(0, 0, 0, 0)
+            background = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            setTextColor(foreground)
+        }
+        val closeButton = Button(this).apply {
+            text = "×"
+            textSize = 26f
+            isAllCaps = false
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(0, 0, 0, 0)
+            background = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            setTextColor(foreground)
+        }
+        header.addView(trashButton, LinearLayout.LayoutParams(dp(42), dp(44)))
+        header.addView(closeButton, LinearLayout.LayoutParams(dp(42), dp(44)))
+        page.addView(header)
+
+        val searchBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(10), 0)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(surface)
+                cornerRadius = dp(13).toFloat()
+                setStroke(dp(1), divider)
+            }
+        }
+        searchBox.addView(label("⌕", 21f, muted), LinearLayout.LayoutParams(dp(25), dp(42)))
+        val search = EditText(this).apply {
+            hint = "Search history"
+            textSize = 14f
+            setTextColor(foreground)
+            setHintTextColor(muted)
+            singleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            background = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            setPadding(dp(3), 0, 0, 0)
+        }
+        searchBox.addView(search, LinearLayout.LayoutParams(0, dp(42), 1f))
+        page.addView(searchBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)).apply {
+            bottomMargin = dp(5)
+        })
+
+        val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
+        val rowsColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(rowsColumn, ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        page.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        val selectedUrls = linkedSetOf<String>()
+        var visibleRows = emptyList<com.nova.browser.engine.NavigationRecord>()
+        val dateKey = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.getDefault())
+        val timeFormat = java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault())
+        val todayKey = dateKey.format(java.util.Date())
+        val yesterdayKey = dateKey.format(java.util.Date(System.currentTimeMillis() - 24L * 60L * 60L * 1000L))
+
         fun refresh() {
-            rows = history.search(search.text.toString(), 500)
-            list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_2, android.R.id.text1,
-                rows.map { "${it.title}\n${it.url} · ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.visitedAt))}" })
+            rowsColumn.removeAllViews()
+            val query = search.text?.toString()?.trim().orEmpty()
+            visibleRows = history.recent(500).filter { query.isEmpty() || it.url.contains(query, true) }
+            title.text = if (selectedUrls.isEmpty()) "History" else "${selectedUrls.size} selected"
+            if (visibleRows.isEmpty()) {
+                rowsColumn.addView(label(if (query.isEmpty()) "No browsing history yet" else "No matching history", 13f, muted).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(42), 0, dp(42))
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(100)))
+                return
+            }
+            var previousGroup = ""
+            visibleRows.forEach { entry ->
+                val visited = java.util.Date(entry.visitedAt)
+                val key = if (entry.visitedAt > 0L) dateKey.format(visited) else "older"
+                val group = when (key) {
+                    todayKey -> "TODAY"
+                    yesterdayKey -> "YESTERDAY"
+                    "older" -> "OLDER"
+                    else -> java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(visited).uppercase()
+                }
+                if (group != previousGroup) {
+                    rowsColumn.addView(label(group, 10f, muted, true).apply {
+                        letterSpacing = 0.09f
+                        setPadding(dp(2), dp(11), 0, dp(5))
+                    }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(27)))
+                    previousGroup = group
+                }
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(5), 0, dp(3), 0)
+                    if (entry.url in selectedUrls) setBackgroundColor(selectedBackground)
+                }
+                val host = runCatching { java.net.URI(entry.url).host.orEmpty() }.getOrDefault("")
+                val favicon = label(host.firstOrNull()?.uppercaseChar()?.toString() ?: "•", 11f, accent, true).apply {
+                    gravity = Gravity.CENTER
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(selectedBackground)
+                        cornerRadius = dp(7).toFloat()
+                    }
+                }
+                row.addView(favicon, LinearLayout.LayoutParams(dp(25), dp(25)).apply { rightMargin = dp(9) })
+                row.addView(label(entry.url, 12f, foreground), LinearLayout.LayoutParams(0, dp(42), 1f))
+                row.addView(label(if (entry.visitedAt > 0L) timeFormat.format(visited) else "", 10f, muted).apply {
+                    gravity = Gravity.CENTER_VERTICAL or Gravity.RIGHT
+                })
+                row.setOnClickListener {
+                    if (selectedUrls.isNotEmpty()) {
+                        if (!selectedUrls.add(entry.url)) selectedUrls.remove(entry.url)
+                        refresh()
+                    } else navigate(entry.url)
+                }
+                row.setOnLongClickListener {
+                    if (!selectedUrls.add(entry.url)) selectedUrls.remove(entry.url)
+                    refresh()
+                    true
+                }
+                rowsColumn.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(43)))
+                rowsColumn.addView(View(this).apply { setBackgroundColor(divider) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
+            }
         }
+
+        fun confirmDelete(message: String, action: () -> Unit) {
+            AlertDialog.Builder(this)
+                .setTitle("Delete browsing history?")
+                .setMessage(message)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Delete") { _, _ ->
+                    runCatching(action).onSuccess {
+                        selectedUrls.clear()
+                        refresh()
+                        Toast.makeText(this, "Browsing history deleted", Toast.LENGTH_SHORT).show()
+                    }.onFailure {
+                        Toast.makeText(this, "History couldn't be deleted. Please try again.", Toast.LENGTH_LONG).show()
+                    }
+                }.show()
+        }
+
+        val rangePopupContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(9))
+            setBackground(android.graphics.drawable.GradientDrawable().apply {
+                setColor(surface)
+                cornerRadius = dp(15).toFloat()
+                setStroke(dp(1), divider)
+            })
+            elevation = dp(14).toFloat()
+        }
+        rangePopupContent.addView(label("Clear browsing history", 12f, foreground, true).apply {
+            setPadding(dp(3), dp(2), 0, dp(8))
+        })
+        val rangeOptions = listOf(
+            "Last 15 minutes" to 15L * 60_000L,
+            "Last hour" to 60L * 60_000L,
+            "Last 6 hours" to 6L * 60L * 60_000L,
+            "Last 12 hours" to 12L * 60L * 60_000L,
+            "Last 24 hours" to 24L * 60L * 60_000L,
+            "Last 1 week" to 7L * 24L * 60L * 60_000L,
+            "All time" to Long.MAX_VALUE
+        )
+        val radioGroup = android.widget.RadioGroup(this).apply { orientation = android.widget.RadioGroup.VERTICAL }
+        var selectedRange = rangeOptions[4]
+        rangeOptions.forEachIndexed { index, option ->
+            val radio = android.widget.RadioButton(this).apply {
+                text = option.first
+                textSize = 12f
+                setTextColor(foreground)
+                buttonTintList = android.content.res.ColorStateList.valueOf(accent)
+                id = View.generateViewId()
+                setPadding(dp(2), 0, 0, 0)
+            }
+            radioGroup.addView(radio, android.widget.RadioGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)))
+            if (index == 4) radio.isChecked = true
+            radio.setOnClickListener { selectedRange = option }
+        }
+        rangePopupContent.addView(radioGroup)
+        val popupButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        val popupCancel = Button(this).apply { text = "Cancel"; isAllCaps = false; textSize = 11f; setTextColor(foreground) }
+        val popupDelete = Button(this).apply { text = "Delete"; isAllCaps = false; textSize = 11f; setTextColor(Color.WHITE); backgroundTintList = android.content.res.ColorStateList.valueOf(accent) }
+        popupButtons.addView(popupCancel)
+        popupButtons.addView(popupDelete)
+        rangePopupContent.addView(popupButtons)
+        val rangePopup = android.widget.PopupWindow(rangePopupContent, dp(220), ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            isOutsideTouchable = true
+            elevation = dp(14).toFloat()
+        }
+        trashButton.setOnClickListener {
+            if (selectedUrls.isNotEmpty()) {
+                confirmDelete("Delete ${selectedUrls.size} selected history item(s)? Bookmarks and downloads will not be affected.") {
+                    selectedUrls.toList().forEach(history::remove)
+                }
+            } else if (!rangePopup.isShowing) {
+                rangePopup.showAsDropDown(trashButton, -dp(220) + trashButton.width, dp(2))
+            }
+        }
+        popupCancel.setOnClickListener { rangePopup.dismiss() }
+        popupDelete.setOnClickListener {
+            rangePopup.dismiss()
+            val cutoff = selectedRange.second
+            val description = selectedRange.first.lowercase()
+            confirmDelete("Delete history from $description? This cannot be undone.") {
+                if (cutoff == Long.MAX_VALUE) history.clear()
+                else {
+                    val threshold = System.currentTimeMillis() - cutoff
+                    history.recent(2_000).filter { it.visitedAt >= threshold }.forEach { history.remove(it.url) }
+                }
+            }
+        }
+
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(7), dp(2), dp(2))
+        }
+        val count = label("Normal browsing history", 10f, muted)
+        footer.addView(count, LinearLayout.LayoutParams(0, dp(30), 1f))
+        val done = Button(this).apply {
+            text = "Done"
+            isAllCaps = false
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(accent)
+            setOnClickListener { rangePopup.dismiss(); dialog.dismiss() }
+        }
+        footer.addView(done)
+        page.addView(footer)
         search.addTextChangedListener(simpleWatcher { refresh() })
-        list.setOnItemClickListener { _, _, position, _ -> navigate(rows[position].url) }
-        list.setOnItemLongClickListener { _, _, position, _ ->
-            val item = rows[position]
-            AlertDialog.Builder(this).setItems(arrayOf("Open", "Remove from history")) { _, which ->
-                if (which == 0) navigate(item.url) else { history.remove(item.url); refresh() }
-            }.show(); true
-        }
-        AlertDialog.Builder(this).setTitle("History").setView(box).setPositiveButton("Done", null)
-            .setNeutralButton("Clear history") { _, _ ->
-                AlertDialog.Builder(this).setMessage("Clear all normal browsing history?")
-                    .setPositiveButton("Clear") { _, _ -> history.clear(); refresh() }.setNegativeButton("Cancel", null).show()
-            }.show()
+        closeButton.setOnClickListener { rangePopup.dismiss(); dialog.dismiss() }
+        dialog.setContentView(page)
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background))
+        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        dialog.setOnDismissListener { rangePopup.dismiss() }
         refresh()
+        dialog.show()
+        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     }
 
     private fun showDownloads() {
