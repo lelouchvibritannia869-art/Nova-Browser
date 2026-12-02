@@ -1,6 +1,9 @@
 #include "desktop_services.h"
 
 #include <QTemporaryDir>
+#include <QDir>
+#include <QFile>
+#include <QLockFile>
 #include <QtTest>
 #include <QUrlQuery>
 
@@ -14,6 +17,8 @@ private slots:
         const auto search = nova::NavigationPolicy::resolveInput(QStringLiteral("nova browser test"));
         QCOMPARE(search.host(), QStringLiteral("www.google.com"));
         QCOMPARE(QUrlQuery(search).queryItemValue(QStringLiteral("q")), QStringLiteral("nova browser test"));
+        const auto literalPercent = nova::NavigationPolicy::resolveInput(QStringLiteral("%41"));
+        QCOMPARE(QUrlQuery(literalPercent).queryItemValue(QStringLiteral("q")), QStringLiteral("%41"));
     }
     void rejectsUnsafeNavigationInputs() {
         QVERIFY(!nova::NavigationPolicy::resolveInput(QStringLiteral("https://user:pass@example.com")).isValid());
@@ -28,14 +33,14 @@ private slots:
             nova::BrowserDataStore store(path);
             QVERIFY(store.addBookmark(QUrl(QStringLiteral("https://example.com")), QStringLiteral("Example")));
             QVERIFY(!store.addBookmark(QUrl(QStringLiteral("file:///secret")), QStringLiteral("Unsafe")));
-            store.recordVisit(QUrl(QStringLiteral("https://example.org")), QStringLiteral("Visit"));
+            QVERIFY(store.recordVisit(QUrl(QStringLiteral("https://example.org")), QStringLiteral("Visit")));
             QCOMPARE(store.bookmarks().size(), 1);
             QCOMPARE(store.history().size(), 1);
         }
         nova::BrowserDataStore reopened(path);
         QCOMPARE(reopened.bookmarks().size(), 1);
         QCOMPARE(reopened.history().size(), 1);
-        reopened.clearHistory();
+        QVERIFY(reopened.clearHistory());
         QCOMPARE(reopened.history().size(), 0);
     }
     void persistsNormalTabsOnly() {
@@ -62,6 +67,60 @@ private slots:
         QVERIFY(nova::DomainRequestBlocker::isBlockedHost(QStringLiteral("ads.example.com"), blocker.blockedDomains()));
         QVERIFY(!nova::DomainRequestBlocker::isBlockedHost(QStringLiteral("notexample.com"), blocker.blockedDomains()));
         QVERIFY(!nova::DomainRequestBlocker::isBlockedHost(QStringLiteral("safe.test"), blocker.blockedDomains()));
+    }
+    void unreadableLibraryIsNotOverwritten() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("browser/library.json"));
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray broken = QByteArrayLiteral("{broken");
+        QCOMPARE(file.write(broken), qint64(broken.size()));
+        file.close();
+        nova::BrowserDataStore store(path);
+        QVERIFY(!store.recordVisit(QUrl(QStringLiteral("https://example.com")), QStringLiteral("Visit")));
+        QVERIFY(!store.lastError().isEmpty());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), broken);
+    }
+    void failedBookmarkCanBeRetriedAfterStorageRecovers() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("browser/library.json"));
+        QVERIFY(QDir().mkpath(path)); // Existing directory makes the library path unreadable as a file.
+        nova::BrowserDataStore store(path);
+        const QUrl url(QStringLiteral("https://example.com"));
+        QVERIFY(!store.addBookmark(url, QStringLiteral("Example")));
+        QVERIFY(!store.lastError().isEmpty());
+        QVERIFY(QDir(path).removeRecursively());
+        QVERIFY(store.addBookmark(url, QStringLiteral("Example")));
+        QCOMPARE(store.bookmarks().size(), 1);
+    }
+    void separateStoresReloadBeforeWriting() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("browser/library.json"));
+        nova::BrowserDataStore first(path);
+        nova::BrowserDataStore second(path);
+        QVERIFY(first.addBookmark(QUrl(QStringLiteral("https://one.example")), QStringLiteral("One")));
+        QVERIFY(second.addBookmark(QUrl(QStringLiteral("https://two.example")), QStringLiteral("Two")));
+        nova::BrowserDataStore reopened(path);
+        QCOMPARE(reopened.bookmarks().size(), 2);
+    }
+    void clearHistoryReportsLockFailureAndCanRetry() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("browser/library.json"));
+        nova::BrowserDataStore store(path);
+        QVERIFY(store.recordVisit(QUrl(QStringLiteral("https://example.org")), QStringLiteral("Visit")));
+        QLockFile otherWriter(path + QStringLiteral(".lock"));
+        QVERIFY(otherWriter.tryLock());
+        QVERIFY(!store.clearHistory());
+        QCOMPARE(store.history().size(), 1);
+        otherWriter.unlock();
+        QVERIFY(store.clearHistory());
+        QCOMPARE(store.history().size(), 0);
     }
 };
 

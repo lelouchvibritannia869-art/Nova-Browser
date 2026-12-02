@@ -10,6 +10,7 @@
 #include <QWebEngineProfile>
 #include <QWebEngineUrlRequestInterceptor>
 
+class QLockFile;
 class QWebEngineDownloadRequest;
 class QWebEngineUrlRequestInfo;
 
@@ -86,17 +87,20 @@ public:
     explicit BrowserDataStore(const QString &filePath);
     bool addBookmark(const QUrl &url, const QString &title);
     bool removeBookmark(const QUrl &url);
-    void recordVisit(const QUrl &url, const QString &title);
-    void clearHistory();
+    bool recordVisit(const QUrl &url, const QString &title);
+    bool clearHistory();
     QJsonArray bookmarks() const;
     QJsonArray history() const;
+    QString lastError() const;
 private:
     static bool isSafeWebUrl(const QUrl &url);
-    void load();
-    bool save() const;
+    bool loadFromDisk();
+    bool reloadForWrite(QLockFile &lock);
+    bool saveToDisk();
     QString filePath_;
     QJsonArray bookmarks_;
     QJsonArray history_;
+    QString lastError_;
 };
 
 } // namespace nova

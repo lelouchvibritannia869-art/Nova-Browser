@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QSaveFile>
 #include <QRegularExpression>
 #include <QUrlQuery>
@@ -36,7 +37,7 @@ QUrl NavigationPolicy::resolveInput(const QString &raw) {
         text.startsWith(QStringLiteral("data:"), Qt::CaseInsensitive)) return {};
     QUrl search(QStringLiteral("https://www.google.com/search"));
     QUrlQuery query;
-    query.addQueryItem(QStringLiteral("q"), text);
+    query.addQueryItem(QStringLiteral("q"), QString::fromLatin1(QUrl::toPercentEncoding(text)));
     search.setQuery(query);
     return search;
 }
@@ -215,7 +216,7 @@ BrowserProfileManager::BrowserProfileManager(const QString &dataRoot, QObject *p
     auto *normal = new QWebEngineProfile(QStringLiteral("NovaNormal"), this);
     normal->setPersistentStoragePath(normalPath);
     normal->setCachePath(QDir(normalPath).filePath(QStringLiteral("cache")));
-    normal->setPersistentCookiesPolicy(QWebEngineProfile::ForcePersistentCookies);
+    normal->setPersistentCookiesPolicy(QWebEngineProfile::AllowPersistentCookies);
     normal->setHttpCacheType(QWebEngineProfile::DiskHttpCache);
     normal->setHttpCacheMaximumSize(100 * 1024 * 1024);
     profiles_.insert(static_cast<int>(ProfileMode::Normal), normal);
@@ -257,62 +258,145 @@ DownloadManager *BrowserProfileManager::downloads(ProfileMode mode) const {
 
 BrowserDataStore::BrowserDataStore(const QString &filePath) : filePath_(filePath) {
     QDir().mkpath(QFileInfo(filePath_).absolutePath());
-    load();
+    loadFromDisk();
 }
 
-void BrowserDataStore::load() {
+bool BrowserDataStore::loadFromDisk() {
     QFile file(filePath_);
-    if (!file.exists() || !file.open(QIODevice::ReadOnly)) return;
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-    if (!doc.isObject()) return;
-    bookmarks_ = doc.object().value(QStringLiteral("bookmarks")).toArray();
-    history_ = doc.object().value(QStringLiteral("history")).toArray();
+    if (!file.exists()) {
+        bookmarks_ = {};
+        history_ = {};
+        lastError_.clear();
+        return true;
+    }
+    if (!file.open(QIODevice::ReadOnly)) {
+        lastError_ = QStringLiteral("Could not read browser library: %1").arg(file.errorString());
+        return false;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        lastError_ = QStringLiteral("Browser library is unreadable JSON: %1").arg(parseError.errorString());
+        return false;
+    }
+    const QJsonObject root = document.object();
+    if (!root.value(QStringLiteral("bookmarks")).isArray() ||
+        !root.value(QStringLiteral("history")).isArray()) {
+        lastError_ = QStringLiteral("Browser library has an invalid schema.");
+        return false;
+    }
+    bookmarks_ = root.value(QStringLiteral("bookmarks")).toArray();
+    history_ = root.value(QStringLiteral("history")).toArray();
+    lastError_.clear();
+    return true;
 }
 
-bool BrowserDataStore::save() const {
+bool BrowserDataStore::reloadForWrite(QLockFile &lock) {
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(5000)) {
+        lastError_ = QStringLiteral("Browser library is busy; try again.");
+        return false;
+    }
+    // Reload while holding the lock so a second Nova instance cannot overwrite a newer snapshot.
+    return loadFromDisk();
+}
+
+bool BrowserDataStore::saveToDisk() {
     QSaveFile file(filePath_);
-    if (!file.open(QIODevice::WriteOnly)) return false;
+    if (!file.open(QIODevice::WriteOnly)) {
+        lastError_ = QStringLiteral("Could not write browser library: %1").arg(file.errorString());
+        return false;
+    }
     QJsonObject root;
     root.insert(QStringLiteral("bookmarks"), bookmarks_);
     root.insert(QStringLiteral("history"), history_);
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
-    return file.commit();
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Compact);
+    if (file.write(payload) != payload.size()) {
+        lastError_ = QStringLiteral("Could not write browser library: %1").arg(file.errorString());
+        file.cancelWriting();
+        return false;
+    }
+    if (!file.commit()) {
+        lastError_ = QStringLiteral("Could not commit browser library: %1").arg(file.errorString());
+        return false;
+    }
+    lastError_.clear();
+    return true;
 }
 
 bool BrowserDataStore::isSafeWebUrl(const QUrl &url) { return nova::isSafeWebUrl(url); }
 
 bool BrowserDataStore::addBookmark(const QUrl &url, const QString &title) {
     if (!isSafeWebUrl(url)) return false;
+    QLockFile lock(filePath_ + QStringLiteral(".lock"));
+    if (!reloadForWrite(lock)) return false;
     for (const auto &item : bookmarks_)
         if (item.toObject().value(QStringLiteral("url")).toString() == url.toString()) return true;
+    const QJsonArray previous = bookmarks_;
     QJsonObject item;
     item.insert(QStringLiteral("url"), url.toString());
     item.insert(QStringLiteral("title"), title);
     item.insert(QStringLiteral("createdAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
     bookmarks_.append(item);
-    return save();
+    if (!saveToDisk()) {
+        bookmarks_ = previous;
+        return false;
+    }
+    return true;
 }
 
-void BrowserDataStore::recordVisit(const QUrl &url, const QString &title) {
-    if (!isSafeWebUrl(url)) return;
+bool BrowserDataStore::recordVisit(const QUrl &url, const QString &title) {
+    if (!isSafeWebUrl(url)) return false;
+    QLockFile lock(filePath_ + QStringLiteral(".lock"));
+    if (!reloadForWrite(lock)) return false;
+    const QJsonArray previous = history_;
     QJsonObject item;
     item.insert(QStringLiteral("url"), url.toString());
     item.insert(QStringLiteral("title"), title);
     item.insert(QStringLiteral("visitedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
     history_.prepend(item);
     while (history_.size() > 1000) history_.removeLast();
-    save();
+    if (!saveToDisk()) {
+        history_ = previous;
+        return false;
+    }
+    return true;
 }
 
 bool BrowserDataStore::removeBookmark(const QUrl &url) {
-    for (qsizetype i = bookmarks_.size(); i > 0; --i)
-        if (bookmarks_.at(i - 1).toObject().value(QStringLiteral("url")).toString() == url.toString())
+    if (!isSafeWebUrl(url)) return false;
+    QLockFile lock(filePath_ + QStringLiteral(".lock"));
+    if (!reloadForWrite(lock)) return false;
+    const QJsonArray previous = bookmarks_;
+    bool removed = false;
+    for (qsizetype i = bookmarks_.size(); i > 0; --i) {
+        if (bookmarks_.at(i - 1).toObject().value(QStringLiteral("url")).toString() == url.toString()) {
             bookmarks_.removeAt(i - 1);
-    return save();
+            removed = true;
+        }
+    }
+    if (!removed) return true;
+    if (!saveToDisk()) {
+        bookmarks_ = previous;
+        return false;
+    }
+    return true;
 }
 
-void BrowserDataStore::clearHistory() { history_ = {}; save(); }
+bool BrowserDataStore::clearHistory() {
+    QLockFile lock(filePath_ + QStringLiteral(".lock"));
+    if (!reloadForWrite(lock)) return false;
+    const QJsonArray previous = history_;
+    history_ = {};
+    if (!saveToDisk()) {
+        history_ = previous;
+        return false;
+    }
+    return true;
+}
+
 QJsonArray BrowserDataStore::bookmarks() const { return bookmarks_; }
 QJsonArray BrowserDataStore::history() const { return history_; }
+QString BrowserDataStore::lastError() const { return lastError_; }
 
 } // namespace nova

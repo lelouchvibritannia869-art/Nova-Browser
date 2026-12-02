@@ -20,14 +20,14 @@ int main(int argc, char **argv) {
     QCoreApplication::setApplicationName(QStringLiteral("Nova Browser"));
     const QString dataRoot = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
 
+    nova::BrowserProfileManager profiles(dataRoot);
+    nova::BrowserDataStore library(QDir(dataRoot).filePath(QStringLiteral("library.json")));
+
     QMainWindow window;
     window.setWindowTitle(QStringLiteral("Nova"));
     window.resize(1280, 820);
-
-    auto *profiles = new nova::BrowserProfileManager(dataRoot, &window);
-    auto *library = new nova::BrowserDataStore(QDir(dataRoot).filePath(QStringLiteral("library.json")));
     auto *view = new QWebEngineView(&window);
-    auto *page = new QWebEnginePage(profiles->profile(nova::ProfileMode::Normal), view);
+    auto *page = new QWebEnginePage(profiles.profile(nova::ProfileMode::Normal), view);
     view->setPage(page);
     view->settings()->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, false);
 
@@ -69,10 +69,11 @@ int main(int argc, char **argv) {
         status->showMessage(QStringLiteral("Loading…")); progress->setVisible(true);
     });
     QObject::connect(view, &QWebEngineView::loadProgress, progress, &QProgressBar::setValue);
-    QObject::connect(view, &QWebEngineView::loadFinished, &window, [status, progress, view, library](bool ok) {
+    QObject::connect(view, &QWebEngineView::loadFinished, &window, [status, progress, view, &library](bool ok) {
         progress->setVisible(false);
         status->showMessage(ok ? QStringLiteral("Ready") : QStringLiteral("Page failed to load"), 5000);
-        if (ok) library->recordVisit(view->url(), view->title());
+        if (ok && !library.recordVisit(view->url(), view->title()))
+            status->showMessage(QStringLiteral("History could not be saved: %1").arg(library.lastError()), 5000);
     });
 
     window.setCentralWidget(view);

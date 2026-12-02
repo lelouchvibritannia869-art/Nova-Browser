@@ -32,11 +32,11 @@ jobs:
           modules: "qtwebengine qtwebchannel qtpositioning"
           cache: true
       - name: Configure desktop application
-        run: cmake -S platforms/desktop -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}/dist"
+        run: cmake -S platforms/desktop -B build -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}/dist"
       - name: Build desktop application and tests
         run: cmake --build build --config Release --parallel 2
       - name: Run desktop service tests
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
       - name: Stage Qt runtime deployment
         run: cmake --install build --config Release
       - name: Package Linux desktop build
@@ -63,11 +63,11 @@ jobs:
           modules: "qtwebengine qtwebchannel qtpositioning"
           cache: true
       - name: Configure macOS desktop application
-        run: cmake -S platforms/desktop -B build-desktop -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}/dist-desktop"
+        run: cmake -S platforms/desktop -B build-desktop -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}/dist-desktop"
       - name: Build macOS desktop application and tests
         run: cmake --build build-desktop --config Release --parallel 2
       - name: Run macOS desktop service tests
-        run: ctest --test-dir build-desktop -C Release --output-on-failure
+        run: ctest --test-dir build-desktop -C Release --output-on-failure --no-tests=error
       - name: Stage macOS Qt runtime deployment
         run: cmake --install build-desktop --config Release
       - name: Package macOS desktop build

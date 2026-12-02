@@ -4,9 +4,9 @@ This document records the desktop capabilities implemented by the current deskto
 
 ## Implemented foundations
 
-- Persistent Normal Qt WebEngine profile with an app-owned data directory and bounded disk cache.
+- Persistent Normal Qt WebEngine profile with an app-owned data directory and bounded disk cache. Explicitly expiring cookies may persist; browser-session cookies are not forced onto disk.
 - Separate in-memory Private and Guest profiles. Their cookies and HTTP cache are not persisted.
-- Local bookmark/history storage with atomic writes, safe HTTP(S)-only URLs, and history capped at 1,000 visits.
+- Local bookmark/history storage with atomic, lock-protected writes, reload-before-mutation, surfaced persistence errors, safe HTTP(S)-only URLs, and history capped at 1,000 visits.
 - Safe navigation input resolution that rejects credential-bearing URLs and dangerous explicit schemes such as `file:`, `javascript:`, and `data:`.
 - Session persistence model that restores Normal tabs only; Private and Guest tab records are deliberately excluded.
 - Domain request-blocking interceptor attached independently to each profile. It supports exact domains and subdomains; a UI/settings layer must supply the block list.
@@ -19,7 +19,7 @@ This document records the desktop capabilities implemented by the current deskto
 - Guest traffic is **not Tor-routed**. Guest is isolated from the other profiles but uses the regular network. Do not describe it as anonymous or Tor-protected.
 - No per-profile VPN/Tor routing is enabled. Qt WebEngine proxy configuration is not treated as per-tab isolation.
 - No production tracker/ad-block lists, cosmetic filtering, or secure-DNS guarantee are supplied. The interceptor is a configurable foundation, not a finished protection product.
-- No desktop multi-tab UI, download UI, bookmark/history management UI, or settings UI is included in this non-UI batch.
+- No desktop multi-tab UI, download UI, bookmark/history management UI, or settings UI is included in this non-UI batch. The bookmark/history service APIs report storage failures, but clear-history and bookmark actions are not yet wired to desktop controls.
 - No desktop AI provider, secure API-key vault, Supabase account/sync adapter, or automatic cloud sync is connected. These need provider credentials and reviewed secure storage.
 - Updater, signed installers, certificate signing, distro-specific packages, and physical-machine privacy/leak testing remain future work.
 
