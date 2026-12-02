@@ -2,6 +2,7 @@
 
 #include <QTemporaryDir>
 #include <QtTest>
+#include <QUrlQuery>
 
 class DesktopServicesTest final : public QObject {
     Q_OBJECT
@@ -36,6 +37,31 @@ private slots:
         QCOMPARE(reopened.history().size(), 1);
         reopened.clearHistory();
         QCOMPARE(reopened.history().size(), 0);
+    }
+    void persistsNormalTabsOnly() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        nova::BrowserSessionStore store(dir.filePath(QStringLiteral("browser/session.json")));
+        const QList<nova::BrowserTabRecord> tabs = {
+            {QStringLiteral("normal-1"), QUrl(QStringLiteral("https://example.com")), QStringLiteral("Normal"), nova::ProfileMode::Normal},
+            {QStringLiteral("private-1"), QUrl(QStringLiteral("https://private.example")), QStringLiteral("Private"), nova::ProfileMode::Private},
+            {QStringLiteral("guest-1"), QUrl(QStringLiteral("https://guest.example")), QStringLiteral("Guest"), nova::ProfileMode::Guest},
+            {QStringLiteral("unsafe"), QUrl(QStringLiteral("file:///secret")), QStringLiteral("Unsafe"), nova::ProfileMode::Normal}
+        };
+        QVERIFY(store.saveTabs(tabs));
+        const auto restored = store.loadTabs();
+        QCOMPARE(restored.size(), 1);
+        QCOMPARE(restored.first().id, QStringLiteral("normal-1"));
+        QVERIFY(restored.first().mode == nova::ProfileMode::Normal);
+    }
+    void normalizesAndMatchesBlockedDomains() {
+        nova::DomainRequestBlocker blocker;
+        blocker.setBlockedDomains({QStringLiteral(" *.Example.COM "), QStringLiteral("tracker.test/path"), QStringLiteral("example.com")});
+        QCOMPARE(blocker.blockedDomains().size(), 1);
+        QVERIFY(nova::DomainRequestBlocker::isBlockedHost(QStringLiteral("example.com"), blocker.blockedDomains()));
+        QVERIFY(nova::DomainRequestBlocker::isBlockedHost(QStringLiteral("ads.example.com"), blocker.blockedDomains()));
+        QVERIFY(!nova::DomainRequestBlocker::isBlockedHost(QStringLiteral("notexample.com"), blocker.blockedDomains()));
+        QVERIFY(!nova::DomainRequestBlocker::isBlockedHost(QStringLiteral("safe.test"), blocker.blockedDomains()));
     }
 };
 
