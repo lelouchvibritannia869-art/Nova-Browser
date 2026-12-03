@@ -752,7 +752,7 @@ class MainActivity : ComponentActivity() {
             }
     }
 
-    private fun showQuickSettings() {
+    private fun showQuickSettings(anchor: View? = null) {
         if (!::browser.isInitialized || !::settings.isInitialized || !::browserContainer.isInitialized) return
         val initial = settings.read()
         val light = initial.homePageTheme.name == "LIGHT"
@@ -1033,82 +1033,15 @@ class MainActivity : ComponentActivity() {
         addAiPageAction("Explain simply", "Explain the current webpage in simple, beginner-friendly language. Define technical terms and use a short example where helpful.")
         addAiPageAction("Translate page", "Translate the current webpage into clear, natural English. Preserve headings, lists and important details.")
 
-        popup.showAtLocation(window.decorView, Gravity.TOP or Gravity.END, dp(12), dp(66))
+        if (anchor != null && anchor.isAttachedToWindow) {
+            popup.showAsDropDown(anchor, 0, dp(2), Gravity.END)
+        } else {
+            popup.showAtLocation(window.decorView, Gravity.TOP or Gravity.END, dp(12), dp(66))
+        }
     }
 
     private fun showMenu(anchor: View) {
-        PopupMenu(this, anchor).apply {
-            menu.add("New tab").setOnMenuItemClickListener { createTab(); true }
-            menu.add("New private tab").setOnMenuItemClickListener { createTab(TabMode.PRIVATE); true }
-            menu.add("New guest tab").setOnMenuItemClickListener { createTab(TabMode.GUEST); true }
-            menu.add("All tabs / groups").setOnMenuItemClickListener { showTabs(); true }
-            menu.add("Bookmarks").setOnMenuItemClickListener { showBookmarks(); true }
-            menu.add("History").setOnMenuItemClickListener { showHistory(); true }
-            menu.add("Downloads").setOnMenuItemClickListener { showDownloads(); true }
-            menu.add("Password vault").setOnMenuItemClickListener { openPasswordVault(); true }
-            menu.add("Nova account").setOnMenuItemClickListener { showNovaAccount(); true }
-            menu.add("AI assistant").setOnMenuItemClickListener { showAiAssistant(); true }
-            menu.add("AI provider API keys").setOnMenuItemClickListener { showAiKeyManager(); true }
-            menu.add("Generate AI image").setOnMenuItemClickListener { showAiImageGenerator(); true }
-            menu.add("News & sports").setOnMenuItemClickListener { showNewsFeed(); true }
-            menu.add("Add bookmark").setOnMenuItemClickListener { addCurrentBookmark(); true }
-            menu.add("Group current tab").setOnMenuItemClickListener { promptGroupCurrent(); true }
-            menu.add("Move to workspace").setOnMenuItemClickListener { promptWorkspaceCurrent(); true }
-            menu.add("Search engine").setOnMenuItemClickListener { chooseSearchProvider(); true }
-            menu.add("Homepage and settings").setOnMenuItemClickListener { showSettings(); true }
-            menu.add("Reader view").apply {
-                isEnabled = currentUrl.startsWith("https://") || currentUrl.startsWith("http://")
-                setOnMenuItemClickListener { showReaderView(); true }
-            }
-            menu.add("Translate page to English").apply {
-                isEnabled = currentUrl.startsWith("https://") || currentUrl.startsWith("http://")
-                setOnMenuItemClickListener { confirmTranslateCurrentPage(); true }
-            }
-            menu.add("Site privacy settings").apply {
-                isEnabled = browser is CefriumBrowserEngine && tabManager.active()?.mode == TabMode.NORMAL
-                setOnMenuItemClickListener { showSitePrivacySettings(); true }
-            }
-            menu.add(if (desktopMode) "Mobile site" else "Desktop site").setOnMenuItemClickListener {
-                desktopMode = !desktopMode; browser.setDesktopMode(desktopMode)
-                Toast.makeText(this@MainActivity, if (desktopMode) "Desktop site enabled" else "Mobile site enabled", Toast.LENGTH_SHORT).show(); true
-            }
-            menu.add("Share page").setOnMenuItemClickListener { shareCurrentPage(); true }
-            menu.add("Download current page").setOnMenuItemClickListener { downloadCurrentPage(); true }
-            menu.add("Save page offline").apply {
-                isEnabled = browser is CefriumBrowserEngine && tabManager.active()?.mode == TabMode.NORMAL &&
-                    (currentUrl.startsWith("https://") || currentUrl.startsWith("http://"))
-                setOnMenuItemClickListener { saveCurrentPageOffline(); true }
-            }
-            menu.add("Offline pages").apply {
-                isEnabled = browser is CefriumBrowserEngine
-                setOnMenuItemClickListener { showOfflinePages(); true }
-            }
-            menu.add("Page data usage").apply {
-                isEnabled = browser is CefriumBrowserEngine
-                setOnMenuItemClickListener { showPageDataUsage(); true }
-            }
-            menu.add("Exit offline copy").apply {
-                isVisible = (browser as? CefriumBrowserEngine)?.isOfflineMode() == true
-                setOnMenuItemClickListener {
-                    val engine = browser as? CefriumBrowserEngine
-                    if (engine?.exitOfflineMode() == true) status.text = "Nova · Normal · Cefrium · Online"
-                    true
-                }
-            }
-            menu.add("Open current page in Gecko (GET only)").apply {
-                isEnabled = browser.canSafelyHandoffCurrentPage() && browser.type == EngineType.CEFRIUM &&
-                    (browser as? CefriumBrowserEngine)?.isOfflineMode() != true && !settings.read().oneVpnEnabled
-                setOnMenuItemClickListener { handoffCurrentPageToGecko(); true }
-            }
-            menu.add("Picture in picture").apply {
-                isEnabled = ::browser.isInitialized && PictureInPicturePolicy.canEnter(
-                    tabManager.active()?.mode, browser.isMediaPlaying()
-                )
-                setOnMenuItemClickListener { enterBrowserPictureInPicture(); true }
-            }
-            menu.add("Reload").setOnMenuItemClickListener { browser.reload(); true }
-            show()
-        }
+        showQuickSettings(anchor)
     }
 
     private fun showAiKeyManager() {
