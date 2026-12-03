@@ -766,34 +766,61 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(8), dp(5), dp(8), dp(5))
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(surface)
-                cornerRadius = dp(15).toFloat()
+                cornerRadius = dp(12).toFloat()
                 setStroke(dp(1), outline)
             }
         }
-        val popup = PopupWindow(panel, dp(224), ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
+        val scroll = android.widget.ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            setBackgroundColor(Color.TRANSPARENT)
+            addView(panel, android.widget.ScrollView.LayoutParams(-1, -2))
+        }
+        val maxPopupHeight = (resources.displayMetrics.heightPixels - dp(105)).coerceAtLeast(dp(250))
+        val popup = PopupWindow(scroll, dp(232), minOf(dp(430), maxPopupHeight), true).apply {
             isOutsideTouchable = true
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             elevation = dp(12).toFloat()
+            inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
+            softInputMode = android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
         }
         panel.addView(TextView(this).apply {
             text = "Quick Settings"
             textSize = 12f
+            includeFontPadding = false
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setTextColor(foreground)
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(3), 0, 0, dp(4))
-        }, LinearLayout.LayoutParams(-1, dp(26)))
+            setPadding(dp(3), 0, 0, 0)
+        }, LinearLayout.LayoutParams(-1, dp(25)))
+
+        fun addSection(title: String) {
+            panel.addView(View(this).apply { setBackgroundColor(outline) }, LinearLayout.LayoutParams(-1, dp(1)).apply {
+                topMargin = dp(3); bottomMargin = dp(3)
+            })
+            panel.addView(TextView(this).apply {
+                text = title.uppercase()
+                textSize = 8.5f
+                includeFontPadding = false
+                letterSpacing = 0.08f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(muted)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(3), 0, 0, 0)
+            }, LinearLayout.LayoutParams(-1, dp(20)))
+        }
 
         fun addSetting(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean, Switch) -> Unit) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(3), 0, dp(1), 0)
-                minimumHeight = dp(30)
+                minimumHeight = dp(29)
             }
             val title = TextView(this).apply {
                 text = label
-                textSize = 11.5f
+                textSize = 11f
                 includeFontPadding = false
                 setTextColor(if (enabled) foreground else muted)
                 gravity = Gravity.CENTER_VERTICAL
@@ -803,24 +830,24 @@ class MainActivity : ComponentActivity() {
                 isChecked = checked
                 isEnabled = enabled
                 showText = false
-                minWidth = dp(40)
-                minimumWidth = dp(40)
-                minimumHeight = dp(25)
-                scaleX = 0.82f
-                scaleY = 0.82f
+                minWidth = dp(38)
+                minimumWidth = dp(38)
+                minimumHeight = dp(24)
+                scaleX = 0.78f
+                scaleY = 0.78f
                 thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
                 trackTintList = android.content.res.ColorStateList(
                     arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
                     intArrayOf(purple, if (light) Color.rgb(205, 201, 211) else Color.rgb(91, 85, 101))
                 )
             }
-            row.addView(toggle, LinearLayout.LayoutParams(dp(44), dp(30)))
+            row.addView(toggle, LinearLayout.LayoutParams(dp(42), dp(28)))
             toggle.contentDescription = label
             val changeListener = android.widget.CompoundButton.OnCheckedChangeListener { _, value -> onChange(value, toggle) }
             toggle.tag = changeListener
             toggle.setOnCheckedChangeListener(changeListener)
             row.alpha = if (enabled) 1f else 0.55f
-            panel.addView(row, LinearLayout.LayoutParams(-1, dp(30)))
+            panel.addView(row, LinearLayout.LayoutParams(-1, dp(29)))
         }
 
         fun restoreToggle(toggle: Switch, checked: Boolean) {
@@ -850,6 +877,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        addSection("Privacy & protection")
         addSetting("Block ads and trackers", initial.trackingProtection) { value, toggle ->
             applyPrivacySetting(toggle) { it.copy(trackingProtection = value) }
         }
@@ -871,18 +899,14 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, if (value) "Desktop site enabled" else "Mobile site enabled", Toast.LENGTH_SHORT).show()
         }
 
-        val divider = View(this).apply { setBackgroundColor(outline) }
-        panel.addView(divider, LinearLayout.LayoutParams(-1, dp(1)).apply {
-            topMargin = dp(4); bottomMargin = dp(3)
-        })
         fun addLink(label: String, action: () -> Unit) {
             val link = TextView(this).apply {
                 text = label
-                textSize = 11.5f
+                textSize = 11f
                 includeFontPadding = false
                 setTextColor(foreground)
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(3), 0, 0, 0)
+                setPadding(dp(4), 0, dp(2), 0)
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { popup.dismiss(); action() }
@@ -892,8 +916,9 @@ class MainActivity : ComponentActivity() {
                     androidx.core.content.ContextCompat.getDrawable(this@MainActivity, selectable.resourceId)
                 } else null
             }
-            panel.addView(link, LinearLayout.LayoutParams(-1, dp(27)))
+            panel.addView(link, LinearLayout.LayoutParams(-1, dp(26)))
         }
+
         fun addAiPageAction(label: String, prompt: String?) {
             addLink(label) {
                 val activeTab = tabManager.active()
@@ -944,22 +969,70 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        addSection("Browser")
+        addLink("New tab") { createTab() }
+        addLink("New private tab") { createTab(TabMode.PRIVATE) }
+        addLink("New guest tab") { createTab(TabMode.GUEST) }
+        addLink("All tabs / groups") { showTabs() }
+        addLink("Bookmarks") { showBookmarks() }
+        addLink("History") { showHistory() }
+        addLink("Downloads") { showDownloads() }
+        addLink("Add bookmark") { addCurrentBookmark() }
+        addLink("Share page") { shareCurrentPage() }
+        if (currentUrl.startsWith("https://") || currentUrl.startsWith("http://")) {
+            addLink("Reader view") { showReaderView() }
+            addLink("Translate page to English") { confirmTranslateCurrentPage() }
+        }
+        addLink(if (desktopMode) "Mobile site" else "Desktop site") {
+            desktopMode = !desktopMode
+            browser.setDesktopMode(desktopMode)
+            Toast.makeText(this, if (desktopMode) "Desktop site enabled" else "Mobile site enabled", Toast.LENGTH_SHORT).show()
+        }
+        addLink("Download current page") { downloadCurrentPage() }
+        if (browser is CefriumBrowserEngine && tabManager.active()?.mode == TabMode.NORMAL &&
+            (currentUrl.startsWith("https://") || currentUrl.startsWith("http://"))) {
+            addLink("Save page offline") { saveCurrentPageOffline() }
+        }
+        if (browser is CefriumBrowserEngine) {
+            addLink("Offline pages") { showOfflinePages() }
+            addLink("Page data usage") { showPageDataUsage() }
+        }
+        if ((browser as? CefriumBrowserEngine)?.isOfflineMode() == true) {
+            addLink("Exit offline copy") {
+                val engine = browser as? CefriumBrowserEngine
+                if (engine?.exitOfflineMode() == true) status.text = "Nova · Normal · Cefrium · Online"
+            }
+        }
+        if (browser.canSafelyHandoffCurrentPage() && browser.type == EngineType.CEFRIUM &&
+            (browser as? CefriumBrowserEngine)?.isOfflineMode() != true && !settings.read().oneVpnEnabled) {
+            addLink("Open current page in Gecko (GET only)") { handoffCurrentPageToGecko() }
+        }
+        if (PictureInPicturePolicy.canEnter(tabManager.active()?.mode, browser.isMediaPlaying())) {
+            addLink("Picture in picture") { enterBrowserPictureInPicture() }
+        }
+        addLink("Reload") { browser.reload() }
+
+        addSection("Nova")
+        addLink("Password vault") { openPasswordVault() }
+        addLink("Nova account") { showNovaAccount() }
+        addLink("Search engine") { chooseSearchProvider() }
+        addLink("Group current tab") { promptGroupCurrent() }
+        addLink("Move to workspace") { promptWorkspaceCurrent() }
+        if (browser is CefriumBrowserEngine && tabManager.active()?.mode == TabMode.NORMAL) {
+            addLink("Site privacy settings") { showSitePrivacySettings() }
+        }
+        addLink("All settings") { showSettings() }
+
+        addSection("AI tools")
         addLink("AI Assistant") { showAiAssistant() }
-        val aiDivider = View(this).apply { setBackgroundColor(outline) }
-        panel.addView(aiDivider, LinearLayout.LayoutParams(-1, dp(1)).apply {
-            topMargin = dp(3); bottomMargin = dp(3)
-        })
+        addLink("AI provider API keys") { showAiKeyManager() }
+        addLink("Generate AI image") { showAiImageGenerator() }
+        addLink("News & sports") { showNewsFeed() }
         addAiPageAction("Summarise page", "Summarize the current page in clear bullet points. Include the main idea, important details and any caveats.")
         addAiPageAction("Ask about page", null)
         addAiPageAction("Explain simply", "Explain the current webpage in simple, beginner-friendly language. Define technical terms and use a short example where helpful.")
         addAiPageAction("Translate page", "Translate the current webpage into clear, natural English. Preserve headings, lists and important details.")
-        if (browser is CefriumBrowserEngine && tabManager.active()?.mode == TabMode.NORMAL) {
-            addLink("Site privacy settings") { showSitePrivacySettings() }
-        }
-        addLink("Downloads") { showDownloads() }
-        addLink("Bookmarks") { showBookmarks() }
-        addLink("History") { showHistory() }
-        addLink("All settings") { showSettings() }
+
         popup.showAtLocation(window.decorView, Gravity.TOP or Gravity.END, dp(12), dp(66))
     }
 
