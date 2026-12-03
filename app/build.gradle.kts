@@ -4,7 +4,11 @@ plugins {
 }
 android {
     namespace = "com.nova.browser"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
     ndkVersion = "27.2.12479018"
     buildFeatures { buildConfig = true }
     defaultConfig {
@@ -46,6 +50,7 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("com.google.android.material:material:1.13.0")
     implementation("org.mozilla.geckoview:geckoview:149.0.20260330092855")
+    implementation("info.guardianproject:tor-android:0.4.9.17.1")
     implementation("com.cefrium:cefrium-sdk:0.22.0")
     implementation("androidx.mediarouter:mediarouter:1.7.0")
     implementation("androidx.browser:browser:1.8.0")

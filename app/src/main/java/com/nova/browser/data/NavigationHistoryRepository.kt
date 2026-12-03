@@ -57,6 +57,31 @@ class NavigationHistoryRepository(context: Context) {
         writeAll(entries, removedUrls = setOfNotNull(rawUrl, normalizedUrl, removedStoredUrl))
     }
 
+
+    fun removeAll(urls: Collection<String>): Boolean = synchronized(BROWSER_STATE_LOCK) {
+        val rawUrls = urls.map { it.trim() }.filter(String::isNotEmpty).toSet()
+        val normalizedUrls = rawUrls.mapNotNull(NavigationHistoryPolicy::normalizeUrl).toSet()
+        if (rawUrls.isEmpty()) return@synchronized true
+        runCatching {
+            val entries = readAll().filterNot { entry ->
+                entry.url in rawUrls || NavigationHistoryPolicy.normalizeUrl(entry.url) in normalizedUrls
+            }
+            writeAll(entries, removedUrls = rawUrls + normalizedUrls)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun removeVisitedSince(cutoffMillis: Long): Boolean = synchronized(BROWSER_STATE_LOCK) {
+        runCatching {
+            val all = readAll()
+            val removed = all.filter { it.visitedAt >= cutoffMillis }
+            if (removed.isEmpty()) return@runCatching true
+            val removedUrls = removed.flatMap { listOf(it.url, NavigationHistoryPolicy.normalizeUrl(it.url).orEmpty()) }.toSet()
+            writeAll(all.filterNot { it.visitedAt >= cutoffMillis }, removedUrls = removedUrls)
+            true
+        }.getOrDefault(false)
+    }
+
     fun clear() = synchronized(BROWSER_STATE_LOCK) { preferences.edit().remove(KEY_HISTORY).commit() }
 
     fun replaceAll(entries: List<NavigationRecord>) = synchronized(BROWSER_STATE_LOCK) {
