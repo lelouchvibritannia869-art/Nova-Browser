@@ -70,6 +70,7 @@ class CefriumBrowserEngine(
     override var onPageStarted: ((String) -> Unit)? = null
     override var onPageError: ((String?) -> Unit)? = null
     override var onTitleChanged: ((String) -> Unit)? = null
+    override var onInternalNavigation: ((String) -> Boolean)? = null
     var onExternalDownloadCompleted: ((String, String, String) -> Unit)? = null
     var onDownloadFailed: ((String) -> Unit)? = null
     var onMediaPlaybackChanged: ((Boolean) -> Unit)? = null
@@ -131,7 +132,7 @@ class CefriumBrowserEngine(
             settings.secureDnsStrict -> CefriumSecureDnsMode.SECURE
             else -> CefriumSecureDnsMode.AUTOMATIC
         }
-        val dnsTemplate = if (settings.secureDnsEnabled && settings.secureDnsStrict) toDnsTemplate(settings.secureDnsUrl) else null
+        val dnsTemplate = if (settings.secureDnsEnabled) toDnsTemplate(settings.secureDnsUrl) else null
         if (!Cefrium.setSecureDns(dnsMode, dnsTemplate)) {
             android.util.Log.w(TAG, "Cefrium rejected the selected secure-DNS mode")
         }
@@ -287,6 +288,10 @@ class CefriumBrowserEngine(
                 } else callback.cancel()
             }
             override fun onBeforeNavigate(browser: CefriumBrowser, request: com.cefrium.CefriumNavigationRequest): Boolean {
+                if (request.isForMainFrame && request.url == NOVA_QUICK_SETTINGS_URL) {
+                    onInternalNavigation?.invoke(request.url)
+                    return true
+                }
                 if (networkRoute != BrowserNetworkRoute.DIRECT &&
                     (protectedRouteFailed || BrowserNetworkRoutingPolicy.blocksLoopbackDestination(networkRoute, request.url))) return true
                 if (request.isForMainFrame && (networkRoute == BrowserNetworkRoute.DIRECT || networkRoute == BrowserNetworkRoute.ONE_VPN)) {

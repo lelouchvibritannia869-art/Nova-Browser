@@ -10,13 +10,13 @@ class BrowserNetworkRoutingPolicyTest {
         val normal = BrowserNetworkRoutingPolicy.select(TabMode.NORMAL, oneVpnEnabled = false)
         val private = BrowserNetworkRoutingPolicy.select(TabMode.PRIVATE, oneVpnEnabled = true, engineOverride = EngineType.CEFRIUM)
 
-        assertEquals(BrowserNetworkPlan(EngineType.CEFRIUM, BrowserNetworkRoute.TOR), guest)
+        assertEquals(BrowserNetworkPlan(EngineType.GECKO, BrowserNetworkRoute.TOR), guest)
         assertEquals(BrowserNetworkRoute.DIRECT, normal.route)
         assertEquals(BrowserNetworkPlan(EngineType.GECKO, BrowserNetworkRoute.DIRECT), private)
     }
 
     @Test
-    fun oneVpnForcesSupportedEngineForRegularTabsOnly() {
+    fun oneVpnAlwaysUsesAuthenticatedCefriumProxyForRegularTabs() {
         val normal = BrowserNetworkRoutingPolicy.select(TabMode.NORMAL, oneVpnEnabled = true, engineOverride = EngineType.GECKO)
         val private = BrowserNetworkRoutingPolicy.select(TabMode.PRIVATE, oneVpnEnabled = true)
 
@@ -25,7 +25,7 @@ class BrowserNetworkRoutingPolicyTest {
     }
 
     @Test
-    fun manualEngineOverrideStillWorksWhenVpnIsOff() {
+    fun regularTabsRespectExplicitGeckoEngineOverrideWhenVpnIsOff() {
         val normal = BrowserNetworkRoutingPolicy.select(TabMode.NORMAL, oneVpnEnabled = false, engineOverride = EngineType.GECKO)
         assertEquals(BrowserNetworkPlan(EngineType.GECKO, BrowserNetworkRoute.DIRECT), normal)
     }
@@ -113,6 +113,8 @@ class BrowserNetworkRoutingPolicyTest {
     @Test
     fun protectedRoutesBlockLoopbackButDirectBrowsingDoesNot() {
         assertEquals(true, BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.TOR, "http://localhost:8080/"))
+        assertEquals(true, BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.TOR, "http://LOCALHOST.:8080/"))
+        assertEquals(true, BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.ONE_VPN, "http://LOCALHOST:8080/"))
         assertEquals(true, BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.ONE_VPN, "http://127.0.0.1:9000/"))
         assertEquals(true, BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.TOR, "http://[::1]:8080/"))
         assertEquals(false, BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.DIRECT, "http://127.0.0.1:9000/"))

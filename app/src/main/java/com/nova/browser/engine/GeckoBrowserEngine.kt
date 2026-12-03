@@ -4,6 +4,7 @@ import android.net.Uri
 
 import android.content.Context
 import com.nova.browser.data.BrowserSettingsRepository
+import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.MediaSession
 import org.mozilla.geckoview.GeckoRuntime
@@ -17,8 +18,14 @@ import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 import java.util.UUID
 
-class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, contextId: String? = null) : BrowserEngine {
-    private val runtime = GeckoRuntime.getDefault(context.applicationContext).also { runtime ->
+class GeckoBrowserEngine(
+    context: Context,
+    privateMode: Boolean = false,
+    contextId: String? = null,
+) : BrowserEngine {
+    private val appContext = context.applicationContext
+    private val runtime = GeckoRuntime.getDefault(appContext)
+    .also { runtime ->
         val browserSettings = BrowserSettingsRepository(context).read()
         runtime.settings.setTrustedRecursiveResolverUri(browserSettings.secureDnsUrl)
         runtime.settings.setTrustedRecursiveResolverMode(
@@ -55,6 +62,7 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
     override var onPageError: ((String?) -> Unit)? = null
     override var onPageStarted: ((String) -> Unit)? = null
     override var onTitleChanged: ((String) -> Unit)? = null
+    override var onInternalNavigation: ((String) -> Boolean)? = null
     var onFilePrompt: ((FilePrompt) -> GeckoResult<PromptResponse>?)? = null
     var onCrashRecovered: (() -> Unit)? = null
 
@@ -122,6 +130,17 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
             }
         }
         target.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<AllowOrDeny>? {
+                if (request.uri == NOVA_QUICK_SETTINGS_URL) {
+                    onInternalNavigation?.invoke(request.uri)
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+                return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+            }
+
             override fun onLoadError(
                 session: GeckoSession,
                 uri: String?,
@@ -245,7 +264,10 @@ class GeckoBrowserEngine(context: Context, privateMode: Boolean = false, context
         runCatching { onMediaPlaybackChanged?.invoke(false) }
         // Always attempt to close the session even if detaching the view fails.
         runCatching { view.releaseSession() }
-        session.close()
-        closed = true
+        try {
+            session.close()
+        } finally {
+            closed = true
+        }
     }
 }

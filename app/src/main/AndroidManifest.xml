@@ -1,7 +1,4 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
-    <queries>
-        <package android:name="org.torproject.android" />
-    </queries>
     <uses-permission android:name="android.permission.INTERNET" />
     <application android:zygotePreloadName="com.nova.browser.NovaZygotePreload" tools:replace="android:zygotePreloadName" android:allowBackup="false" android:label="Nova" android:theme="@style/AppTheme" android:usesCleartextTraffic="false">
         <service
@@ -16,6 +13,11 @@
                 android:name="android.autofill"
                 android:resource="@xml/nova_autofill_service" />
         </service>
+        <activity android:name=".IsolatedGeckoActivity" android:process=":gecko_browser"
+            android:exported="false"
+            android:configChanges="fontScale|density|locale|layoutDirection|keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|uiMode" />
+        <service android:name="org.torproject.jni.TorService" android:process=":gecko_browser"
+            android:exported="false" tools:replace="android:process,android:exported" />
         <activity android:name=".MainActivity" android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|uiMode" android:exported="true" android:supportsPictureInPicture="true" android:resizeableActivity="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
