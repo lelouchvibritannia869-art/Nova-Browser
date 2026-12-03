@@ -19,7 +19,7 @@ jobs:
             platform: windows
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
       - name: Install Linux WebEngine runtime dependencies
         if: runner.os == 'Linux'
         run: |
@@ -32,9 +32,11 @@ jobs:
           modules: "qtwebengine qtwebchannel qtpositioning"
           cache: true
       - name: Configure desktop application
-        run: cmake -S platforms/desktop -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}/dist"
-      - name: Build desktop application
+        run: cmake -S platforms/desktop -B build -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}/dist"
+      - name: Build desktop application and tests
         run: cmake --build build --config Release --parallel 2
+      - name: Run desktop service tests
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
       - name: Stage Qt runtime deployment
         run: cmake --install build --config Release
       - name: Package Linux desktop build
@@ -50,7 +52,7 @@ jobs:
           path: nova-desktop-${{ matrix.platform }}.*
           if-no-files-found: error
   macos-platforms:
-    name: macOS desktop and iOS Simulator
+    name: macOS desktop and iOS compatibility tests
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -61,9 +63,11 @@ jobs:
           modules: "qtwebengine qtwebchannel qtpositioning"
           cache: true
       - name: Configure macOS desktop application
-        run: cmake -S platforms/desktop -B build-desktop -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}/dist-desktop"
-      - name: Build macOS desktop application
+        run: cmake -S platforms/desktop -B build-desktop -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}/dist-desktop"
+      - name: Build macOS desktop application and tests
         run: cmake --build build-desktop --config Release --parallel 2
+      - name: Run macOS desktop service tests
+        run: ctest --test-dir build-desktop -C Release --output-on-failure --no-tests=error
       - name: Stage macOS Qt runtime deployment
         run: cmake --install build-desktop --config Release
       - name: Package macOS desktop build
@@ -77,12 +81,12 @@ jobs:
         run: brew install xcodegen
       - name: Generate Xcode project
         run: xcodegen generate --spec platforms/ios/project.yml
-      - name: Run iOS resolver unit tests
-        run: xcodebuild test -project platforms/ios/Nova.xcodeproj -scheme Nova -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO
+      - name: Run iOS resolver unit tests on Apple Silicon compatibility target
+        run: xcodebuild test -project platforms/ios/Nova.xcodeproj -scheme Nova -destination 'platform=macOS,variant=Designed for [iPad,iPhone]' -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO
       - name: Build iOS simulator package
-        run: xcodebuild build -project platforms/ios/Nova.xcodeproj -scheme Nova -sdk iphonesimulator -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO
+        run: xcodebuild build -project platforms/ios/Nova.xcodeproj -scheme Nova -sdk iphonesimulator -configuration Release -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO
       - name: Package iOS simulator app
-        run: ditto -c -k --sequesterRsrc --keepParent build-ios/Build/Products/Release-iphonesimulator/Nova.app nova-ios-simulator.zip
+        run: ditto -c -k -r --sequesterRsrc --keepParent build-ios/Build/Products/Release-iphonesimulator/Nova.app nova-ios-simulator.zip
       - uses: actions/upload-artifact@v4
         with:
           name: nova-ios-simulator
