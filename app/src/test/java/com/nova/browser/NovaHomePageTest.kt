@@ -24,7 +24,7 @@ class NovaHomePageTest {
 
     @Test fun startPageHasChromeStyleSearchAndQuickAccess() {
         val page = html(SearchProvider.PERPLEXITY)
-        assertTrue(page.contains("Search or enter a website"))
+        assertTrue(page.contains("Search or enter address"))
         assertTrue(page.contains("Quick access"))
         assertTrue(page.contains("Wikipedia"))
         assertTrue(page.contains("Perplexity"))
@@ -35,7 +35,8 @@ class NovaHomePageTest {
     @Test fun searchMovesToTopAndShowsLiveRecommendationsWithoutGoButton() {
         val page = html(SearchProvider.PERPLEXITY)
         assertTrue(page.contains("search-suggestions"))
-        assertTrue(page.contains("window.requestAnimationFrame"))
+        assertTrue(page.contains(".search-wrap{position:relative"))
+        assertTrue(page.contains("position:absolute"))
         assertTrue(page.contains("latest news"))
         assertTrue(page.contains("input.addEventListener"))
         assertTrue(!page.contains("<button type="))
@@ -52,12 +53,8 @@ class NovaHomePageTest {
         assertTrue(page.contains("https://lens.google.com/upload"))
         assertTrue(page.contains("id=\"voice-search\""))
         assertTrue(page.contains("id=\"lens-search\""))
-        assertTrue(page.contains("class=\"search-action lens-action\""))
-        assertTrue(page.contains("width:calc(100% + 20px)"))
-        assertTrue(page.contains("lens-blue"))
-        assertTrue(page.contains("lens-red"))
-        assertTrue(page.contains("lens-yellow"))
-        assertTrue(page.contains("lens-green"))
+        assertTrue(page.contains("class=\"search-action\""))
+        assertTrue(page.contains("width:36px"))
         assertTrue(page.contains("SpeechRecognition"))
         assertTrue(page.contains("Google Lens"))
     }
@@ -65,8 +62,8 @@ class NovaHomePageTest {
     @Test fun startPageKeepsThemePalettesAndProviderLabel() {
         val dark = html(SearchProvider.PERPLEXITY, HomePageTheme.MIDNIGHT)
         val light = html(SearchProvider.PERPLEXITY, HomePageTheme.LIGHT)
-        assertTrue(dark.contains("--bg:#101827"))
-        assertTrue(light.contains("--bg:#f5f6f8"))
+        assertTrue(dark.contains("--bg:#17151D"))
+        assertTrue(light.contains("--bg:#F5F4F8"))
         assertTrue(dark.contains("Searching with <strong>Perplexity</strong>"))
     }
 }
