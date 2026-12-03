@@ -31,7 +31,7 @@ QUrl NavigationPolicy::resolveInput(const QString &raw) {
     const QString scheme = candidate.scheme().toLower();
     if (candidate.isValid() && !candidate.host().isEmpty() && candidate.userInfo().isEmpty() &&
         (scheme == QStringLiteral("http") || scheme == QStringLiteral("https"))) return candidate;
-    if (text.contains(QStringLiteral("://")) || text.contains(QLatin1Char('@')) ||
+    if (text.contains(QStringLiteral("://")) ||
         text.startsWith(QStringLiteral("file:"), Qt::CaseInsensitive) ||
         text.startsWith(QStringLiteral("javascript:"), Qt::CaseInsensitive) ||
         text.startsWith(QStringLiteral("data:"), Qt::CaseInsensitive)) return {};
@@ -69,10 +69,14 @@ QList<BrowserTabRecord> BrowserSessionStore::loadTabs() const {
     QList<BrowserTabRecord> result;
     QFile file(filePath_);
     if (!file.open(QIODevice::ReadOnly)) return result;
+    constexpr qint64 MaxSessionBytes = 1024 * 1024;
+    constexpr int MaxRestoredSessions = 100;
+    if (file.size() < 0 || file.size() > MaxSessionBytes) return result;
     const auto document = QJsonDocument::fromJson(file.readAll());
     if (!document.isObject()) return result;
     const auto tabs = document.object().value(QStringLiteral("tabs")).toArray();
     for (const auto &value : tabs) {
+        if (result.size() >= MaxRestoredSessions) break;
         const auto item = value.toObject();
         const QUrl url(item.value(QStringLiteral("url")).toString());
         if (item.value(QStringLiteral("mode")).toInt(-1) != static_cast<int>(ProfileMode::Normal) ||
@@ -156,7 +160,9 @@ void DownloadManager::handleDownload(QWebEngineDownloadRequest *request) {
     if (fileName.isEmpty() || fileName == QStringLiteral(".") || fileName == QStringLiteral(".."))
         fileName = QStringLiteral("download-") + id;
     request->setDownloadDirectory(downloadDirectory_);
-    request->setDownloadFileName(fileName);
+    // Qt chooses a collision-free name when the directory is set. Keep that name.
+    fileName = QFileInfo(request->downloadFileName()).fileName();
+    if (fileName.isEmpty()) fileName = QStringLiteral("download-") + id;
     QJsonObject item;
     item.insert(QStringLiteral("id"), id);
     item.insert(QStringLiteral("fileName"), fileName);

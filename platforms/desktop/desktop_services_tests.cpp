@@ -15,6 +15,11 @@ private slots:
         const auto url = nova::NavigationPolicy::resolveInput(QStringLiteral("https://example.com/path"));
         QCOMPARE(url.scheme(), QStringLiteral("https"));
         QCOMPARE(url.host(), QStringLiteral("example.com"));
+        const auto atSearch = nova::NavigationPolicy::resolveInput(QStringLiteral("meaning of @ symbol"));
+        QCOMPARE(atSearch.host(), QStringLiteral("www.google.com"));
+        QCOMPARE(QUrlQuery(atSearch).queryItemValue(QStringLiteral("q")), QStringLiteral("meaning of @ symbol"));
+        const auto credentialUrl = nova::NavigationPolicy::resolveInput(QStringLiteral("https://user:pass@example.com"));
+        QVERIFY(!credentialUrl.isValid());
         const auto search = nova::NavigationPolicy::resolveInput(QStringLiteral("nova browser test"));
         QCOMPARE(search.host(), QStringLiteral("www.google.com"));
         QCOMPARE(QUrlQuery(search).queryItemValue(QStringLiteral("q")), QStringLiteral("nova browser test"));
