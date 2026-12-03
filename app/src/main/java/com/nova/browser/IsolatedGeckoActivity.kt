@@ -22,6 +22,7 @@ import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.UUID
 
 class IsolatedGeckoActivity : ComponentActivity() {
     companion object {
@@ -36,6 +37,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private val executor = Executors.newSingleThreadExecutor()
     private var session: GeckoSession? = null
     private var runtime: GeckoRuntime? = null
+    private var isolatedProfileDir: File? = null
     private var torService: TorService? = null
     private var torConnection: ServiceConnection? = null
     private var torBound = false
@@ -92,7 +94,6 @@ class IsolatedGeckoActivity : ComponentActivity() {
 
     private fun startTor() {
         torBindingGeneration += 1
-        torReady = false
         ContextCompat.registerReceiver(this, torReceiver, IntentFilter(TorService.ACTION_STATUS), ContextCompat.RECEIVER_NOT_EXPORTED)
         receiverRegistered = true
         val connection = object : ServiceConnection {
@@ -133,20 +134,28 @@ class IsolatedGeckoActivity : ComponentActivity() {
 
     private fun startGecko(port: Int?) {
         if (runtimeStarted || closing) return
-        if (guest && (port == null || port !in 1..65535 || !torReady || torService?.socksPort != port)) {
+        if (guest && (port !in 1..65535 || !torReady || torService?.socksPort != port)) {
             fail("Guest Tor connection is no longer ready. Direct fallback is disabled.", retry = { stopTor(); startTor() })
             return
         }
         var ownedRuntime: GeckoRuntime? = null
         var createdSession: GeckoSession? = null
         var configFile: File? = null
+        var profileDirectory: File? = null
         try {
             val builder = GeckoRuntimeSettings.Builder()
+            val profile = File(cacheDir, "nova-gecko-profile-${UUID.randomUUID()}")
+            check(profile.mkdirs() || profile.isDirectory) { "Could not create an isolated Gecko profile." }
+            profileDirectory = profile
+            isolatedProfileDir = profile
+            builder.arguments(arrayOf("-profile", profile.absolutePath))
             if (guest) {
                 val socksPort = requireNotNull(port)
-                configFile = File(cacheDir, "nova-guest-gecko-tor.yaml")
-                configFile.writeText(GeckoTorRuntimeConfig.yaml(socksPort))
-                builder.configFilePath(configFile.absolutePath)
+                val torConfig = File(cacheDir, "nova-guest-gecko-tor-${UUID.randomUUID()}.yaml")
+                configFile = torConfig
+                torConfig.writeText(GeckoTorRuntimeConfig.yaml(socksPort))
+                check(torConfig.isFile && torConfig.length() > 0L) { "Guest Tor configuration is missing or empty." }
+                builder.configFilePath(torConfig.absolutePath)
             } else builder.configFilePath("")
             val created = runtime ?: GeckoRuntime.create(applicationContext, builder.build())
             runtime = created
@@ -192,6 +201,8 @@ class IsolatedGeckoActivity : ComponentActivity() {
             ownedRuntime?.let { runCatching { it.shutdown() } }
             if (runtime === ownedRuntime) runtime = null
             configFile?.delete()
+            profileDirectory?.deleteRecursively()
+            if (isolatedProfileDir === profileDirectory) isolatedProfileDir = null
             fail(error.message ?: "GeckoView could not start.", retry = { if (guest) { stopTor(); startTor() } else startGecko(null) })
         }
     }
@@ -273,6 +284,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         runCatching { web.releaseSession() }
         runCatching { session?.close() }; session = null
         runCatching { runtime?.shutdown() }; runtime = null
+        isolatedProfileDir?.let { runCatching { it.deleteRecursively() } }; isolatedProfileDir = null
         stopTor()
         if (receiverRegistered) runCatching { unregisterReceiver(torReceiver) }
         executor.shutdownNow()
