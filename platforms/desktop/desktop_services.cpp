@@ -47,7 +47,10 @@ BrowserSessionStore::BrowserSessionStore(const QString &filePath) : filePath_(fi
 
 bool BrowserSessionStore::saveTabs(const QList<BrowserTabRecord> &tabs) const {
     QJsonArray normalTabs;
+    constexpr int MaxSavedSessions = 100;
+    constexpr qint64 MaxSessionBytes = 1024 * 1024;
     for (const auto &tab : tabs) {
+        if (normalTabs.size() >= MaxSavedSessions) break;
         if (tab.mode != ProfileMode::Normal || tab.id.trimmed().isEmpty() || !isSafeWebUrl(tab.url)) continue;
         QJsonObject item;
         item.insert(QStringLiteral("id"), tab.id);
@@ -60,7 +63,9 @@ bool BrowserSessionStore::saveTabs(const QList<BrowserTabRecord> &tabs) const {
     if (!file.open(QIODevice::WriteOnly)) return false;
     QJsonObject root;
     root.insert(QStringLiteral("tabs"), normalTabs);
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+    const auto payload = QJsonDocument(root).toJson(QJsonDocument::Compact);
+    if (payload.size() > MaxSessionBytes) return false;
+    if (file.write(payload) != payload.size()) { file.cancelWriting(); return false; }
     return file.commit();
 }
 
@@ -134,6 +139,10 @@ DownloadManager::DownloadManager(QWebEngineProfile *profile, const QString &down
                          [this](QWebEngineDownloadRequest *request) { handleDownload(request); });
 }
 
+void DownloadManager::setApprovalHandler(ApprovalHandler handler) {
+    approvalHandler_ = std::move(handler);
+}
+
 void DownloadManager::load() {
     if (metadataPath_.isEmpty()) return;
     QFile file(metadataPath_);
@@ -158,6 +167,10 @@ void DownloadManager::handleDownload(QWebEngineDownloadRequest *request) {
     QString fileName = QFileInfo(request->downloadFileName()).fileName();
     if (fileName.isEmpty() || fileName == QStringLiteral(".") || fileName == QStringLiteral(".."))
         fileName = QStringLiteral("download-") + id;
+    if (!approvalHandler_ || !approvalHandler_(request->url(), fileName, request->totalBytes())) {
+        request->cancel();
+        return;
+    }
     request->setDownloadDirectory(downloadDirectory_);
     // Qt chooses a collision-free name when the directory is set. Keep that name.
     fileName = QFileInfo(request->downloadFileName()).fileName();

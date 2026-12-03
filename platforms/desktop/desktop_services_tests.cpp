@@ -17,17 +17,17 @@ private slots:
         QCOMPARE(url.host(), QStringLiteral("example.com"));
         const auto atSearch = nova::NavigationPolicy::resolveInput(QStringLiteral("meaning of @ symbol"));
         QCOMPARE(atSearch.host(), QStringLiteral("www.google.com"));
-        QCOMPARE(QUrlQuery(atSearch).queryItemValue(QStringLiteral("q"), QUrl::FullyDecoded), QStringLiteral("meaning of @ symbol"));
+        QCOMPARE(QUrlQuery(atSearch).queryItemValue(QStringLiteral("q")), QStringLiteral("meaning of @ symbol"));
         const auto plusSearch = nova::NavigationPolicy::resolveInput(QStringLiteral("C++ tutorial"));
         QVERIFY(plusSearch.query(QUrl::FullyEncoded).contains(QStringLiteral("q=C%2B%2B%20tutorial")));
-        QCOMPARE(QUrlQuery(plusSearch).queryItemValue(QStringLiteral("q"), QUrl::FullyDecoded), QStringLiteral("C++ tutorial"));
+        QCOMPARE(QUrlQuery(plusSearch).queryItemValue(QStringLiteral("q")), QStringLiteral("C++ tutorial"));
         const auto credentialUrl = nova::NavigationPolicy::resolveInput(QStringLiteral("https://user:pass@example.com"));
         QVERIFY(!credentialUrl.isValid());
         const auto search = nova::NavigationPolicy::resolveInput(QStringLiteral("nova browser test"));
         QCOMPARE(search.host(), QStringLiteral("www.google.com"));
         QCOMPARE(QUrlQuery(search).queryItemValue(QStringLiteral("q")), QStringLiteral("nova browser test"));
         const auto literalPercent = nova::NavigationPolicy::resolveInput(QStringLiteral("nova browser %41"));
-        QCOMPARE(QUrlQuery(literalPercent).queryItemValue(QStringLiteral("q"), QUrl::FullyDecoded), QStringLiteral("nova browser %41"));
+        QCOMPARE(QUrlQuery(literalPercent).queryItemValue(QStringLiteral("q")), QStringLiteral("nova browser %41"));
     }
     void rejectsUnsafeNavigationInputs() {
         QVERIFY(!nova::NavigationPolicy::resolveInput(QStringLiteral("https://user:pass@example.com")).isValid());
@@ -67,6 +67,12 @@ private slots:
         QCOMPARE(restored.size(), 1);
         QCOMPARE(restored.first().id, QStringLiteral("normal-1"));
         QVERIFY(restored.first().mode == nova::ProfileMode::Normal);
+        QList<nova::BrowserTabRecord> tooManyTabs;
+        for (int i = 0; i < 105; ++i) {
+            tooManyTabs.append({QStringLiteral("normal-%1").arg(i), QUrl(QStringLiteral("https://example.com/%1").arg(i)), QStringLiteral("Normal"), nova::ProfileMode::Normal});
+        }
+        QVERIFY(store.saveTabs(tooManyTabs));
+        QCOMPARE(store.loadTabs().size(), 100);
     }
     void normalizesAndMatchesBlockedDomains() {
         nova::DomainRequestBlocker blocker;

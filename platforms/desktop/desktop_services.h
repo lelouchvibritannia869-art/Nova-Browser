@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHash>
+#include <functional>
 #include <QList>
 #include <QJsonArray>
 #include <QObject>
@@ -53,10 +54,12 @@ private:
 
 class DownloadManager final : public QObject {
 public:
+    using ApprovalHandler = std::function<bool(const QUrl &, const QString &, qint64)>;
     explicit DownloadManager(QWebEngineProfile *profile, const QString &downloadDirectory,
                              const QString &metadataPath = {}, QObject *parent = nullptr);
     QJsonArray downloads() const;
     QStringList activeDownloadIds() const;
+    void setApprovalHandler(ApprovalHandler handler);
     bool cancel(const QString &id);
 private:
     void handleDownload(QWebEngineDownloadRequest *request);
@@ -65,6 +68,7 @@ private:
     void save() const;
     QString downloadDirectory_;
     QString metadataPath_;
+    ApprovalHandler approvalHandler_;
     QJsonArray records_;
     QHash<QString, QPointer<QWebEngineDownloadRequest>> requests_;
 };

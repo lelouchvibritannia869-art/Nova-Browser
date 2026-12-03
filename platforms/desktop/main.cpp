@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QLineEdit>
 #include <QMainWindow>
+#include <QMessageBox>
 #include <QProgressBar>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -24,6 +25,18 @@ int main(int argc, char **argv) {
     nova::BrowserDataStore library(QDir(dataRoot).filePath(QStringLiteral("library.json")));
 
     QMainWindow window;
+    if (auto *downloads = profiles.downloads(nova::ProfileMode::Normal)) {
+        downloads->setApprovalHandler([&window](const QUrl &url, const QString &fileName, qint64 bytes) {
+            QString sizeLabel = QStringLiteral("size unknown");
+            if (bytes >= 0 && bytes < 1024LL * 1024 * 1024)
+                sizeLabel = QString::number(static_cast<double>(bytes) / (1024.0 * 1024.0), 'f', 1) + QStringLiteral(" MB");
+            else if (bytes >= 1024LL * 1024 * 1024)
+                sizeLabel = QString::number(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 'f', 2) + QStringLiteral(" GB");
+            const auto message = QStringLiteral("Download %1 from %2 (%3)?").arg(fileName).arg(url.host()).arg(sizeLabel);
+            return QMessageBox::question(&window, QStringLiteral("Confirm download"), message,
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
+        });
+    }
     window.setWindowTitle(QStringLiteral("Nova"));
     window.resize(1280, 820);
     auto *view = new QWebEngineView(&window);
