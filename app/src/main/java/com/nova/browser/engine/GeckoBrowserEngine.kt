@@ -4,6 +4,7 @@ import android.net.Uri
 
 import android.content.Context
 import com.nova.browser.data.BrowserSettingsRepository
+import com.nova.browser.data.FirewallRuleRepository
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.MediaSession
@@ -24,6 +25,8 @@ class GeckoBrowserEngine(
     contextId: String? = null,
 ) : BrowserEngine {
     private val appContext = context.applicationContext
+    private val firewallRuleRepository = FirewallRuleRepository(appContext)
+    init { BrowserFirewallRuntimeState.initialize(context) }
     private val runtime = GeckoRuntime.getDefault(appContext)
     .also { runtime ->
         val browserSettings = BrowserSettingsRepository(context).read()
@@ -136,6 +139,12 @@ class GeckoBrowserEngine(
             ): GeckoResult<AllowOrDeny>? {
                 if (request.uri == NOVA_QUICK_SETTINGS_URL) {
                     onInternalNavigation?.invoke(request.uri)
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+                // GeckoView currently exposes this navigation callback for top-level loads;
+                // subresource domain rules are enforced by Cefrium, not claimed here.
+                if (BrowserFirewallRuntimeState.isEnabled(context) && BrowserFirewallPolicy.shouldBlock(request.uri, firewallRuleRepository.rules(forceRefresh = true))) {
+                    BrowserFirewallRuntimeState.recordCustomRuleBlock()
                     return GeckoResult.fromValue(AllowOrDeny.DENY)
                 }
                 return GeckoResult.fromValue(AllowOrDeny.ALLOW)

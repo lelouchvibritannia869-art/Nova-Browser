@@ -1,0 +1,231 @@
+package com.nova.browser
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+import com.nova.browser.data.FirewallRuleAction
+import com.nova.browser.data.FirewallRuleRepository
+import com.nova.browser.engine.BrowserFirewallRuntimeState
+
+/** A compact manager for Nova's browser-scoped domain firewall. */
+class NovaFirewallActivity : Activity() {
+    private val rules by lazy { FirewallRuleRepository(this) }
+    private lateinit var rulesContainer: LinearLayout
+    private lateinit var countLabel: TextView
+    private lateinit var firewallSwitch: Switch
+    private val page = Color.rgb(23, 21, 29)
+    private val surface = Color.rgb(36, 33, 44)
+    private val foreground = Color.rgb(235, 229, 242)
+    private val muted = Color.rgb(184, 177, 194)
+    private val accent = Color.rgb(155, 134, 200)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        BrowserFirewallRuntimeState.initialize(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(page)
+            setPadding(dp(16), dp(18), dp(16), dp(18))
+        }
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        header.addView(TextView(this).apply {
+            text = "‹"
+            textSize = 34f
+            setTextColor(foreground)
+            setPadding(dp(4), 0, dp(14), 0)
+            setOnClickListener { finish() }
+            contentDescription = "Back"
+        })
+        header.addView(TextView(this).apply {
+            text = "Nova Firewall"
+            textSize = 23f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(foreground)
+        })
+        root.addView(header, LinearLayout.LayoutParams(-1, dp(52)))
+        root.addView(TextView(this).apply {
+            text = "Control the domains your browser is allowed to contact. Rules stay on this device."
+            textSize = 13f
+            setTextColor(muted)
+            setPadding(0, dp(4), 0, dp(14))
+        })
+
+        val scroll = ScrollView(this)
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val controlCard = card()
+        firewallSwitch = Switch(this).apply {
+            text = "Enable Nova Firewall"
+            textSize = 16f
+            setTextColor(foreground)
+            isChecked = BrowserFirewallRuntimeState.isEnabled()
+            setOnCheckedChangeListener { _, checked ->
+                if (!BrowserFirewallRuntimeState.setEnabled(this@NovaFirewallActivity, checked)) {
+                    setOnCheckedChangeListener(null)
+                    isChecked = !checked
+                    setOnCheckedChangeListener { _, next -> updateFirewall(next) }
+                    Toast.makeText(this@NovaFirewallActivity, "Firewall setting could not be saved", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        controlCard.addView(firewallSwitch)
+        controlCard.addView(TextView(this).apply {
+            text = "Browser traffic only — other apps on your phone are not filtered. This is a local request firewall, not an IP-hiding VPN."
+            textSize = 12f
+            setTextColor(muted)
+            setPadding(0, dp(8), 0, 0)
+        })
+        content.addView(controlCard)
+
+        val statsCard = card()
+        countLabel = TextView(this).apply {
+            textSize = 14f
+            setTextColor(foreground)
+        }
+        statsCard.addView(countLabel)
+        statsCard.addView(TextView(this).apply {
+            text = "Counts custom domain-rule blocks in this app session. It does not include every request blocked by the built-in ad/tracker lists."
+            textSize = 11f
+            setTextColor(muted)
+            setPadding(0, dp(5), 0, 0)
+        })
+        content.addView(statsCard)
+
+        val ruleCard = card()
+        ruleCard.addView(TextView(this).apply {
+            text = "DOMAIN RULES"
+            textSize = 11f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(muted)
+            setPadding(0, 0, 0, dp(8))
+        })
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        actions.addView(Button(this).apply {
+            text = "Block domain"
+            isAllCaps = false
+            setOnClickListener { promptRule(FirewallRuleAction.BLOCK) }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(5) })
+        actions.addView(Button(this).apply {
+            text = "Allow exception"
+            isAllCaps = false
+            setOnClickListener { promptRule(FirewallRuleAction.ALLOW) }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(5) })
+        ruleCard.addView(actions)
+        rulesContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, 0) }
+        ruleCard.addView(rulesContainer)
+        content.addView(ruleCard)
+
+        val note = card()
+        note.addView(TextView(this).apply {
+            text = "ENGINE COVERAGE"
+            textSize = 11f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(muted)
+        })
+        note.addView(TextView(this).apply {
+            text = "Cefrium: custom rules filter top-level and subresource HTTP(S) requests. GeckoView (Private/Guest): custom rules filter top-level navigation; GeckoView's native tracking protection handles supported tracker categories, but custom subresource domain rules are not exposed by the current integration."
+            textSize = 12f
+            setTextColor(foreground)
+            setPadding(0, dp(7), 0, 0)
+        })
+        content.addView(note)
+        scroll.addView(content)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
+        refreshRules()
+    }
+
+    private fun updateFirewall(value: Boolean) {
+        if (!BrowserFirewallRuntimeState.setEnabled(this, value)) {
+            Toast.makeText(this, "Firewall setting could not be saved", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun card() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(14), dp(14), dp(14), dp(14))
+        background = GradientDrawable().apply { setColor(surface); cornerRadius = dp(15).toFloat() }
+        val params = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
+        layoutParams = params
+    }
+
+    private fun promptRule(action: FirewallRuleAction) {
+        val input = EditText(this).apply {
+            hint = "example.com"
+            setSingleLine(true)
+            setTextColor(foreground)
+            setHintTextColor(muted)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        AlertDialog.Builder(this)
+            .setTitle(if (action == FirewallRuleAction.BLOCK) "Block a domain" else "Allow a domain")
+            .setMessage("Enter a hostname only — no scheme, port, path or wildcard. The rule includes subdomains.")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val host = FirewallRuleRepository.normalizeDomain(input.text.toString())
+                when {
+                    host == null -> Toast.makeText(this, "Enter a valid hostname", Toast.LENGTH_LONG).show()
+                    !rules.addRule(host, action) -> Toast.makeText(this, "Could not save rule (maximum 250 rules)", Toast.LENGTH_LONG).show()
+                    else -> { refreshRules(); Toast.makeText(this, "${action.name} rule saved", Toast.LENGTH_SHORT).show() }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun refreshRules() {
+        if (!::rulesContainer.isInitialized) return
+        rulesContainer.removeAllViews()
+        val current = rules.rules()
+        if (current.isEmpty()) {
+            rulesContainer.addView(TextView(this).apply {
+                text = "No custom domain rules yet."
+                textSize = 13f
+                setTextColor(muted)
+                setPadding(0, dp(8), 0, dp(4))
+            })
+        }
+        current.forEach { rule ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val label = TextView(this).apply {
+                text = "${rule.action.name}  ${rule.host}"
+                textSize = 13f
+                setTextColor(if (rule.action == FirewallRuleAction.BLOCK) Color.rgb(255, 151, 151) else accent)
+                setPadding(0, dp(8), dp(8), dp(8))
+            }
+            row.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(TextView(this).apply {
+                text = "Remove"
+                textSize = 12f
+                setTextColor(muted)
+                setPadding(dp(10), dp(10), dp(4), dp(10))
+                setOnClickListener {
+                    if (rules.removeRule(rule.host)) refreshRules()
+                    else Toast.makeText(this@NovaFirewallActivity, "Could not remove rule", Toast.LENGTH_SHORT).show()
+                }
+            })
+            rulesContainer.addView(row)
+        }
+        countLabel.text = "${current.size} custom rules · ${BrowserFirewallRuntimeState.customRuleBlockCount()} blocks this process"
+        if (::firewallSwitch.isInitialized) firewallSwitch.isChecked = BrowserFirewallRuntimeState.isEnabled()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::rulesContainer.isInitialized) refreshRules()
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+}
