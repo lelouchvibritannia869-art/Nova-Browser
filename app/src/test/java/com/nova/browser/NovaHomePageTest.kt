@@ -64,6 +64,6 @@ class NovaHomePageTest {
         val light = html(SearchProvider.PERPLEXITY, HomePageTheme.LIGHT)
         assertTrue(dark.contains("--bg:#17151D"))
         assertTrue(light.contains("--bg:#F5F4F8"))
-        assertTrue(dark.contains("Searching with <strong>Perplexity</strong>"))
+        assertTrue(dark.contains("action=\"https://www.perplexity.ai/search\""))
     }
 }
