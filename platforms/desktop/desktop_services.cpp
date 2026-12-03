@@ -36,9 +36,8 @@ QUrl NavigationPolicy::resolveInput(const QString &raw) {
         text.startsWith(QStringLiteral("javascript:"), Qt::CaseInsensitive) ||
         text.startsWith(QStringLiteral("data:"), Qt::CaseInsensitive)) return {};
     QUrl search(QStringLiteral("https://www.google.com/search"));
-    QUrlQuery query;
-    query.addQueryItem(QStringLiteral("q"), text);
-    search.setQuery(query);
+    const auto encodedQuery = QString::fromLatin1(QUrl::toPercentEncoding(text));
+    search.setQuery(QStringLiteral("q=") + encodedQuery, QUrl::StrictMode);
     return search;
 }
 
