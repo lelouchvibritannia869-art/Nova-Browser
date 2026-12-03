@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <application android:zygotePreloadName="com.nova.browser.NovaZygotePreload" tools:replace="android:zygotePreloadName" android:allowBackup="false" android:label="Nova" android:theme="@style/AppTheme" android:usesCleartextTraffic="false">
+        <meta-data android:name="android.app.shortcuts" android:resource="@xml/nova_shortcuts" />
+        <activity android:name=".NovaFirewallActivity" android:label="Nova Firewall" android:exported="true" />
         <service
             android:name=".security.NovaAutofillService"
             android:label="Nova Password Vault"

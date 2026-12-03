@@ -27,7 +27,8 @@ data class BrowserSettings(
     val globalPrivacyControl: Boolean = true,
     val fingerprintingProtection: Boolean = false,
     val secureDnsStrict: Boolean = false,
-    val oneVpnEnabled: Boolean = false
+    val oneVpnEnabled: Boolean = false,
+    val firewallEnabled: Boolean = true
 )
 
 const val DEFAULT_SECURE_DNS_URL = "https://cloudflare-dns.com/dns-query"
@@ -51,7 +52,8 @@ class BrowserSettingsRepository(context: Context) {
         globalPrivacyControl = prefs.getBoolean("globalPrivacyControl", true),
         fingerprintingProtection = prefs.getBoolean("fingerprintingProtection", false),
         secureDnsStrict = prefs.getBoolean("secureDnsStrict", false),
-        oneVpnEnabled = prefs.getBoolean("oneVpnEnabled", false)
+        oneVpnEnabled = prefs.getBoolean("oneVpnEnabled", false),
+        firewallEnabled = prefs.getBoolean("firewallEnabled", true)
     ) }
 
     private fun isValidSecureDnsUrl(value: String): Boolean = runCatching {
@@ -72,7 +74,8 @@ class BrowserSettingsRepository(context: Context) {
             .putBoolean("globalPrivacyControl", next.globalPrivacyControl)
             .putBoolean("fingerprintingProtection", next.fingerprintingProtection)
             .putBoolean("secureDnsStrict", next.secureDnsStrict)
-            .putBoolean("oneVpnEnabled", next.oneVpnEnabled).commit()) { "Could not save Nova browser settings" }
+            .putBoolean("oneVpnEnabled", next.oneVpnEnabled)
+            .putBoolean("firewallEnabled", next.firewallEnabled).commit()) { "Could not save Nova browser settings" }
         next
     }
 }
