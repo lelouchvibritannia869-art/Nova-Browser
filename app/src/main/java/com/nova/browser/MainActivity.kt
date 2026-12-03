@@ -129,6 +129,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var tabManager: BrowserTabManager
     private val engines = linkedMapOf<String, BrowserEngine>()
     private val activeAiRequests = java.util.concurrent.ConcurrentHashMap<String, AiRequestCancellation>()
+    private val aiTemporaryChatTabs = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private lateinit var browserContainer: FrameLayout
     private lateinit var browserChrome: LinearLayout
     private lateinit var addressBar: LinearLayout
@@ -999,77 +1000,274 @@ class MainActivity : ComponentActivity() {
 
     private fun showAiAssistant() {
         val tab = tabManager.active() ?: return
-        val persistentHistory = tab.mode == TabMode.NORMAL
         val conversations = aiConversations
         val providerSettings = AiProviderSettings(this)
         val credentials = AiCredentialStore(this)
         val providers = AiProvider.values().toList()
-        val panel = LinearLayout(this).apply {
+        val savedSettings = settings.read()
+        var darkMode = savedSettings.darkMode
+        var incognito = tab.mode != TabMode.NORMAL || aiTemporaryChatTabs.contains(tab.id)
+        var persistentHistory = tab.mode == TabMode.NORMAL && !incognito
+        var autoModel = true
+        var selectedEffort = "Medium"
+        val toolStates = linkedMapOf(
+            "Web search" to true,
+            "Data analysis" to false,
+            "Image generation" to true,
+            "Connected apps" to false,
+            "Projects & workspaces" to true
+        )
+        val dialog = android.app.Dialog(this)
+        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(8), dp(16), dp(4))
+            setPadding(0, 0, 0, dp(8))
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        val bodyFrame = FrameLayout(this)
+        val mainPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(8))
+        }
+        lateinit var composer: LinearLayout
+        val settingsPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(8))
+            visibility = View.GONE
+        }
+        val settingsScroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
+        val transcript = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(2), dp(8), dp(2), dp(12))
+        }
+        val transcriptScroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            addView(transcript, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         val providerSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, providers.map { it.label })
             setSelection(providers.indexOf(providerSettings.provider()).coerceAtLeast(0))
         }
         val modelInput = EditText(this).apply {
-            hint = "Model name (editable)"
+            hint = "Provider model ID"
             isSingleLine = true
             setText(providerSettings.model(providers[providerSpinner.selectedItemPosition]))
         }
-        val transcript = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            setTextIsSelectable(true)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-        }
-        val transcriptScroll = ScrollView(this).apply {
-            addView(transcript)
-            background = android.graphics.drawable.ColorDrawable(Color.rgb(28, 28, 28))
-        }
         val messageInput = EditText(this).apply {
-            hint = "Ask Nova AI…"
-            minLines = 2
-            maxLines = 4
+            hint = "Message Nova..."
+            minLines = 1
+            maxLines = 5
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(183, 174, 199))
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setPadding(dp(12), dp(10), dp(12), dp(10))
         }
-        val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun actionButton(label: String, click: () -> Unit) = Button(this).apply {
-            text = label; isAllCaps = false
-            setOnClickListener { click() }
-            actionRow.addView(this, LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+        val quickActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        panel.addView(TextView(this).apply { text = "AI provider"; setTextColor(Color.LTGRAY) })
-        panel.addView(providerSpinner)
-        panel.addView(modelInput)
-        panel.addView(TextView(this).apply {
-            text = "Page summaries send visible page text to the selected AI provider. They are disabled on Guest/Tor and 1VPN routes because provider requests do not use those browser routes. Private and Guest chat history is memory-only."
-            setTextColor(Color.LTGRAY); textSize = 11f
-        })
-        panel.addView(transcriptScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220)))
-        panel.addView(messageInput)
-        panel.addView(actionRow)
-        val dialog = AlertDialog.Builder(this).setTitle("Nova AI assistant")
-            .setView(panel).setNegativeButton("Close", null).create()
+        val cancelButton = Button(this).apply {
+            text = "Cancel request"
+            isAllCaps = false
+            isEnabled = false
+            visibility = View.GONE
+        }
+        var selectedProvider = providerSettings.provider()
+        var modelButton: TextView? = null
+        var effortButton: TextView? = null
+        var historyExpanded = false
+        var historyList: LinearLayout? = null
 
-        fun selectedProvider(): AiProvider = providers.getOrElse(providerSpinner.selectedItemPosition) { AiProvider.PERPLEXITY }
+        fun colors(): IntArray = if (darkMode) intArrayOf(
+            Color.rgb(17, 16, 24), Color.rgb(29, 26, 39), Color.rgb(40, 36, 52),
+            Color.WHITE, Color.rgb(177, 168, 190), Color.rgb(57, 51, 69), Color.rgb(167, 139, 250)
+        ) else intArrayOf(
+            Color.rgb(247, 246, 251), Color.WHITE, Color.rgb(240, 237, 247),
+            Color.rgb(33, 27, 44), Color.rgb(116, 107, 128), Color.rgb(228, 223, 236), Color.rgb(109, 75, 195)
+        )
+        fun rounded(color: Int, radius: Int = 16, stroke: Int = 0): android.graphics.drawable.GradientDrawable =
+            android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = dp(radius).toFloat()
+                setColor(color)
+                if (stroke != 0) setStroke(dp(1), stroke)
+            }
+        fun label(value: String, size: Float = 14f, color: Int = colors()[3], bold: Boolean = false): TextView =
+            TextView(this).apply {
+                text = value
+                textSize = size
+                setTextColor(color)
+                if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            }
+        fun chip(value: String, onClick: () -> Unit): TextView = TextView(this).apply {
+            text = value
+            textSize = 12f
+            setTextColor(if (darkMode) Color.rgb(225, 211, 255) else Color.rgb(91, 56, 151))
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = rounded(if (darkMode) Color.rgb(56, 42, 81) else Color.rgb(238, 229, 255), 18)
+            setOnClickListener { onClick() }
+        }
+        fun headerButton(symbol: String, onClick: () -> Unit, crossed: Boolean = false, active: Boolean = false): View {
+            val frame = FrameLayout(this)
+            frame.background = rounded(if (active) Color.rgb(112, 71, 168) else if (darkMode) Color.rgb(56, 42, 81) else Color.rgb(238, 229, 255), 12)
+            val glyph = TextView(this).apply {
+                text = symbol
+                textSize = 23f
+                gravity = Gravity.CENTER
+                setTextColor(if (active) Color.WHITE else if (darkMode) Color.rgb(216, 197, 255) else Color.rgb(104, 65, 165))
+            }
+            frame.addView(glyph, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            if (crossed) {
+                val slash = View(this).apply {
+                    background = rounded(if (active) Color.WHITE else if (darkMode) Color.rgb(216, 197, 255) else Color.rgb(104, 65, 165), 2)
+                    rotation = -42f
+                }
+                frame.addView(slash, FrameLayout.LayoutParams(dp(25), dp(2), Gravity.CENTER))
+            }
+            frame.layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { setMargins(dp(3), 0, dp(3), 0) }
+            frame.setOnClickListener { onClick() }
+            return frame
+        }
+        fun updatePersistentMode() {
+            persistentHistory = tab.mode == TabMode.NORMAL && !incognito
+        }
+        fun addSettingRow(title: String, description: String, checked: Boolean, changed: (Boolean) -> Unit) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(4), dp(7), dp(4), dp(7))
+            }
+            val textColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            textColumn.addView(label(title, 14f, colors()[3], true))
+            textColumn.addView(label(description, 11f, colors()[4]))
+            row.addView(textColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val toggle = Switch(this).apply {
+                isChecked = checked
+                setOnCheckedChangeListener { _, value -> changed(value) }
+                buttonTintList = android.content.res.ColorStateList.valueOf(colors()[6])
+            }
+            row.addView(toggle)
+            settingsPanel.addView(row)
+        }
+        fun addDivider(parent: LinearLayout) {
+            parent.addView(View(this).apply { setBackgroundColor(colors()[5]) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply { topMargin = dp(7); bottomMargin = dp(7) })
+        }
         fun renderConversation() {
+            transcript.removeAllViews()
             val messages = conversations.messages(tab.id, persistentHistory)
-            transcript.text = if (messages.isEmpty()) {
-                "Choose a provider, add its API key, and ask a question. Page text is sent only when you tap Summarize page.\n\nNormal-tab chat history is saved per tab on this device. Private and Guest chat history stays in memory only."
-            } else messages.joinToString("\n\n") { message ->
-                (if (message.role == "user") "You" else selectedProvider().label) + ":\n" + message.content
+            if (messages.isEmpty()) {
+                val welcome = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(dp(8), dp(30), dp(8), dp(24))
+                }
+                val spark = label("✦", 36f, colors()[6], true).apply { gravity = Gravity.CENTER }
+                welcome.addView(spark)
+                welcome.addView(label("What can I help with?", 23f, colors()[3], true).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(4)) })
+                welcome.addView(label("Ask anything, explore ideas, or build something.", 13f, colors()[4]).apply { gravity = Gravity.CENTER })
+                transcript.addView(welcome)
+                val suggestions = listOf("Brainstorm ideas" to "Explore possibilities", "Write something" to "Draft and improve text", "Write code" to "Build and debug projects", "Learn something" to "Understand new topics")
+                suggestions.chunked(2).forEach { pair ->
+                    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    pair.forEach { (title, subtitle) ->
+                        val card = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(dp(12), dp(12), dp(12), dp(12))
+                            background = rounded(colors()[1], 14, colors()[5])
+                            addView(label("✧  $title", 13f, colors()[3], true))
+                            addView(label(subtitle, 11f, colors()[4]).apply { setPadding(0, dp(5), 0, 0) })
+                            setOnClickListener { messageInput.setText(title); messageInput.setSelection(messageInput.text.length); messageInput.requestFocus() }
+                        }
+                        row.addView(card, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) })
+                    }
+                    transcript.addView(row)
+                }
+            } else {
+                messages.forEach { message ->
+                    val userMessage = message.role == "user"
+                    val bubble = TextView(this).apply {
+                        text = message.content
+                        textSize = 14f
+                        setTextColor(colors()[3])
+                        setPadding(dp(13), dp(10), dp(13), dp(10))
+                        background = rounded(if (userMessage) if (darkMode) Color.rgb(59, 44, 89) else Color.rgb(233, 221, 251) else colors()[1], 16, if (userMessage) 0 else colors()[5])
+                    }
+                    val line = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = if (userMessage) Gravity.END else Gravity.START
+                        setPadding(0, dp(5), 0, dp(5))
+                    }
+                    if (!userMessage) line.addView(label("Nova · ${selectedProvider.label} · ${providerSettings.model(selectedProvider)}", 11f, colors()[4], true).apply { setPadding(dp(3), 0, 0, dp(4)) })
+                    line.addView(bubble, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { width = (resources.displayMetrics.widthPixels * 0.78f).toInt() })
+                    transcript.addView(line)
+                }
             }
             transcriptScroll.post { transcriptScroll.fullScroll(View.FOCUS_DOWN) }
         }
-        providerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                val provider = providers.getOrElse(position) { AiProvider.PERPLEXITY }
-                modelInput.setText(providerSettings.model(provider))
-            }
+
+        fun showProviderPicker() {
+            val choices = arrayOf("Auto · ${providerSettings.provider().label}") + providers.map { "${it.label} · ${it.defaultModel}" }
+            AlertDialog.Builder(this).setTitle("Choose a model")
+                .setItems(choices) { _, index ->
+                    if (index == 0) {
+                        autoModel = true
+                        selectedProvider = providerSettings.provider()
+                    } else {
+                        autoModel = false
+                        selectedProvider = providers[index - 1]
+                        providerSettings.save(selectedProvider, providerSettings.model(selectedProvider))
+                    }
+                    providerSpinner.setSelection(providers.indexOf(selectedProvider).coerceAtLeast(0))
+                    modelInput.setText(providerSettings.model(selectedProvider))
+                    modelButton?.text = if (autoModel) "Auto" else selectedProvider.label
+                    renderConversation()
+                }
+                .setNegativeButton("Edit model ID") { _, _ ->
+                    val edit = EditText(this).apply {
+                        setText(providerSettings.model(selectedProvider))
+                        hint = "Provider model ID"
+                        isSingleLine = true
+                    }
+                    AlertDialog.Builder(this).setTitle("${selectedProvider.label} model")
+                        .setView(edit)
+                        .setPositiveButton("Save") { _, _ ->
+                            providerSettings.save(selectedProvider, edit.text.toString())
+                            modelInput.setText(providerSettings.model(selectedProvider))
+                            renderConversation()
+                        }.setNegativeButton("Cancel", null).show()
+                }.show()
         }
-        var cancelButton: Button? = null
+        fun showEffortPicker() {
+            val values = arrayOf("Low", "Medium", "Hard", "Extra Hard", "Max")
+            AlertDialog.Builder(this).setTitle("Reasoning effort")
+                .setSingleChoiceItems(values, values.indexOf(selectedEffort)) { d, index ->
+                    selectedEffort = values[index]
+                    d.dismiss()
+                    effortButton?.text = selectedEffort
+                    Toast.makeText(this, "Effort preference saved for this chat. Provider support varies.", Toast.LENGTH_SHORT).show()
+                    renderConversation()
+                }.setNegativeButton("Close", null).show()
+        }
+
+        fun currentProvider(): AiProvider = providers.getOrElse(providerSpinner.selectedItemPosition) { selectedProvider }
+        fun actionButton(title: String, click: () -> Unit): Button = Button(this).apply {
+            text = title
+            isAllCaps = false
+            textSize = 11f
+            setTextColor(if (darkMode) Color.rgb(225, 211, 255) else Color.rgb(91, 56, 151))
+            background = rounded(if (darkMode) Color.rgb(56, 42, 81) else Color.rgb(238, 229, 255), 14)
+            setPadding(dp(5), 0, dp(5), 0)
+            setOnClickListener { click() }
+            quickActions.addView(this, LinearLayout.LayoutParams(0, dp(38), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        }
+
         fun runPrompt(prompt: String, pageContext: String? = null, expectedGeneration: Long = aiGeneration(tab.id), alreadyReserved: Boolean = false, pageRequest: PageSummaryRequest? = null) {
             if (!alreadyReserved && !AiConversationGenerationRegistry.inFlightTabs.add(tab.id)) {
                 Toast.makeText(this, "Wait for the current Nova AI request to finish", Toast.LENGTH_SHORT).show()
@@ -1085,7 +1283,7 @@ class MainActivity : ComponentActivity() {
                 AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
                 return
             }
-            val provider = selectedProvider()
+            val provider = currentProvider()
             val model = modelInput.text.toString().trim().take(120).ifBlank { provider.defaultModel }
             providerSettings.save(provider, model)
             val apiKey = credentials.getKey(provider)
@@ -1099,7 +1297,8 @@ class MainActivity : ComponentActivity() {
             conversations.append(tab.id, AiMessage("user", cleanPrompt), persistentHistory)
             val cancellation = AiRequestCancellation()
             activeAiRequests.put(tab.id, cancellation)?.cancel()
-            cancelButton?.isEnabled = true
+            cancelButton.isEnabled = true
+            cancelButton.visibility = View.VISIBLE
             val historySnapshot = conversations.messages(tab.id, persistentHistory)
             renderConversation()
             messageInput.text.clear()
@@ -1117,12 +1316,10 @@ class MainActivity : ComponentActivity() {
                     }
                     runOnUiThread {
                         activeAiRequests.remove(tab.id, cancellation)
-                        cancelButton?.isEnabled = false
-                        // Clear chat and the reply append are serialized on the main thread.
+                        cancelButton.isEnabled = false
+                        cancelButton.visibility = View.GONE
                         if (expectedGeneration == aiGeneration(tab.id) && !cancellation.isCancelled) {
-                            result.onSuccess { response ->
-                                conversations.append(tab.id, AiMessage("assistant", response), persistentHistory)
-                            }
+                            result.onSuccess { response -> conversations.append(tab.id, AiMessage("assistant", response), persistentHistory) }
                         }
                         AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
                         if (pendingPageSummaryRequest === pageRequest) pendingPageSummaryRequest = null
@@ -1133,42 +1330,191 @@ class MainActivity : ComponentActivity() {
             } catch (error: Exception) {
                 apiKey.fill('\u0000')
                 activeAiRequests.remove(tab.id)?.cancel()
-                cancelButton?.isEnabled = false
+                cancelButton.isEnabled = false
+                cancelButton.visibility = View.GONE
                 AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
                 if (pendingPageSummaryRequest === pageRequest) pendingPageSummaryRequest = null
                 Toast.makeText(this, error.message ?: "Could not start AI request", Toast.LENGTH_LONG).show()
             }
         }
-        actionButton("Send") { runPrompt(messageInput.text.toString()) }
-        cancelButton = Button(this).apply {
-            text = "Cancel AI request"
-            isAllCaps = false
-            isEnabled = false
-            setOnClickListener {
-                activeAiRequests[tab.id]?.cancel()
-                AiConversationGenerationRegistry.invalidate(tab.id)
-                Toast.makeText(this@MainActivity, "Cancelling the AI request…", Toast.LENGTH_SHORT).show()
+
+        val headerMenu = headerButton("≡", {
+            mainPanel.visibility = View.GONE
+            settingsPanel.visibility = View.VISIBLE
+            composer.visibility = View.GONE
+            messageInput.clearFocus()
+        })
+        header.addView(headerMenu)
+        val titleColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        titleColumn.addView(label("Nova", 18f, if (darkMode) Color.WHITE else Color.rgb(33, 27, 44), true).apply { gravity = Gravity.CENTER })
+        titleColumn.addView(label("AI Assistant", 11f, colors()[4]).apply { gravity = Gravity.CENTER })
+        header.addView(titleColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val eyeButton = headerButton("◉", {
+            incognito = !incognito
+            updatePersistentMode()
+            dialog.dismiss()
+            showAiAssistantWithTemporaryMode(tab.id, incognito)
+        }, crossed = incognito, active = incognito)
+        header.addView(eyeButton)
+        header.addView(headerButton("×", { dialog.dismiss() }))
+
+        val statusRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, dp(8)) }
+        val statusLabel = label(if (incognito) "Incognito chat ON" else "Regular chat", 12f, if (darkMode) Color.WHITE else Color.rgb(33, 27, 44), true)
+        statusLabel.background = rounded(if (darkMode) Color.rgb(40, 36, 52) else Color.rgb(237, 232, 245), 18)
+        statusLabel.setPadding(dp(12), dp(6), dp(12), dp(6))
+        statusRow.addView(statusLabel)
+        statusRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        statusRow.addView(label(if (incognito) "Not saved to history" else "Chat history enabled", 10f, colors()[4]))
+        mainPanel.addView(statusRow)
+        mainPanel.addView(transcriptScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        mainPanel.addView(quickActions)
+        actionButton("Summarize page") { /* wired below after runPrompt is defined */ }
+        actionButton("API key") { showAiKeyPrompt(currentProvider()) }
+        actionButton("Clear chat") {
+            activeAiRequests[tab.id]?.cancel()
+            AiConversationGenerationRegistry.invalidate(tab.id)
+            if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
+            conversations.clear(tab.id, persistentHistory)
+            renderConversation()
+        }
+
+        val settingsHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        settingsHeader.addView(label("Quick Settings", 19f, colors()[3], true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        settingsHeader.addView(headerButton("×", {
+            settingsPanel.visibility = View.GONE
+            mainPanel.visibility = View.VISIBLE
+            composer.visibility = View.VISIBLE
+        }))
+        settingsPanel.addView(settingsHeader)
+        val newChat = chip("＋  New chat") {
+            activeAiRequests[tab.id]?.cancel()
+            AiConversationGenerationRegistry.invalidate(tab.id)
+            conversations.clear(tab.id, persistentHistory)
+            settingsPanel.visibility = View.GONE
+            mainPanel.visibility = View.VISIBLE
+            composer.visibility = View.VISIBLE
+            renderConversation()
+        }
+        settingsPanel.addView(newChat, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)).apply { topMargin = dp(12) })
+        val historyToggle = chip("Chat history  ›") { historyExpanded = !historyExpanded; historyList?.visibility = if (historyExpanded) View.VISIBLE else View.GONE }
+        settingsPanel.addView(historyToggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)).apply { topMargin = dp(6) })
+        historyList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            val recent = conversations.messages(tab.id, persistentHistory).takeLast(6)
+            if (recent.isEmpty()) addView(label("No messages in this chat yet.", 12f, colors()[4]))
+            else recent.forEach { addView(label("${if (it.role == "user") "You" else selectedProvider.label}: ${it.content.take(100)}", 12f, colors()[3]).apply { setPadding(dp(5), dp(5), dp(5), dp(5)) }) }
+        }
+        settingsPanel.addView(historyList!!)
+        addDivider(settingsPanel)
+        settingsPanel.addView(label("TOOLS", 11f, colors()[4], true))
+        toolStates.forEach { (name, initial) ->
+            addSettingRow(name, if (name == "Web search") "Uses a provider that supports web search" else "Availability depends on connected provider support", initial) { toolStates[name] = it }
+        }
+        addDivider(settingsPanel)
+        settingsPanel.addView(label("PREFERENCES", 11f, colors()[4], true))
+        addSettingRow("Memory", "Provider and conversation memory settings", true) { toolStates["Memory"] = it }
+        addSettingRow("Voice", "Voice features when available", false) { toolStates["Voice"] = it }
+        addSettingRow("Temporary chat", "Not saved to chat history", incognito) { value ->
+            incognito = value
+            updatePersistentMode()
+            dialog.dismiss()
+            showAiAssistantWithTemporaryMode(tab.id, incognito)
+        }
+        addDivider(settingsPanel)
+        settingsPanel.addView(label("APPEARANCE", 11f, colors()[4], true))
+        settingsPanel.addView(chip(if (darkMode) "Dark mode  ✓     Switch to light" else "Light mode  ✓     Switch to dark") {
+            settings.update { it.copy(darkMode = !darkMode) }
+            dialog.dismiss()
+            showAiAssistantWithTemporaryMode(tab.id, incognito)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)).apply { topMargin = dp(8) })
+
+        settingsScroll.addView(settingsPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        bodyFrame.addView(mainPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        bodyFrame.addView(settingsScroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.background = android.graphics.drawable.ColorDrawable(colors()[0])
+        mainPanel.background = android.graphics.drawable.ColorDrawable(colors()[0])
+        settingsPanel.background = android.graphics.drawable.ColorDrawable(colors()[0])
+        root.addView(header)
+        root.addView(bodyFrame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        composer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(4))
+        }
+        val composerCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = rounded(colors()[1], 20, colors()[5])
+        }
+        messageInput.setTextColor(colors()[3])
+        messageInput.setHintTextColor(colors()[4])
+        messageInput.background = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+        if (android.os.Build.VERSION.SDK_INT >= 29) messageInput.textCursorDrawable?.setTint(colors()[6])
+        composerCard.addView(messageInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val composerControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        lateinit var plusButton: TextView
+        plusButton = chip("＋") {
+            PopupMenu(this, plusButton).apply {
+                menu.add("Photos").setOnMenuItemClickListener { Toast.makeText(this@MainActivity, "Image attachments are not supported in the current AI chat yet.", Toast.LENGTH_SHORT).show(); true }
+                menu.add("Files").setOnMenuItemClickListener { Toast.makeText(this@MainActivity, "File attachments are not supported in the current AI chat yet.", Toast.LENGTH_SHORT).show(); true }
+                menu.add("Camera").setOnMenuItemClickListener { Toast.makeText(this@MainActivity, "Camera attachments are not supported in the current AI chat yet.", Toast.LENGTH_SHORT).show(); true }
+                menu.add("Connectors / API keys").setOnMenuItemClickListener { showAiKeyManager(); true }
+                show()
             }
         }
-        panel.addView(cancelButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)))
-        val summaryRoute = BrowserNetworkRoutingPolicy.select(
-            tab.mode, settings.read().oneVpnEnabled, if (tab.engineOverride) tab.engine else null
-        ).route
-        val summaryButton = actionButton("Summarize page") {
+        composerControls.addView(plusButton, LinearLayout.LayoutParams(dp(38), dp(38)))
+        modelButton = chip(if (autoModel) "Auto" else selectedProvider.label) { showProviderPicker() }
+        composerControls.addView(modelButton!!, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)).apply { leftMargin = dp(6) })
+        effortButton = chip(selectedEffort) { showEffortPicker() }
+        composerControls.addView(effortButton!!, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)).apply { leftMargin = dp(5) })
+        composerControls.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        val sendButton = TextView(this).apply {
+            text = "↑"
+            textSize = 25f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = rounded(Color.rgb(109, 75, 195), 24)
+            setOnClickListener { runPrompt(messageInput.text.toString()) }
+        }
+        composerControls.addView(sendButton, LinearLayout.LayoutParams(dp(42), dp(42)))
+        composerCard.addView(composerControls)
+        composer.addView(composerCard)
+        composer.addView(label("AI can make mistakes. Check important information.", 10f, colors()[4]).apply { gravity = Gravity.CENTER; setPadding(0, dp(5), 0, 0) })
+        root.addView(composer)
+
+        providerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val provider = providers.getOrElse(position) { AiProvider.PERPLEXITY }
+                modelInput.setText(providerSettings.model(provider))
+            }
+        }
+        messageInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEND) { runPrompt(messageInput.text.toString()); true } else false
+        }
+        cancelButton.setOnClickListener {
+            activeAiRequests[tab.id]?.cancel()
+            AiConversationGenerationRegistry.invalidate(tab.id)
+            Toast.makeText(this, "Cancelling the AI request…", Toast.LENGTH_SHORT).show()
+        }
+        val summaryRoute = BrowserNetworkRoutingPolicy.select(tab.mode, settings.read().oneVpnEnabled, if (tab.engineOverride) tab.engine else null).route
+        val summaryAction = quickActions.getChildAt(0) as? Button
+        summaryAction?.setOnClickListener {
             if (tab.mode == TabMode.GUEST || summaryRoute != BrowserNetworkRoute.DIRECT) {
                 Toast.makeText(this, "Page summaries are disabled on Guest/Tor and 1VPN routes to avoid sending page content outside the selected route.", Toast.LENGTH_LONG).show()
-                return@actionButton
+                return@setOnClickListener
             }
             if (!AiConversationGenerationRegistry.inFlightTabs.add(tab.id)) {
                 Toast.makeText(this, "Wait for the current Nova AI request to finish", Toast.LENGTH_SHORT).show()
-                return@actionButton
+                return@setOnClickListener
             }
             val currentTab = tabManager.find(tab.id)
             val summaryEngine = engines[tab.id]
             if (currentTab == null || summaryEngine == null || tabManager.activeTabId != tab.id || browser !== summaryEngine) {
                 AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
                 Toast.makeText(this, "The active tab changed. Reopen Nova AI and try again.", Toast.LENGTH_LONG).show()
-                return@actionButton
+                return@setOnClickListener
             }
             val request = PageSummaryRequest(tab.id, summaryEngine, currentTab.url)
             pendingPageSummaryRequest = request
@@ -1178,9 +1524,7 @@ class MainActivity : ComponentActivity() {
                 summaryEngine.extractPageText { pageText ->
                     runOnUiThread {
                         val latest = tabManager.find(request.tabId)
-                        val stillCurrent = pendingPageSummaryRequest === request &&
-                            tabManager.activeTabId == request.tabId && browser === request.engine &&
-                            engines[request.tabId] === request.engine && latest?.url == request.url
+                        val stillCurrent = pendingPageSummaryRequest === request && tabManager.activeTabId == request.tabId && browser === request.engine && engines[request.tabId] === request.engine && latest?.url == request.url
                         if (!stillCurrent) {
                             AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
                             if (pendingPageSummaryRequest === request) pendingPageSummaryRequest = null
@@ -1190,10 +1534,7 @@ class MainActivity : ComponentActivity() {
                             pendingPageSummaryRequest = null
                             status.text = "Nova · Page text unavailable"
                             Toast.makeText(this, "Could not read page text from this engine or page", Toast.LENGTH_LONG).show()
-                        } else runPrompt(
-                            "Summarize the current page in clear bullet points. Include the main idea, important details and any caveats.",
-                            pageText, expectedGeneration, alreadyReserved = true, pageRequest = request
-                        )
+                        } else runPrompt("Summarize the current page in clear bullet points. Include the main idea, important details and any caveats.", pageText, expectedGeneration, alreadyReserved = true, pageRequest = request)
                     }
                 }
             }.onFailure { error ->
@@ -1202,22 +1543,40 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, error.message ?: "Could not read the page", Toast.LENGTH_LONG).show()
             }
         }
-        summaryButton.isEnabled = tab.mode != TabMode.GUEST && summaryRoute == BrowserNetworkRoute.DIRECT
-        actionButton("API key") { showAiKeyPrompt(selectedProvider()) }
-        actionButton("Clear chat") {
+        summaryAction?.isEnabled = tab.mode != TabMode.GUEST && summaryRoute == BrowserNetworkRoute.DIRECT
+        cancelButton.setTextColor(colors()[3])
+        cancelButton.background = rounded(colors()[2], 12)
+        cancelButton.setOnClickListener {
             activeAiRequests[tab.id]?.cancel()
             AiConversationGenerationRegistry.invalidate(tab.id)
-            if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
-            conversations.clear(tab.id, persistentHistory)
-            renderConversation()
+            Toast.makeText(this, "Cancelling the AI request…", Toast.LENGTH_SHORT).show()
         }
+        mainPanel.addView(cancelButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)).apply { topMargin = dp(6) })
+        cancelButton.visibility = View.GONE
         renderConversation()
+        dialog.setContentView(root)
         dialog.setOnDismissListener {
             if (activeAiRequests[tab.id] != null) AiConversationGenerationRegistry.invalidate(tab.id)
             activeAiRequests[tab.id]?.cancel()
             if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
         }
         dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(colors()[0]))
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            statusBarColor = colors()[0]
+            navigationBarColor = colors()[0]
+            decorView.systemUiVisibility = if (darkMode) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        }
+    }
+
+    private fun showAiAssistantWithTemporaryMode(tabId: String, temporary: Boolean) {
+        if (temporary) aiTemporaryChatTabs.add(tabId) else {
+            aiTemporaryChatTabs.remove(tabId)
+            aiConversations.clear(tabId, false)
+        }
+        if (tabManager.activeTabId == tabId) showAiAssistant()
     }
 
     private fun saveCurrentPageOffline() {
