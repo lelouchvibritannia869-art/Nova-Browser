@@ -894,7 +894,65 @@ class MainActivity : ComponentActivity() {
             }
             panel.addView(link, LinearLayout.LayoutParams(-1, dp(27)))
         }
+        fun addAiPageAction(label: String, prompt: String?) {
+            addLink(label) {
+                val activeTab = tabManager.active()
+                if (activeTab == null) {
+                    Toast.makeText(this, "Open a webpage first", Toast.LENGTH_SHORT).show()
+                    return@addLink
+                }
+                if (!activeTab.url.startsWith("https://") && !activeTab.url.startsWith("http://")) {
+                    Toast.makeText(this, "Open a normal webpage to use this AI action", Toast.LENGTH_LONG).show()
+                    return@addLink
+                }
+                val route = BrowserNetworkRoutingPolicy.select(
+                    activeTab.mode,
+                    settings.read().oneVpnEnabled,
+                    if (activeTab.engineOverride) activeTab.engine else null
+                ).route
+                if (activeTab.mode == TabMode.GUEST || route != BrowserNetworkRoute.DIRECT) {
+                    Toast.makeText(this, "AI page actions are disabled on Guest/Tor and 1VPN routes to avoid sending page content outside the selected route.", Toast.LENGTH_LONG).show()
+                    return@addLink
+                }
+                val pageEngine = engines[activeTab.id]
+                if (pageEngine == null || tabManager.activeTabId != activeTab.id || browser !== pageEngine) {
+                    Toast.makeText(this, "The active page is not ready. Try again.", Toast.LENGTH_LONG).show()
+                    return@addLink
+                }
+                val requestedUrl = activeTab.url
+                status.text = "Nova · Reading page for AI…"
+                runCatching {
+                    pageEngine.extractPageText { pageText ->
+                        runOnUiThread {
+                            val latestTab = tabManager.find(activeTab.id)
+                            val stillCurrent = !isFinishing && !isDestroyed &&
+                                tabManager.activeTabId == activeTab.id && browser === pageEngine &&
+                                engines[activeTab.id] === pageEngine && latestTab?.url == requestedUrl
+                            if (!stillCurrent) {
+                                Toast.makeText(this, "The page changed while it was being read. No page text was sent.", Toast.LENGTH_LONG).show()
+                            } else if (pageText.isNullOrBlank()) {
+                                status.text = "Nova · Page text unavailable"
+                                Toast.makeText(this, "Could not read text from this page or engine", Toast.LENGTH_LONG).show()
+                            } else {
+                                showAiAssistant(prompt, pageText)
+                            }
+                        }
+                    }
+                }.onFailure { error ->
+                    Toast.makeText(this, error.message ?: "Could not read the page", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
         addLink("AI Assistant") { showAiAssistant() }
+        val aiDivider = View(this).apply { setBackgroundColor(outline) }
+        panel.addView(aiDivider, LinearLayout.LayoutParams(-1, dp(1)).apply {
+            topMargin = dp(3); bottomMargin = dp(3)
+        })
+        addAiPageAction("Summarise page", "Summarize the current page in clear bullet points. Include the main idea, important details and any caveats.")
+        addAiPageAction("Ask about page", null)
+        addAiPageAction("Explain simply", "Explain the current webpage in simple, beginner-friendly language. Define technical terms and use a short example where helpful.")
+        addAiPageAction("Translate page", "Translate the current webpage into clear, natural English. Preserve headings, lists and important details.")
         if (browser is CefriumBrowserEngine && tabManager.active()?.mode == TabMode.NORMAL) {
             addLink("Site privacy settings") { showSitePrivacySettings() }
         }
@@ -1015,7 +1073,7 @@ class MainActivity : ComponentActivity() {
             .setNegativeButton("Close", null).show()
     }
 
-    private fun showAiAssistant() {
+    private fun showAiAssistant(initialPrompt: String? = null, initialPageContext: String? = null) {
         val tab = tabManager.active() ?: return
         val conversations = aiConversations
         val providerSettings = AiProviderSettings(this)
@@ -1027,6 +1085,7 @@ class MainActivity : ComponentActivity() {
         var persistentHistory = tab.mode == TabMode.NORMAL && !incognito
         var autoModel = true
         var selectedEffort = "Medium"
+        var attachedPageContext = initialPageContext
         val toolStates = linkedMapOf(
             "Web search" to true,
             "Data analysis" to false,
@@ -1075,7 +1134,7 @@ class MainActivity : ComponentActivity() {
             setText(providerSettings.model(providers[providerSpinner.selectedItemPosition]))
         }
         val messageInput = EditText(this).apply {
-            hint = "Message Nova..."
+            hint = if (initialPageContext != null) "Ask a question about this page..." else "Message Nova..."
             minLines = 1
             maxLines = 5
             textSize = 16f
@@ -1492,7 +1551,7 @@ class MainActivity : ComponentActivity() {
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             background = rounded(Color.rgb(109, 75, 195), 24)
-            setOnClickListener { runPrompt(messageInput.text.toString()) }
+            setOnClickListener { runPrompt(messageInput.text.toString(), attachedPageContext) }
         }
         composerControls.addView(sendButton, LinearLayout.LayoutParams(dp(42), dp(42)))
         composerCard.addView(composerControls)
@@ -1508,7 +1567,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         messageInput.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEND) { runPrompt(messageInput.text.toString()); true } else false
+            if (actionId == EditorInfo.IME_ACTION_SEND) { runPrompt(messageInput.text.toString(), attachedPageContext); true } else false
         }
         cancelButton.setOnClickListener {
             activeAiRequests[tab.id]?.cancel()
@@ -1586,6 +1645,7 @@ class MainActivity : ComponentActivity() {
             navigationBarColor = colors()[0]
             decorView.systemUiVisibility = if (darkMode) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         }
+        if (!initialPrompt.isNullOrBlank()) runPrompt(initialPrompt, attachedPageContext)
     }
 
     private fun showAiAssistantWithTemporaryMode(tabId: String, temporary: Boolean) {
