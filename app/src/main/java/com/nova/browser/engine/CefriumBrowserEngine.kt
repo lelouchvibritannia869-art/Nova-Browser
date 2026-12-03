@@ -132,7 +132,7 @@ class CefriumBrowserEngine(
             settings.secureDnsStrict -> CefriumSecureDnsMode.SECURE
             else -> CefriumSecureDnsMode.AUTOMATIC
         }
-        val dnsTemplate = if (settings.secureDnsEnabled && settings.secureDnsStrict) toDnsTemplate(settings.secureDnsUrl) else null
+        val dnsTemplate = if (settings.secureDnsEnabled) toDnsTemplate(settings.secureDnsUrl) else null
         if (!Cefrium.setSecureDns(dnsMode, dnsTemplate)) {
             android.util.Log.w(TAG, "Cefrium rejected the selected secure-DNS mode")
         }

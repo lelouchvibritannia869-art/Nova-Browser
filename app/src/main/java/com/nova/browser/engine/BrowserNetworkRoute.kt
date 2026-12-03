@@ -2,6 +2,7 @@ package com.nova.browser.engine
 
 import java.net.InetAddress
 import java.net.URI
+import java.util.Locale
 
 enum class BrowserNetworkRoute { DIRECT, ONE_VPN, TOR }
 
@@ -11,7 +12,7 @@ data class BrowserNetworkPlan(val engine: EngineType, val route: BrowserNetworkR
 object BrowserNetworkRoutingPolicy {
     fun blocksLoopbackDestination(route: BrowserNetworkRoute, url: String): Boolean {
         if (route == BrowserNetworkRoute.DIRECT) return false
-        val host = runCatching { URI(url).host }.getOrNull()?.trim('[', ']') ?: return false
+        val host = runCatching { URI(url).host }.getOrNull()?.trim('[', ']')?.trimEnd('.')?.lowercase(Locale.ROOT) ?: return false
         if (host == "localhost" || host.endsWith(".localhost")) return true
         return if (host.contains(':') || host.all { it.isDigit() || it == '.' }) {
             runCatching { InetAddress.getByName(host).isLoopbackAddress }.getOrDefault(false)

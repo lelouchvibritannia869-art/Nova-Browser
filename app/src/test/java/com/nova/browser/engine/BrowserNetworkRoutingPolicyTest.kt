@@ -113,6 +113,8 @@ class BrowserNetworkRoutingPolicyTest {
     @Test
     fun protectedRoutesBlockLoopbackButDirectBrowsingDoesNot() {
         assertEquals(true, BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.TOR, "http://localhost:8080/"))
+        assertEquals(true, BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.TOR, "http://LOCALHOST.:8080/"))
+        assertEquals(true, BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.ONE_VPN, "http://LOCALHOST:8080/"))
         assertEquals(true, BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.ONE_VPN, "http://127.0.0.1:9000/"))
         assertEquals(true, BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.TOR, "http://[::1]:8080/"))
         assertEquals(false, BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.DIRECT, "http://127.0.0.1:9000/"))

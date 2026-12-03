@@ -44,6 +44,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         get() = IsolatedGeckoProcessState.torReady
         set(value) { IsolatedGeckoProcessState.torReady = value }
     @Volatile private var closing = false
+    @Volatile private var torBindingGeneration = 0L
     private var runtimeStarted = false
     private val guest get() = mode == TabMode.GUEST
     private val route get() = if (guest) BrowserNetworkRoute.TOR else BrowserNetworkRoute.DIRECT
@@ -90,6 +91,8 @@ class IsolatedGeckoActivity : ComponentActivity() {
     }
 
     private fun startTor() {
+        torBindingGeneration += 1
+        torReady = false
         ContextCompat.registerReceiver(this, torReceiver, IntentFilter(TorService.ACTION_STATUS), ContextCompat.RECEIVER_NOT_EXPORTED)
         receiverRegistered = true
         val connection = object : ServiceConnection {
@@ -97,6 +100,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
                 val service = (binder as? TorService.LocalBinder)?.service
                 if (service == null) { fail("Could not bind Guardian Project TorService.", retry = { stopTor(); startTor() }); return }
                 torService = service
+                val bindingGeneration = torBindingGeneration
                 executor.execute {
                     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(150)
                     var port = 0
@@ -106,12 +110,14 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     }
                     val verified = port in 1..65535 && !closing && TorProxyAvailability.verifiesTorExit(port, 20000)
                     runOnUiThread {
-                        if (closing || isFinishing || isDestroyed) return@runOnUiThread
-                        if (verified) startGecko(port) else fail("Tor could not establish a verified Tor exit.", retry = { stopTor(); startTor() })
+                        if (closing || isFinishing || isDestroyed || bindingGeneration != torBindingGeneration || torService !== service || !torReady) return@runOnUiThread
+                        if (verified && service.socksPort == port) startGecko(port)
+                        else fail("Tor could not establish a verified Tor exit.", retry = { stopTor(); startTor() })
                     }
                 }
             }
             override fun onServiceDisconnected(name: ComponentName?) {
+                torBindingGeneration += 1
                 torService = null
                 torReady = false
                 if (guest && runtimeStarted && !closing) runOnUiThread {
@@ -127,16 +133,24 @@ class IsolatedGeckoActivity : ComponentActivity() {
 
     private fun startGecko(port: Int?) {
         if (runtimeStarted || closing) return
+        if (guest && (port == null || port !in 1..65535 || !torReady || torService?.socksPort != port)) {
+            fail("Guest Tor connection is no longer ready. Direct fallback is disabled.", retry = { stopTor(); startTor() })
+            return
+        }
+        var ownedRuntime: GeckoRuntime? = null
+        var createdSession: GeckoSession? = null
+        var configFile: File? = null
         try {
             val builder = GeckoRuntimeSettings.Builder()
             if (guest) {
                 val socksPort = requireNotNull(port)
-                val config = File(cacheDir, "nova-guest-gecko-tor.yaml")
-                config.writeText(GeckoTorRuntimeConfig.yaml(socksPort))
-                builder.configFilePath(config.absolutePath)
+                configFile = File(cacheDir, "nova-guest-gecko-tor.yaml")
+                configFile.writeText(GeckoTorRuntimeConfig.yaml(socksPort))
+                builder.configFilePath(configFile.absolutePath)
             } else builder.configFilePath("")
             val created = runtime ?: GeckoRuntime.create(applicationContext, builder.build())
             runtime = created
+            ownedRuntime = created
             val saved = settings.read()
             if (guest) created.settings.setTrustedRecursiveResolverMode(GeckoRuntimeSettings.TRR_MODE_OFF)
             else {
@@ -152,6 +166,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
                 .useTrackingProtection(saved.trackingProtection)
                 .contextId(if (guest) "nova-guest-ephemeral" else "nova-private-ephemeral").build()
             val next = GeckoSession(sessionSettings)
+            createdSession = next
             next.progressDelegate = object : GeckoSession.ProgressDelegate {
                 override fun onPageStart(session: GeckoSession, url: String) {
                     runOnUiThread { address.setText(url); status.text = if (guest) "Guest · Tor" else "Private · Direct" }
@@ -163,11 +178,22 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     runOnUiThread { Toast.makeText(this@IsolatedGeckoActivity, "Downloads are disabled in isolated mode.", Toast.LENGTH_LONG).show() }
                 }
             }
-            next.open(created); web.setSession(next); session = next
-            runtimeStarted = true
+            next.open(created)
+            web.setSession(next)
+            session = next
             val initial = intent.getStringExtra(EXTRA_INITIAL_URL).orEmpty().ifBlank { homeUrl() }
             navigate(initial)
-        } catch (error: Throwable) { fail(error.message ?: "GeckoView could not start.", retry = { startGecko(port) }) }
+            runtimeStarted = true
+        } catch (error: Throwable) {
+            createdSession?.let { runCatching { it.close() } }
+            runCatching { web.releaseSession() }
+            session = null
+            runtimeStarted = false
+            ownedRuntime?.let { runCatching { it.shutdown() } }
+            if (runtime === ownedRuntime) runtime = null
+            configFile?.delete()
+            fail(error.message ?: "GeckoView could not start.", retry = { if (guest) { stopTor(); startTor() } else startGecko(null) })
+        }
     }
 
     private fun homeUrl(): String {
@@ -213,6 +239,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     }
 
     private fun stopTor() {
+        torBindingGeneration += 1
         torReady = false
         torService = null
         torConnection?.let { if (torBound) runCatching { unbindService(it) } }

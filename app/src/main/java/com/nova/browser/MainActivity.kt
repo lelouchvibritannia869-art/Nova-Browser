@@ -265,8 +265,9 @@ class MainActivity : ComponentActivity() {
                 cornerRadius = dp(15).toFloat()
                 setColor(surface)
             }
-            setOnEditorActionListener { _, actionId, _ ->
-                if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_GO) { navigateInput(text.toString()); true } else false
+            setOnEditorActionListener { _, actionId, event ->
+                val hardwareEnter = actionId == EditorInfo.IME_NULL && event?.let { it.keyCode == android.view.KeyEvent.KEYCODE_ENTER && !it.isShiftPressed } == true
+                if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_GO || hardwareEnter) { navigateInput(text.toString()); true } else false
             }
         }
         addressBar.addView(address, LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(2), 0, dp(3), 0) })
@@ -814,22 +815,38 @@ class MainActivity : ComponentActivity() {
                 )
             }
             row.addView(toggle, LinearLayout.LayoutParams(dp(44), dp(30)))
-            toggle.setOnCheckedChangeListener { _, value -> onChange(value, toggle) }
+            toggle.contentDescription = label
+            val changeListener = android.widget.CompoundButton.OnCheckedChangeListener { _, value -> onChange(value, toggle) }
+            toggle.tag = changeListener
+            toggle.setOnCheckedChangeListener(changeListener)
             row.alpha = if (enabled) 1f else 0.55f
             panel.addView(row, LinearLayout.LayoutParams(-1, dp(30)))
         }
 
+        fun restoreToggle(toggle: Switch, checked: Boolean) {
+            val listener = toggle.tag as? android.widget.CompoundButton.OnCheckedChangeListener
+            toggle.setOnCheckedChangeListener(null)
+            toggle.isChecked = checked
+            toggle.setOnCheckedChangeListener(listener)
+        }
+
         fun applyPrivacySetting(toggle: Switch, transform: (com.nova.browser.data.BrowserSettings) -> com.nova.browser.data.BrowserSettings) {
             val before = settings.read()
-            val after = settings.update(transform)
+            val after = runCatching { settings.update(transform) }.getOrElse {
+                restoreToggle(toggle, !toggle.isChecked)
+                Toast.makeText(this, "Setting could not be saved. Try again.", Toast.LENGTH_LONG).show()
+                return
+            }
             if (after != before && !restartLiveSessionsForPrivacyChange { settings.update { before } }) {
-                toggle.isChecked = when {
+                val previousValue = when {
                     after.trackingProtection != before.trackingProtection -> before.trackingProtection
                     after.dataSaver != before.dataSaver -> before.dataSaver
                     after.fingerprintingProtection != before.fingerprintingProtection -> before.fingerprintingProtection
                     after.secureDnsEnabled != before.secureDnsEnabled -> before.secureDnsEnabled
                     else -> before.oneVpnEnabled
                 }
+                restoreToggle(toggle, previousValue)
+                Toast.makeText(this, "Privacy setting was rolled back. Please retry.", Toast.LENGTH_LONG).show()
             }
         }
 
@@ -2231,7 +2248,7 @@ class MainActivity : ComponentActivity() {
         fun refresh() {
             rowsColumn.removeAllViews()
             val query = search.text?.toString()?.trim().orEmpty()
-            visibleRows = history.recent(500).filter { query.isEmpty() || it.url.contains(query, true) }
+            visibleRows = history.search(query, 500)
             title.text = if (selectedUrls.isEmpty()) "History" else "${selectedUrls.size} selected"
             if (visibleRows.isEmpty()) {
                 rowsColumn.addView(label(if (query.isEmpty()) "No browsing history yet" else "No matching history", 13f, muted).apply {
@@ -2292,16 +2309,20 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        fun confirmDelete(message: String, action: () -> Unit) {
+        fun confirmDelete(message: String, action: () -> Boolean) {
             AlertDialog.Builder(this)
                 .setTitle("Delete browsing history?")
                 .setMessage(message)
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Delete") { _, _ ->
-                    runCatching(action).onSuccess {
-                        selectedUrls.clear()
-                        refresh()
-                        Toast.makeText(this, "Browsing history deleted", Toast.LENGTH_SHORT).show()
+                    runCatching(action).onSuccess { saved ->
+                        if (saved) {
+                            selectedUrls.clear()
+                            refresh()
+                            Toast.makeText(this, "Browsing history deleted", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(this, "History couldn't be deleted. Please try again.", Toast.LENGTH_LONG).show()
+                        }
                     }.onFailure {
                         Toast.makeText(this, "History couldn't be deleted. Please try again.", Toast.LENGTH_LONG).show()
                     }
@@ -2364,7 +2385,7 @@ class MainActivity : ComponentActivity() {
         trashButton.setOnClickListener {
             if (selectedUrls.isNotEmpty()) {
                 confirmDelete("Delete ${selectedUrls.size} selected history item(s)? Bookmarks and downloads will not be affected.") {
-                    selectedUrls.toList().forEach(history::remove)
+                    history.removeAll(selectedUrls.toList())
                 }
             } else if (!rangePopup.isShowing) {
                 rangePopup.showAsDropDown(trashButton, -dp(220) + trashButton.width, dp(2))
@@ -2379,7 +2400,7 @@ class MainActivity : ComponentActivity() {
                 if (cutoff == Long.MAX_VALUE) history.clear()
                 else {
                     val threshold = System.currentTimeMillis() - cutoff
-                    history.recent(2_000).filter { it.visitedAt >= threshold }.forEach { history.remove(it.url) }
+                    history.removeVisitedSince(threshold)
                 }
             }
         }
@@ -3178,7 +3199,7 @@ class MainActivity : ComponentActivity() {
 
         section("Mode & protection notes", "Know which network route each browsing mode uses.") {
             addView(TextView(this@MainActivity).apply {
-                text = "• Normal tabs use Cefrium by default. If switched to GeckoView, 1VPN remains active when enabled.\n\n• Private tabs use isolated GeckoView with a direct connection and do not use Tor or 1VPN.\n\n• Guest mode uses isolated GeckoView + Tor. If Tor is unavailable, Guest mode must not silently fall back to a direct connection.\n\n• 1VPN is browser-only and does not protect other apps on your phone."
+                text = "• Normal tabs use Cefrium by default. 1VPN is available only on Cefrium and uses its authenticated HTTPS proxy. GeckoView normal tabs use a direct connection.\n\n• Private tabs use isolated GeckoView with a direct connection and do not use Tor or 1VPN.\n\n• Guest mode uses isolated GeckoView + Tor. If Tor is unavailable, Guest mode must not silently fall back to a direct connection.\n\n• 1VPN is browser-only and does not protect other apps on your phone."
                 textSize = 12f
                 includeFontPadding = false
                 gravity = android.view.Gravity.START
