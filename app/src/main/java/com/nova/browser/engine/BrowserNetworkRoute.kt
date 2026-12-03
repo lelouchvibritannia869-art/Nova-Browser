@@ -25,7 +25,7 @@ object BrowserNetworkRoutingPolicy {
     ): BrowserNetworkPlan = when {
         mode == TabMode.GUEST -> BrowserNetworkPlan(EngineType.GECKO, BrowserNetworkRoute.TOR)
         mode == TabMode.PRIVATE -> BrowserNetworkPlan(EngineType.GECKO, BrowserNetworkRoute.DIRECT)
-        oneVpnEnabled -> BrowserNetworkPlan(engineOverride ?: EngineType.CEFRIUM, BrowserNetworkRoute.ONE_VPN)
+        oneVpnEnabled -> BrowserNetworkPlan(EngineType.CEFRIUM, BrowserNetworkRoute.ONE_VPN)
         else -> BrowserNetworkPlan(engineOverride ?: EngineType.CEFRIUM, BrowserNetworkRoute.DIRECT)
     }
 }

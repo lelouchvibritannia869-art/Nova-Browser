@@ -16,11 +16,11 @@ class BrowserNetworkRoutingPolicyTest {
     }
 
     @Test
-    fun oneVpnKeepsSelectedGeckoEngineForRegularTabsOnly() {
+    fun oneVpnAlwaysUsesAuthenticatedCefriumProxyForRegularTabs() {
         val normal = BrowserNetworkRoutingPolicy.select(TabMode.NORMAL, oneVpnEnabled = true, engineOverride = EngineType.GECKO)
         val private = BrowserNetworkRoutingPolicy.select(TabMode.PRIVATE, oneVpnEnabled = true)
 
-        assertEquals(BrowserNetworkPlan(EngineType.GECKO, BrowserNetworkRoute.ONE_VPN), normal)
+        assertEquals(BrowserNetworkPlan(EngineType.CEFRIUM, BrowserNetworkRoute.ONE_VPN), normal)
         assertEquals(BrowserNetworkRoute.DIRECT, private.route)
     }
 

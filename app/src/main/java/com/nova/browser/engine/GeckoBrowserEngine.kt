@@ -3,7 +3,6 @@ package com.nova.browser.engine
 import android.net.Uri
 
 import android.content.Context
-import java.io.File
 import com.nova.browser.data.BrowserSettingsRepository
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
@@ -18,34 +17,15 @@ import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 
 class GeckoBrowserEngine(
     context: Context,
     privateMode: Boolean = false,
     contextId: String? = null,
-    private val networkRoute: BrowserNetworkRoute = BrowserNetworkRoute.DIRECT
 ) : BrowserEngine {
     private val appContext = context.applicationContext
-    private val oneVpnBridge = if (networkRoute == BrowserNetworkRoute.ONE_VPN) OneVpnSocksBridge() else null
-    private val runtimeConfigFile = oneVpnBridge?.let {
-        File(context.cacheDir, "nova-gecko-1vpn-${UUID.randomUUID()}.yaml")
-    }
-    private val ownsRuntime = oneVpnBridge != null
-    private val runtime = try {
-        if (oneVpnBridge != null) {
-            val port = oneVpnBridge.start()
-            val config = requireNotNull(runtimeConfigFile)
-            config.writeText(GeckoTorRuntimeConfig.oneVpnYaml(port))
-            GeckoRuntime.create(appContext, GeckoRuntimeSettings.Builder().configFilePath(config.absolutePath).build())
-        } else {
-            GeckoRuntime.getDefault(appContext)
-        }
-    } catch (error: Throwable) {
-        runCatching { oneVpnBridge?.close() }
-        runCatching { runtimeConfigFile?.delete() }
-        throw error
-    }.also { runtime ->
+    private val runtime = GeckoRuntime.getDefault(appContext)
+    .also { runtime ->
         val browserSettings = BrowserSettingsRepository(context).read()
         runtime.settings.setTrustedRecursiveResolverUri(browserSettings.secureDnsUrl)
         runtime.settings.setTrustedRecursiveResolverMode(
@@ -69,7 +49,6 @@ class GeckoBrowserEngine(
     override val type = EngineType.GECKO
 
     private val pageReaderOwnerId = UUID.randomUUID().toString()
-    private val proxyFailureReported = AtomicBoolean(false)
     private var lastUrl: String? = null
     private var desktopMode = false
     @Volatile private var mediaPlaying = false
@@ -77,7 +56,6 @@ class GeckoBrowserEngine(
     @Volatile private var active = false
     @Volatile private var inPictureInPicture = false
     var onMediaPlaybackChanged: ((Boolean) -> Unit)? = null
-    var onProxyFailure: (() -> Unit)? = null
 
     override fun isMediaPlaying(): Boolean = mediaPlaying
     var onExternalResponse: ((WebResponse) -> Unit)? = null
@@ -89,7 +67,6 @@ class GeckoBrowserEngine(
     var onCrashRecovered: (() -> Unit)? = null
 
     init {
-        oneVpnBridge?.onFailure = { reportProxyFailure() }
         GeckoPageReaderBridge.registerSession(session, pageReaderOwnerId)
         try {
             GeckoPageReaderBridge.ensureInstalled(runtime)
@@ -170,7 +147,6 @@ class GeckoBrowserEngine(
                 error: WebRequestError
             ): GeckoResult<String>? {
                 onPageError?.invoke(uri)
-                reportProxyFailure()
                 val errorHtml = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page unavailable</title><style>body{font:16px system-ui;max-width:38rem;margin:12vh auto;padding:0 1.5rem;color:#202124;background:#fff}h1{font-size:1.5rem}p{line-height:1.5;color:#5f6368}</style></head><body><h1>This page could not be loaded</h1><p>Check your connection or return to Nova and try the address again.</p></body></html>"""
                 return GeckoResult.fromValue("data:text/html;charset=utf-8,${Uri.encode(errorHtml)}")
             }
@@ -216,12 +192,6 @@ class GeckoBrowserEngine(
                 return onFilePrompt?.invoke(prompt)
                     ?: GeckoResult.fromValue(prompt.dismiss())
             }
-        }
-    }
-
-    private fun reportProxyFailure() {
-        if (networkRoute == BrowserNetworkRoute.ONE_VPN && proxyFailureReported.compareAndSet(false, true)) {
-            onProxyFailure?.invoke()
         }
     }
 
@@ -298,9 +268,6 @@ class GeckoBrowserEngine(
             session.close()
         } finally {
             closed = true
-            runCatching { oneVpnBridge?.close() }
-            if (ownsRuntime) runCatching { runtime.shutdown() }
-            runCatching { runtimeConfigFile?.delete() }
         }
     }
 }

@@ -356,7 +356,7 @@ class MainActivity : ComponentActivity() {
     private fun createEngine(tab: BrowserTab, load: Boolean): BrowserEngine {
         val browserSettings = settings.read()
         // Private and Guest Gecko sessions stay in the isolated process. Normal Gecko
-        // engine handoffs can use the same browser-only 1VPN route as Cefrium.
+        // is direct-only; 1VPN is routed through Cefrium with its authenticated HTTPS proxy.
         require(tab.mode == TabMode.NORMAL) {
             "Private and Guest Gecko sessions must run in the isolated Gecko process."
         }
@@ -366,7 +366,7 @@ class MainActivity : ComponentActivity() {
         val route = networkPlan.route
         val engine: BrowserEngine = when (networkPlan.engine) {
             EngineType.CEFRIUM -> CefriumBrowserEngine(this, route)
-            EngineType.GECKO -> GeckoBrowserEngine(this, networkRoute = route)
+            EngineType.GECKO -> GeckoBrowserEngine(this)
         }
         engine.onInternalNavigation = { requestedUrl ->
             if (requestedUrl == NOVA_QUICK_SETTINGS_URL && tabManager.activeTabId == tab.id && currentUrl == NOVA_HOME_URL) {
@@ -377,14 +377,6 @@ class MainActivity : ComponentActivity() {
                 }
                 true
             } else false
-        }
-        if (engine is GeckoBrowserEngine && route == BrowserNetworkRoute.ONE_VPN) {
-            engine.onProxyFailure = { runOnUiThread {
-                if (tab.id == tabManager.activeTabId) {
-                    status.text = "Nova · 1VPN connection unavailable"
-                    Toast.makeText(this, "1VPN proxy failed. GeckoView direct fallback is disabled.", Toast.LENGTH_LONG).show()
-                }
-            } }
         }
         if (engine is CefriumBrowserEngine) {
             engine.onProxyFailure = { error -> runOnUiThread {
@@ -479,7 +471,7 @@ class MainActivity : ComponentActivity() {
             val failedUrl = failed?.takeIf { it.isNotBlank() } ?: tabManager.find(tab.id)?.url ?: tab.url
             if (tab.id == tabManager.activeTabId) status.text = "Couldn't load $failedUrl"
             val canOfferFallback = tab.mode == TabMode.NORMAL && tab.id == tabManager.activeTabId && ::browser.isInitialized && browser === engine &&
-                engine is CefriumBrowserEngine && !engine.isOfflineMode() &&
+                engine is CefriumBrowserEngine && !settings.read().oneVpnEnabled && !engine.isOfflineMode() &&
                 engine.canSafelyHandoffCurrentPage() && NavigationHistoryPolicy.normalizeUrl(failedUrl) != null &&
                 isSameActiveNavigation(tab.id, engine, failedUrl)
             if (canOfferFallback) {
@@ -852,7 +844,7 @@ class MainActivity : ComponentActivity() {
         addSetting("Use Secure DNS", initial.secureDnsEnabled) { value, toggle ->
             applyPrivacySetting(toggle) { it.copy(secureDnsEnabled = value) }
         }
-        addSetting("1VPN browser proxy", initial.oneVpnEnabled) { value, toggle ->
+        addSetting("1VPN · Cefrium only", initial.oneVpnEnabled) { value, toggle ->
             applyPrivacySetting(toggle) { it.copy(oneVpnEnabled = value) }
         }
         addSetting("Desktop site", desktopMode) { value, _ ->
@@ -956,7 +948,7 @@ class MainActivity : ComponentActivity() {
             }
             menu.add("Open current page in Gecko (GET only)").apply {
                 isEnabled = browser.canSafelyHandoffCurrentPage() && browser.type == EngineType.CEFRIUM &&
-                    (browser as? CefriumBrowserEngine)?.isOfflineMode() != true
+                    (browser as? CefriumBrowserEngine)?.isOfflineMode() != true && !settings.read().oneVpnEnabled
                 setOnMenuItemClickListener { handoffCurrentPageToGecko(); true }
             }
             menu.add("Picture in picture").apply {
@@ -1306,6 +1298,10 @@ class MainActivity : ComponentActivity() {
         expectedEngine: BrowserEngine? = null,
         expectedUrl: String? = null
     ) {
+        if (settings.read().oneVpnEnabled) {
+            Toast.makeText(this, "Gecko is direct-only. Turn off 1VPN before switching engines.", Toast.LENGTH_LONG).show()
+            return
+        }
         val active = tabManager.active() ?: return
         val source = engines[active.id] ?: return
         if ((expectedTabId != null && active.id != expectedTabId) ||
