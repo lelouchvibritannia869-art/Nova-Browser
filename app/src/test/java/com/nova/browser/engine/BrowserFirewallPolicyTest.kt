@@ -39,6 +39,7 @@ class BrowserFirewallPolicyTest {
         assertEquals(null, FirewallRuleRepository.normalizeDomain("https://example.com"))
         assertEquals(null, FirewallRuleRepository.normalizeDomain("example.com:443"))
         assertEquals(null, FirewallRuleRepository.normalizeDomain("*.example.com"))
+        assertEquals(null, FirewallRuleRepository.normalizeDomain("example.com.."))
         assertEquals(null, FirewallRuleRepository.normalizeDomain("user@example.com"))
     }
 

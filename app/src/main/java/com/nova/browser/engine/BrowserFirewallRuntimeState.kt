@@ -52,8 +52,13 @@ object BrowserFirewallRuntimeState {
     fun customRuleBlockCount(): Long = customRuleBlocks.get()
 
     private fun readEnabledFile(context: Context): Boolean? = runCatching {
-        AtomicFile(File(context.noBackupFilesDir, ENABLED_FILE)).openRead()
-            .bufferedReader(Charsets.UTF_8).use { it.readText().trim() == "1" }
+        val value = AtomicFile(File(context.noBackupFilesDir, ENABLED_FILE)).openRead()
+            .bufferedReader(Charsets.UTF_8).use { it.readText().trim() }
+        when (value) {
+            "1" -> true
+            "0" -> false
+            else -> null
+        }
     }.getOrNull()
 
     private fun writeEnabledFile(context: Context, value: Boolean) {

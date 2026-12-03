@@ -84,8 +84,9 @@ class FirewallRuleRepository(context: Context) {
 
         /** Accepts a hostname only; schemes, ports, paths, wildcards and credentials are rejected. */
         fun normalizeDomain(value: String): String? = runCatching {
-            val raw = value.trim().trimEnd('.').lowercase(java.util.Locale.ROOT)
-            if (raw.isBlank() || raw.length > 253 || raw.any { it.isWhitespace() } ||
+            val input = value.trim().lowercase(java.util.Locale.ROOT)
+            val raw = if (input.endsWith('.')) input.dropLast(1) else input
+            if (raw.isBlank() || raw.endsWith('.') || raw.startsWith('.') || raw.length > 253 || raw.any { it.isWhitespace() } ||
                 raw.contains('/') || raw.contains('\\') || raw.contains(':') ||
                 raw.contains('@') || raw.contains('*') || raw.contains('?') || raw.contains('#')) return null
             val ascii = IDN.toASCII(raw, IDN.USE_STD3_ASCII_RULES).lowercase(java.util.Locale.ROOT)
