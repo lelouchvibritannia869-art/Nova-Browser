@@ -169,7 +169,7 @@ class CefriumBrowserEngine(
                 if (offlineSnapshotId != null) return false
                 if (!request.isMainFrame && BrowserFirewallRuntimeState.isEnabled() &&
                     BrowserFirewallPolicy.shouldBlock(request.url, firewallRuleRepository.rules())) {
-                    BrowserFirewallRuntimeState.recordCustomRuleBlock()
+                    BrowserFirewallRuntimeState.recordCustomRuleBlock(browserContext)
                     return true
                 }
                 val type = request.getType()
@@ -302,9 +302,9 @@ class CefriumBrowserEngine(
                 }
                 if (networkRoute != BrowserNetworkRoute.DIRECT &&
                     (protectedRouteFailed || BrowserNetworkRoutingPolicy.blocksLoopbackDestination(networkRoute, request.url))) return true
-                if (request.isForMainFrame && BrowserFirewallRuntimeState.isEnabled() &&
+                if (request.isForMainFrame && offlineSnapshotId == null && BrowserFirewallRuntimeState.isEnabled() &&
                     BrowserFirewallPolicy.shouldBlock(request.url, firewallRuleRepository.rules())) {
-                    BrowserFirewallRuntimeState.recordCustomRuleBlock()
+                    BrowserFirewallRuntimeState.recordCustomRuleBlock(browserContext)
                     onPageError?.invoke(request.url)
                     return true
                 }

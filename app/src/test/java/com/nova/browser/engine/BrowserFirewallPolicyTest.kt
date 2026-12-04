@@ -21,7 +21,7 @@ class BrowserFirewallPolicyTest {
         )
         assertEquals(true, BrowserFirewallPolicy.shouldBlock("https://example.test/", rules))
         assertEquals(false, BrowserFirewallPolicy.shouldBlock("https://media.example.test/video", rules))
-        assertEquals(true, BrowserFirewallPolicy.shouldBlock("https://cdn.media.example.test/video", rules))
+        assertEquals(false, BrowserFirewallPolicy.shouldBlock("https://cdn.media.example.test/video", rules))
     }
 
     @Test fun allowRuleOverridesParentBlockForItsSubtree() {

@@ -143,8 +143,8 @@ class GeckoBrowserEngine(
                 }
                 // GeckoView currently exposes this navigation callback for top-level loads;
                 // subresource domain rules are enforced by Cefrium, not claimed here.
-                if (BrowserFirewallRuntimeState.isEnabled(context) && BrowserFirewallPolicy.shouldBlock(request.uri, firewallRuleRepository.rules(forceRefresh = true))) {
-                    BrowserFirewallRuntimeState.recordCustomRuleBlock()
+                if (BrowserFirewallRuntimeState.isEnabled(appContext) && BrowserFirewallPolicy.shouldBlock(request.uri, firewallRuleRepository.rules(forceRefresh = true))) {
+                    BrowserFirewallRuntimeState.recordCustomRuleBlock(appContext)
                     return GeckoResult.fromValue(AllowOrDeny.DENY)
                 }
                 return GeckoResult.fromValue(AllowOrDeny.ALLOW)

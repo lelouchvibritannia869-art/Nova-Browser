@@ -10,6 +10,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -26,6 +27,7 @@ class NovaFirewallActivity : Activity() {
     private lateinit var rulesContainer: LinearLayout
     private lateinit var countLabel: TextView
     private lateinit var firewallSwitch: Switch
+    private lateinit var firewallSwitchListener: CompoundButton.OnCheckedChangeListener
     private val page = Color.rgb(23, 21, 29)
     private val surface = Color.rgb(36, 33, 44)
     private val foreground = Color.rgb(235, 229, 242)
@@ -44,7 +46,7 @@ class NovaFirewallActivity : Activity() {
         header.addView(TextView(this).apply {
             text = "‹"
             textSize = 34f
-            setTextColor(foreground)
+            setTextColor(this@NovaFirewallActivity.foreground)
             setPadding(dp(4), 0, dp(14), 0)
             setOnClickListener { finish() }
             contentDescription = "Back"
@@ -53,7 +55,7 @@ class NovaFirewallActivity : Activity() {
             text = "Nova Firewall"
             textSize = 23f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(foreground)
+            setTextColor(this@NovaFirewallActivity.foreground)
         })
         root.addView(header, LinearLayout.LayoutParams(-1, dp(52)))
         root.addView(TextView(this).apply {
@@ -66,19 +68,20 @@ class NovaFirewallActivity : Activity() {
         val scroll = ScrollView(this)
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val controlCard = card()
+        firewallSwitchListener = CompoundButton.OnCheckedChangeListener { button, checked ->
+            if (!BrowserFirewallRuntimeState.setEnabled(this@NovaFirewallActivity, checked)) {
+                button.setOnCheckedChangeListener(null)
+                button.isChecked = !checked
+                button.setOnCheckedChangeListener(firewallSwitchListener)
+                Toast.makeText(this@NovaFirewallActivity, "Firewall setting could not be saved", Toast.LENGTH_LONG).show()
+            }
+        }
         firewallSwitch = Switch(this).apply {
             text = "Enable Nova Firewall"
             textSize = 16f
-            setTextColor(foreground)
+            setTextColor(this@NovaFirewallActivity.foreground)
             isChecked = BrowserFirewallRuntimeState.isEnabled()
-            setOnCheckedChangeListener { _, checked ->
-                if (!BrowserFirewallRuntimeState.setEnabled(this@NovaFirewallActivity, checked)) {
-                    setOnCheckedChangeListener(null)
-                    isChecked = !checked
-                    setOnCheckedChangeListener { _, next -> updateFirewall(next) }
-                    Toast.makeText(this@NovaFirewallActivity, "Firewall setting could not be saved", Toast.LENGTH_LONG).show()
-                }
-            }
+            setOnCheckedChangeListener(firewallSwitchListener)
         }
         controlCard.addView(firewallSwitch)
         controlCard.addView(TextView(this).apply {
@@ -92,11 +95,11 @@ class NovaFirewallActivity : Activity() {
         val statsCard = card()
         countLabel = TextView(this).apply {
             textSize = 14f
-            setTextColor(foreground)
+            setTextColor(this@NovaFirewallActivity.foreground)
         }
         statsCard.addView(countLabel)
         statsCard.addView(TextView(this).apply {
-            text = "Counts custom domain-rule blocks in this app session. It does not include every request blocked by the built-in ad/tracker lists."
+            text = "Counts custom domain-rule blocks recorded by Nova across its browser processes. Built-in ad/tracker-list blocks are counted separately."
             textSize = 11f
             setTextColor(muted)
             setPadding(0, dp(5), 0, 0)
@@ -137,7 +140,7 @@ class NovaFirewallActivity : Activity() {
         note.addView(TextView(this).apply {
             text = "Cefrium: custom rules filter top-level and subresource HTTP(S) requests. GeckoView (Private/Guest): custom rules filter top-level navigation; GeckoView's native tracking protection handles supported tracker categories, but custom subresource domain rules are not exposed by the current integration."
             textSize = 12f
-            setTextColor(foreground)
+            setTextColor(this@NovaFirewallActivity.foreground)
             setPadding(0, dp(7), 0, 0)
         })
         content.addView(note)
@@ -145,12 +148,6 @@ class NovaFirewallActivity : Activity() {
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
         refreshRules()
-    }
-
-    private fun updateFirewall(value: Boolean) {
-        if (!BrowserFirewallRuntimeState.setEnabled(this, value)) {
-            Toast.makeText(this, "Firewall setting could not be saved", Toast.LENGTH_LONG).show()
-        }
     }
 
     private fun card() = LinearLayout(this).apply {
@@ -165,7 +162,7 @@ class NovaFirewallActivity : Activity() {
         val input = EditText(this).apply {
             hint = "example.com"
             setSingleLine(true)
-            setTextColor(foreground)
+            setTextColor(this@NovaFirewallActivity.foreground)
             setHintTextColor(muted)
             setPadding(dp(16), dp(12), dp(16), dp(12))
         }
@@ -218,7 +215,7 @@ class NovaFirewallActivity : Activity() {
             })
             rulesContainer.addView(row)
         }
-        countLabel.text = "${current.size} custom rules · ${BrowserFirewallRuntimeState.customRuleBlockCount()} blocks this process"
+        countLabel.text = "${current.size} custom rules · ${BrowserFirewallRuntimeState.customRuleBlockCount(this)} blocks across Nova processes"
         if (::firewallSwitch.isInitialized) firewallSwitch.isChecked = BrowserFirewallRuntimeState.isEnabled()
     }
 

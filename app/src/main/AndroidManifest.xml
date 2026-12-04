@@ -1,7 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <application android:zygotePreloadName="com.nova.browser.NovaZygotePreload" tools:replace="android:zygotePreloadName" android:allowBackup="false" android:label="Nova" android:theme="@style/AppTheme" android:usesCleartextTraffic="false">
-        <meta-data android:name="android.app.shortcuts" android:resource="@xml/nova_shortcuts" />
         <activity android:name=".NovaFirewallActivity" android:label="Nova Firewall" android:exported="true" />
         <service
             android:name=".security.NovaAutofillService"
@@ -21,6 +20,7 @@
         <service android:name="org.torproject.jni.TorService" android:process=":gecko_browser"
             android:exported="false" tools:replace="android:process,android:exported" />
         <activity android:name=".MainActivity" android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|uiMode" android:exported="true" android:supportsPictureInPicture="true" android:resizeableActivity="true">
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/nova_shortcuts" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
