@@ -55,7 +55,6 @@ internal class NovaSettingsHub(
     fun show() {
         AlertDialog.Builder(context)
             .setTitle("Nova settings")
-            .setMessage("Choose a category. Each item opens its own controls or existing Nova screen.")
             .setItems(categories.map { it.title }.toTypedArray()) { _, index ->
                 categories.getOrNull(index)?.let(::showCategory)
             }
@@ -66,7 +65,6 @@ internal class NovaSettingsHub(
     private fun showCategory(category: Category) {
         AlertDialog.Builder(context)
             .setTitle(category.title)
-            .setMessage(category.description)
             .setItems(category.entries.map { it.title }.toTypedArray()) { _, index ->
                 category.entries.getOrNull(index)?.let { onAction(it.action) }
             }
