@@ -31,11 +31,11 @@ jobs:
         run: cargo install cargo-ndk --locked
       - name: Build shared Rust core
         run: cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 build --release -p nova-core
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "9.7.1"
       - name: Build ABI-split release APKs
-        run: gradle --no-daemon :app:assembleRelease
+        run: ./gradlew --no-daemon :app:assembleRelease
       - name: Detect signing configuration
         id: signing
         env:
