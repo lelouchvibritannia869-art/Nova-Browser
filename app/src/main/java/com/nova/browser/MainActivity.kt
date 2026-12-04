@@ -2936,11 +2936,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showFirewallSettings() {
-        val current = settings.read()
+        BrowserFirewallRuntimeState.initialize(this)
+        val initialFirewallEnabled = BrowserFirewallRuntimeState.isEnabled()
         val repository = FirewallRuleRepository(this)
         val enabled = CheckBox(this).apply {
             text = "Enable Nova Firewall"
-            isChecked = current.firewallEnabled
+            isChecked = initialFirewallEnabled
             textSize = 15f
             setPadding(dp(8), dp(8), dp(8), dp(8))
         }
@@ -2952,8 +2953,15 @@ class MainActivity : ComponentActivity() {
         val rulesPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun renderRules() {
             rulesPanel.removeAllViews()
-            val rules = repository.rules()
-            if (rules.isEmpty()) {
+            val rules = repository.rules(forceRefresh = true)
+            if (repository.hasReadFailure()) {
+                rulesPanel.addView(TextView(this).apply {
+                    text = "Saved firewall rules could not be read. Nova is retaining the last known rules in memory; avoid editing rules until storage recovers."
+                    textSize = 12f
+                    setTextColor(android.graphics.Color.RED)
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                })
+            } else if (rules.isEmpty()) {
                 rulesPanel.addView(TextView(this).apply {
                     text = "No custom domain rules yet."
                     textSize = 13f
@@ -3036,7 +3044,7 @@ class MainActivity : ComponentActivity() {
             addView(actions)
             addView(rulesPanel)
             addView(TextView(this@MainActivity).apply {
-                text = "Coverage: Cefrium filters top-level and subresource requests. GeckoView (Private/Guest) applies custom rules to top-level navigation; its native tracking protection handles supported tracker categories. Custom subresource rules are not available in GeckoView."
+                text = "Coverage: Cefrium filters top-level and HTTP(S) subresource requests. GeckoView (including Private and Guest) uses a built-in blocking request extension for HTTP(S) subresources plus native top-level navigation checks. If the Gecko request bridge cannot initialise, subresource requests are denied."
                 textSize = 11f
                 setPadding(dp(8), dp(12), dp(8), dp(8))
             })
@@ -3051,7 +3059,8 @@ class MainActivity : ComponentActivity() {
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                if (!BrowserFirewallRuntimeState.setEnabled(this, enabled.isChecked)) {
+                if (enabled.isChecked != initialFirewallEnabled &&
+                    !BrowserFirewallRuntimeState.setEnabled(this, enabled.isChecked)) {
                     Toast.makeText(this, "Firewall setting could not be saved", Toast.LENGTH_LONG).show()
                     return@setOnClickListener
                 }

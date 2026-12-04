@@ -43,6 +43,11 @@ class BrowserFirewallPolicyTest {
         assertEquals(null, FirewallRuleRepository.normalizeDomain("user@example.com"))
     }
 
+    @Test fun unavailableInitialPolicyFailsClosedForHttpButNotLocalPages() {
+        assertEquals(true, BrowserFirewallPolicy.shouldBlock("https://example.test/", emptyList(), policyAvailable = false))
+        assertEquals(false, BrowserFirewallPolicy.shouldBlock("data:text/plain,hello", emptyList(), policyAvailable = false))
+    }
+
     @Test fun nonHttpUrlsAreNotDomainFiltered() {
         val rules = listOf(FirewallDomainRule("example.test", FirewallRuleAction.BLOCK))
         assertEquals(false, BrowserFirewallPolicy.shouldBlock("data:text/plain,hello", rules))

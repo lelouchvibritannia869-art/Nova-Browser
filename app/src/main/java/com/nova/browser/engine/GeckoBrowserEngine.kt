@@ -53,6 +53,8 @@ class GeckoBrowserEngine(
 
     private val pageReaderOwnerId = UUID.randomUUID().toString()
     private var lastUrl: String? = null
+    @Volatile private var pendingFirewallLoad: String? = null
+    @Volatile private var firewallBridgeFailed = false
     private var desktopMode = false
     @Volatile private var mediaPlaying = false
     @Volatile private var closed = false
@@ -74,11 +76,23 @@ class GeckoBrowserEngine(
         try {
             GeckoPageReaderBridge.ensureInstalled(runtime)
             configureSession(session)
+            GeckoFirewallBridge.registerSession(runtime, session, appContext) { ready ->
+                firewallBridgeFailed = !ready
+                val pending = pendingFirewallLoad
+                if (ready && pending != null && !closed) {
+                    pendingFirewallLoad = null
+                    session.loadUri(pending)
+                } else if (!ready && pending != null) {
+                    pendingFirewallLoad = null
+                    onPageError?.invoke(pending)
+                }
+            }
             session.open(runtime)
             view.setSession(session)
         } catch (error: Throwable) {
             GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
             GeckoPageReaderBridge.unregisterSession(session)
+            GeckoFirewallBridge.unregisterSession(session)
             runCatching { view.releaseSession() }
             runCatching { session.close() }
             throw error
@@ -141,9 +155,8 @@ class GeckoBrowserEngine(
                     onInternalNavigation?.invoke(request.uri)
                     return GeckoResult.fromValue(AllowOrDeny.DENY)
                 }
-                // GeckoView currently exposes this navigation callback for top-level loads;
-                // subresource domain rules are enforced by Cefrium, not claimed here.
-                if (BrowserFirewallRuntimeState.isEnabled(appContext) && BrowserFirewallPolicy.shouldBlock(request.uri, firewallRuleRepository.rules(forceRefresh = true))) {
+                // The WebExtension blocks subresources; this callback covers top-level loads.
+                if (BrowserFirewallRuntimeState.isEnabled(appContext) && BrowserFirewallPolicy.shouldBlock(request.uri, firewallRuleRepository.rulesForRequest(), firewallRuleRepository.hasUsablePolicy())) {
                     BrowserFirewallRuntimeState.recordCustomRuleBlock(appContext)
                     return GeckoResult.fromValue(AllowOrDeny.DENY)
                 }
@@ -168,6 +181,7 @@ class GeckoBrowserEngine(
                 return runCatching {
                     nextSession.open(runtime)
                     GeckoPageReaderBridge.registerSession(nextSession, pageReaderOwnerId)
+                    GeckoFirewallBridge.registerSession(runtime, nextSession, appContext)
                     try {
                         view.releaseSession()
                         view.setSession(nextSession)
@@ -175,17 +189,20 @@ class GeckoBrowserEngine(
                         runCatching { view.releaseSession() }
                         runCatching { view.setSession(session) }
                         GeckoPageReaderBridge.unregisterSession(nextSession)
+                        GeckoFirewallBridge.unregisterSession(nextSession)
                         runCatching { nextSession.close() }
                         throw error
                     }
                     GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
                     GeckoPageReaderBridge.unregisterSession(session)
+                    GeckoFirewallBridge.unregisterSession(session)
                     this@GeckoBrowserEngine.session = nextSession
                     lastUrl = uri
                     runCatching { session.close() }
                     GeckoResult.fromValue(nextSession)
                 }.getOrElse { error ->
                     GeckoPageReaderBridge.unregisterSession(nextSession)
+                    GeckoFirewallBridge.unregisterSession(nextSession)
                     runCatching { nextSession.close() }
                     onPageError?.invoke(uri)
                     null
@@ -221,7 +238,14 @@ class GeckoBrowserEngine(
 
     override fun loadUrl(url: String) {
         lastUrl = url
-        session.loadUri(url)
+        if (GeckoFirewallBridge.isReady(session)) {
+            pendingFirewallLoad = null
+            session.loadUri(url)
+        } else if (firewallBridgeFailed) {
+            onPageError?.invoke(url)
+        } else {
+            pendingFirewallLoad = url
+        }
     }
 
     override fun extractPageText(callback: (String?) -> Unit) {
@@ -270,6 +294,7 @@ class GeckoBrowserEngine(
         mediaPlaying = false
         GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
         GeckoPageReaderBridge.unregisterSession(session)
+        GeckoFirewallBridge.unregisterSession(session)
         runCatching { onMediaPlaybackChanged?.invoke(false) }
         // Always attempt to close the session even if detaching the view fails.
         runCatching { view.releaseSession() }

@@ -10,47 +10,82 @@ import java.net.IDN
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
 
-/** A browser-only domain rule. A rule applies to its host and all subdomains. */
 enum class FirewallRuleAction { BLOCK, ALLOW }
 data class FirewallDomainRule(val host: String, val action: FirewallRuleAction)
 
+/** Device-local domain policy shared by Nova browser processes. */
 class FirewallRuleRepository(context: Context) {
     private val app = context.applicationContext
     private val storageFile = File(app.noBackupFilesDir, RULES_FILE)
     private val atomicFile = AtomicFile(storageFile)
     private val lockFile = File(app.noBackupFilesDir, RULES_LOCK_FILE)
 
-    fun rules(forceRefresh: Boolean = false): List<FirewallDomainRule> = synchronized(LOCK) {
-        withDiskLock {
-            if (forceRefresh || !loaded) {
-                cached = readFromDiskLocked() ?: emptyList()
-                loaded = true
+    fun rules(forceRefresh: Boolean = false): List<FirewallDomainRule> {
+        if (!forceRefresh && loaded) return cached.toList()
+        return synchronized(LOCK) {
+            if (!forceRefresh && loaded) return@synchronized cached.toList()
+            runCatching {
+                withDiskLock {
+                    val disk = readFromDiskLocked()
+                    if (disk != null) {
+                        cached = disk
+                        loaded = true
+                        lastReadFailed = false
+                        lastRefreshNanos = System.nanoTime()
+                    } else {
+                        lastReadFailed = true
+                    }
+                    cached.toList()
+                }
+            }.getOrElse {
+                lastReadFailed = true
+                cached.toList()
             }
-            cached.toList()
         }
     }
 
-    fun addRule(host: String, action: FirewallRuleAction): Boolean = synchronized(LOCK) {
+    /** Refreshes at most once per second, avoiding disk I/O for every resource request. */
+    fun hasReadFailure(): Boolean = lastReadFailed
+
+    fun rulesForRequest(): List<FirewallDomainRule> {
+        val now = System.nanoTime()
+        if (!loaded || now - lastRefreshNanos >= REFRESH_INTERVAL_NANOS) return rules(forceRefresh = true)
+        return cached.toList()
+    }
+
+    fun addRule(host: String, action: FirewallRuleAction): Boolean {
         val normalized = normalizeDomain(host) ?: return false
-        withDiskLock {
-            val current = readFromDiskLocked() ?: return@withDiskLock false
-            val next = current.filterNot { it.host == normalized } + FirewallDomainRule(normalized, action)
-            if (next.size > MAX_RULES || !writeLocked(next)) return@withDiskLock false
-            cached = next.sortedBy { it.host }
-            loaded = true
-            true
+        return synchronized(LOCK) {
+            runCatching {
+                withDiskLock {
+                    val current = readFromDiskLocked() ?: run { lastReadFailed = true; return@withDiskLock false }
+                    val next = current.filterNot { it.host == normalized } + FirewallDomainRule(normalized, action)
+                    if (next.size > MAX_RULES || !writeLocked(next)) return@withDiskLock false
+                    cached = next.sortedBy { it.host }
+                    loaded = true
+                    lastReadFailed = false
+                    lastRefreshNanos = System.nanoTime()
+                    true
+                }
+            }.getOrElse { lastReadFailed = true; false }
         }
     }
 
-    fun removeRule(host: String): Boolean = synchronized(LOCK) {
+    fun removeRule(host: String): Boolean {
         val normalized = normalizeDomain(host) ?: return false
-        withDiskLock {
-            val current = readFromDiskLocked() ?: return@withDiskLock false
-            val next = current.filterNot { it.host == normalized }
-            if (next.size == current.size || !writeLocked(next)) return@withDiskLock false
-            cached = next
-            loaded = true
-            true
+        return synchronized(LOCK) {
+            runCatching {
+                withDiskLock {
+                    val current = readFromDiskLocked() ?: run { lastReadFailed = true; return@withDiskLock false }
+                    val next = current.filterNot { it.host == normalized }
+                    if (next.size == current.size || !writeLocked(next)) return@withDiskLock false
+                    cached = next
+                    loaded = true
+                    lastReadFailed = false
+                    lastRefreshNanos = System.nanoTime()
+                    true
+                }
+            }.getOrElse { lastReadFailed = true; false }
         }
     }
 
@@ -90,10 +125,10 @@ class FirewallRuleRepository(context: Context) {
         }
     }
 
-    private inline fun <T> withDiskLock(block: () -> T): T {
+    private fun <T> withDiskLock(block: () -> T): T {
         lockFile.parentFile?.mkdirs()
         FileChannel.open(lockFile.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
-            channel.lock().use { return block() }
+            channel.lock().use { block() }
         }
     }
 
@@ -102,11 +137,12 @@ class FirewallRuleRepository(context: Context) {
         private const val RULES_LOCK_FILE = "nova_firewall_rules.lock"
         private const val MAX_RULES = 250
         private const val MAX_FILE_CHARS = 64 * 1024
+        private const val REFRESH_INTERVAL_NANOS = 1_000_000_000L
         private val LOCK = Any()
         @Volatile private var loaded = false
         @Volatile private var cached: List<FirewallDomainRule> = emptyList()
+        @Volatile private var lastRefreshNanos = 0L
 
-        /** Accepts a hostname only; schemes, ports, paths, wildcards and credentials are rejected. */
         fun normalizeDomain(value: String): String? = runCatching {
             val input = value.trim().lowercase(java.util.Locale.ROOT)
             val raw = if (input.endsWith('.')) input.dropLast(1) else input

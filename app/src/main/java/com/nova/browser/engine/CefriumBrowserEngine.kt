@@ -168,7 +168,7 @@ class CefriumBrowserEngine(
                     (protectedRouteFailed || BrowserNetworkRoutingPolicy.blocksLoopbackDestination(networkRoute, request.url))) return true
                 if (offlineSnapshotId != null) return false
                 if (!request.isMainFrame && BrowserFirewallRuntimeState.isEnabled() &&
-                    BrowserFirewallPolicy.shouldBlock(request.url, firewallRuleRepository.rules())) {
+                    BrowserFirewallPolicy.shouldBlock(request.url, firewallRuleRepository.rulesForRequest(), firewallRuleRepository.hasUsablePolicy())) {
                     BrowserFirewallRuntimeState.recordCustomRuleBlock(browserContext)
                     return true
                 }
@@ -303,7 +303,7 @@ class CefriumBrowserEngine(
                 if (networkRoute != BrowserNetworkRoute.DIRECT &&
                     (protectedRouteFailed || BrowserNetworkRoutingPolicy.blocksLoopbackDestination(networkRoute, request.url))) return true
                 if (request.isForMainFrame && offlineSnapshotId == null && BrowserFirewallRuntimeState.isEnabled() &&
-                    BrowserFirewallPolicy.shouldBlock(request.url, firewallRuleRepository.rules())) {
+                    BrowserFirewallPolicy.shouldBlock(request.url, firewallRuleRepository.rulesForRequest(), firewallRuleRepository.hasUsablePolicy())) {
                     BrowserFirewallRuntimeState.recordCustomRuleBlock(browserContext)
                     onPageError?.invoke(request.url)
                     return true

@@ -138,7 +138,7 @@ class NovaFirewallActivity : Activity() {
             setTextColor(muted)
         })
         note.addView(TextView(this).apply {
-            text = "Cefrium: custom rules filter top-level and subresource HTTP(S) requests. GeckoView (Private/Guest): custom rules filter top-level navigation; GeckoView's native tracking protection handles supported tracker categories, but custom subresource domain rules are not exposed by the current integration."
+            text = "Cefrium: custom rules filter top-level and HTTP(S) subresource requests. GeckoView (including Private and Guest): custom rules filter top-level navigation and HTTP(S) subresources through Nova's built-in blocking request extension. If that extension cannot initialise, subresource requests are denied."
             textSize = 12f
             setTextColor(this@NovaFirewallActivity.foreground)
             setPadding(0, dp(7), 0, 0)
@@ -185,8 +185,15 @@ class NovaFirewallActivity : Activity() {
     private fun refreshRules() {
         if (!::rulesContainer.isInitialized) return
         rulesContainer.removeAllViews()
-        val current = rules.rules()
-        if (current.isEmpty()) {
+        val current = rules.rules(forceRefresh = true)
+        if (rules.hasReadFailure()) {
+            rulesContainer.addView(TextView(this).apply {
+                text = "Saved firewall rules could not be read. Nova is retaining the last known rules in memory; do not edit or clear rules until storage recovers."
+                textSize = 12f
+                setTextColor(Color.rgb(255, 190, 120))
+                setPadding(0, dp(8), 0, dp(4))
+            })
+        } else if (current.isEmpty()) {
             rulesContainer.addView(TextView(this).apply {
                 text = "No custom domain rules yet."
                 textSize = 13f
