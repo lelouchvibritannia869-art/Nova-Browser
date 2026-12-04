@@ -39,7 +39,7 @@ Status changes only after source implementation and automated checks. Physical-d
 
 ## Explicit non-claims
 
-Nova provides 1VPN only as a browser-scoped HTTPS proxy for regular Cefrium tabs and Guest-only Tor routing through Orbot; it does not provide Android-wide VPNService or guarantee complete DNS/WebRTC/per-site privacy parity. It also does not provide complete offline copies for every engine, reverse engine handoff, or production-verified media behavior on every Android device.
+Nova provides 1VPN only as a browser-scoped HTTPS proxy for regular Cefrium tabs. Android Guest mode uses an isolated GeckoView session routed through TorService after SOCKS readiness and Tor-exit verification; it fails closed if Tor is unavailable or lost. Private mode uses a direct GeckoView route. These mode-specific routes are not an Android-wide VPNService or a general Tor route for Normal/Private modes. Nova does not guarantee complete DNS/WebRTC/per-site privacy parity. It also does not provide complete offline copies for every engine, reverse engine handoff, or production-verified media behavior on every Android device.
 
 
 ## Batch E — optional browser experience features (2026-12-01)
