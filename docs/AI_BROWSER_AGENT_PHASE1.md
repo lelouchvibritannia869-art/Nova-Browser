@@ -10,13 +10,13 @@ Phase 1 builds the non-UI foundation only. It does not add or change any screen,
 2. **Plan parser** — accepts only allow-listed action names, simple bounded arguments, and at most 12 steps. Unknown or malformed actions fail closed.
 3. **Task coordinator** — creates in-memory tasks only through the user-request entry point, advances one action at a time, reports outcomes, and supports cancellation.
 4. **Permission policy** — denies inactive-tab or engine-mismatch contexts. Normal mode defaults to balanced permissions; sensitive actions require confirmation. Private and Guest require a fresh confirmation for every action.
-5. **Action registry / control API** — invokes only explicitly registered handlers. An action with no handler reports unavailable; there is no reflection, shell execution, or unrestricted fallback.
+5. **Action registry / control API** — invokes only explicitly registered handlers. Handlers receive a cooperative cancellation signal and must check it during long-running work. An action with no handler reports unavailable; there is no reflection, shell execution, or unrestricted fallback.
 
 ## Permission invariants
 
 - Private and Guest modes always require a new, single-use approval token for each browser action, including navigation, clicks, typing, scrolling, tab operations, and settings changes.
 - Approval is consumed before execution and cannot be replayed for another step.
-- Rejecting an action or cancelling a task prevents later actions from running.
+- Rejecting an action or cancelling a task prevents later actions from running. Cancellation is signalled before waiting for the task lock, so an in-flight handler can observe it.
 - A changed active tab or engine fails closed.
 - Normal mode uses BALANCED by default, with an option to require confirmation for every action.
 - Tasks are not scheduled, monitored, or resumed in the background. The only creation API is startUserTask, called in response to a direct user instruction.
@@ -40,4 +40,4 @@ Private and Guest task state is memory-only. This phase adds no task-history per
 
 ## Verification
 
-Unit tests cover permission decisions, strict plan parsing, action registration, one-use approval tokens, per-action Private/Guest confirmations, cancellation, and fail-closed behavior when the active tab or engine changes. Android CI remains the authoritative build/test result for the pull request.
+Unit tests cover permission decisions, strict plan parsing, action registration, one-use approval tokens, per-action Private/Guest confirmations, cancellation including in-flight cancellation signals, and fail-closed behavior when the active tab or engine changes. Android CI remains the authoritative build/test result for the pull request.

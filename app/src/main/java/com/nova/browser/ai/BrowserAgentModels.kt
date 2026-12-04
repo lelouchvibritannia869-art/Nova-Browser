@@ -2,6 +2,7 @@ package com.nova.browser.ai
 
 import com.nova.browser.engine.TabMode
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Actions the planner may describe. Concrete engine handlers are registered by later integration phases. */
 enum class BrowserAgentActionType(val requiresConfirmationInNormalMode: Boolean) {
@@ -19,6 +20,12 @@ enum class BrowserAgentGateStatus {
 }
 
 data class BrowserAgentContext(val mode: TabMode, val isActiveTab: Boolean, val isSameEngine: Boolean)
+
+/** Cooperative cancellation signal passed to each action handler. Handlers must check it during long work. */
+class BrowserAgentCancellationSignal internal constructor(private val cancelled: AtomicBoolean) {
+    fun isCancelled(): Boolean = cancelled.get()
+}
+
 data class BrowserAgentAction(
     val id: String = UUID.randomUUID().toString(),
     val type: BrowserAgentActionType,

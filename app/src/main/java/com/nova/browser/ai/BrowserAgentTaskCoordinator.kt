@@ -2,6 +2,7 @@ package com.nova.browser.ai
 
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * In-memory task coordinator. Tasks are created only through startUserTask and are never scheduled
@@ -12,7 +13,11 @@ class BrowserAgentTaskCoordinator(
     private val controlApi: BrowserAgentControlApi,
     private val permissionPolicy: BrowserAgentPermissionPolicy = BrowserAgentPermissionPolicy
 ) {
-    private data class Entry(var task: BrowserAgentTask, var pendingApprovalToken: String? = null)
+    private data class Entry(
+        var task: BrowserAgentTask,
+        val cancellationFlag: AtomicBoolean = AtomicBoolean(false),
+        var pendingApprovalToken: String? = null
+    )
     private val tasks = ConcurrentHashMap<String, Entry>()
 
     /** The only task-creation entry point; invoke it only in response to a direct user instruction. */
@@ -45,6 +50,11 @@ class BrowserAgentTaskCoordinator(
     ): BrowserAgentStepGate {
         val entry = tasks[taskId] ?: return missingTask()
         synchronized(entry) {
+            if (entry.cancellationFlag.get()) {
+                entry.pendingApprovalToken = null
+                entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
+                return gate(BrowserAgentGateStatus.CANCELLED, entry.task)
+            }
             val task = entry.task
             when (task.status) {
                 BrowserAgentTaskStatus.NEEDS_CLARIFICATION ->
@@ -87,6 +97,9 @@ class BrowserAgentTaskCoordinator(
     ): BrowserAgentStepGate {
         val entry = tasks[taskId] ?: return missingTask()
         synchronized(entry) {
+            if (entry.cancellationFlag.get() || entry.task.status == BrowserAgentTaskStatus.CANCELLED) {
+                return gate(BrowserAgentGateStatus.CANCELLED, entry.task)
+            }
             if (entry.task.status != BrowserAgentTaskStatus.AWAITING_CONFIRMATION ||
                 confirmationToken.isBlank() || entry.pendingApprovalToken != confirmationToken
             ) {
@@ -119,6 +132,7 @@ class BrowserAgentTaskCoordinator(
                 return gate(BrowserAgentGateStatus.INVALID_APPROVAL, entry.task,
                     message = "This approval is invalid, expired, or already used.")
             }
+            entry.cancellationFlag.set(true)
             entry.pendingApprovalToken = null
             entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
             return gate(BrowserAgentGateStatus.CANCELLED, entry.task, entry.task.currentAction)
@@ -127,6 +141,8 @@ class BrowserAgentTaskCoordinator(
 
     fun cancelTask(taskId: String): BrowserAgentTask? {
         val entry = tasks[taskId] ?: return null
+        // Set this before taking the monitor so an in-flight handler can observe cancellation immediately.
+        entry.cancellationFlag.set(true)
         synchronized(entry) {
             entry.pendingApprovalToken = null
             if (entry.task.status != BrowserAgentTaskStatus.COMPLETED) {
@@ -141,8 +157,20 @@ class BrowserAgentTaskCoordinator(
         action: BrowserAgentAction,
         context: BrowserAgentContext
     ): BrowserAgentStepGate {
-        val result = runCatching { controlApi.execute(action, context) }
+        if (entry.cancellationFlag.get()) {
+            entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
+            return gate(BrowserAgentGateStatus.CANCELLED, entry.task, action)
+        }
+        val signal = BrowserAgentCancellationSignal(entry.cancellationFlag)
+        val result = runCatching { controlApi.execute(action, context, signal) }
             .getOrElse { BrowserAgentActionResult(false, "The browser action failed safely.") }
+
+        // Cancellation wins over a late handler success; never advance the task after cancellation.
+        if (entry.cancellationFlag.get()) {
+            entry.pendingApprovalToken = null
+            entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
+            return gate(BrowserAgentGateStatus.CANCELLED, entry.task, action, result = result)
+        }
         if (!result.succeeded) {
             entry.task = entry.task.copy(status = BrowserAgentTaskStatus.FAILED, failureMessage = result.message)
             return gate(BrowserAgentGateStatus.FAILED, entry.task, action, result = result, message = result.message)

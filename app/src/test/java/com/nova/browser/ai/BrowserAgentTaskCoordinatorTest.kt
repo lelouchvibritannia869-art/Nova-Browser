@@ -13,7 +13,11 @@ class BrowserAgentTaskCoordinatorTest {
     }
     private class RecordingControlApi : BrowserAgentControlApi {
         val executed = mutableListOf<BrowserAgentActionType>()
-        override fun execute(action: BrowserAgentAction, context: BrowserAgentContext): BrowserAgentActionResult {
+        override fun execute(
+            action: BrowserAgentAction,
+            context: BrowserAgentContext,
+            cancellation: BrowserAgentCancellationSignal
+        ): BrowserAgentActionResult {
             executed += action.type
             return BrowserAgentActionResult(true, "Executed $action")
         }
@@ -76,6 +80,29 @@ class BrowserAgentTaskCoordinatorTest {
         assertTrue(api.executed.isEmpty())
     }
 
+    @Test fun cancellationSignalCanStopAnInFlightHandler() {
+        lateinit var coordinator: BrowserAgentTaskCoordinator
+        lateinit var task: BrowserAgentTask
+        var handlerObservedCancellation = false
+        val api = object : BrowserAgentControlApi {
+            override fun execute(
+                action: BrowserAgentAction,
+                context: BrowserAgentContext,
+                cancellation: BrowserAgentCancellationSignal
+            ): BrowserAgentActionResult {
+                coordinator.cancelTask(task.id)
+                handlerObservedCancellation = cancellation.isCancelled()
+                return BrowserAgentActionResult(true, "Late success")
+            }
+        }
+        coordinator = coordinator(api, oneStepPlan())
+        task = coordinator.startUserTask("Scroll", context(TabMode.NORMAL))
+        val result = coordinator.prepareNextStep(task.id, context(TabMode.NORMAL))
+        assertTrue(handlerObservedCancellation)
+        assertEquals(BrowserAgentGateStatus.CANCELLED, result.status)
+        assertEquals(BrowserAgentTaskStatus.CANCELLED, coordinator.getTask(task.id)?.status)
+    }
+
     @Test fun changedTabOrEngineFailsClosedBeforeExecution() {
         val api = RecordingControlApi()
         val coordinator = coordinator(api, oneStepPlan())
@@ -87,7 +114,7 @@ class BrowserAgentTaskCoordinatorTest {
         assertTrue(api.executed.isEmpty())
     }
 
-    private fun coordinator(api: RecordingControlApi, plan: BrowserAgentPlan = BrowserAgentPlan(
+    private fun coordinator(api: BrowserAgentControlApi, plan: BrowserAgentPlan = BrowserAgentPlan(
         "Two-step task",
         listOf(
             BrowserAgentAction(type = BrowserAgentActionType.SCROLL, description = "Scroll"),
