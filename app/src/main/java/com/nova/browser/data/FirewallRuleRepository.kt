@@ -130,7 +130,7 @@ class FirewallRuleRepository(context: Context) {
 
     private fun <T> withDiskLock(block: () -> T): T {
         lockFile.parentFile?.mkdirs()
-        FileChannel.open(lockFile.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+        return FileChannel.open(lockFile.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
             channel.lock().use { block() }
         }
     }
