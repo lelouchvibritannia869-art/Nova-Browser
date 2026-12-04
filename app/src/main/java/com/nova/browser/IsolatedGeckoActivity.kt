@@ -15,6 +15,7 @@ import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
 import com.nova.browser.data.BrowserSettingsRepository
+import com.nova.browser.data.FirewallRuleRepository
 import com.nova.browser.engine.*
 import org.mozilla.geckoview.*
 import org.torproject.jni.TorService
@@ -31,6 +32,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     }
     private lateinit var mode: TabMode
     private lateinit var settings: BrowserSettingsRepository
+    private val firewallRules by lazy { FirewallRuleRepository(applicationContext) }
     private lateinit var address: EditText
     private lateinit var status: TextView
     private lateinit var web: GeckoView
@@ -187,12 +189,43 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     runOnUiThread { Toast.makeText(this@IsolatedGeckoActivity, "Downloads are disabled in isolated mode.", Toast.LENGTH_LONG).show() }
                 }
             }
+            next.navigationDelegate = object : GeckoSession.NavigationDelegate {
+                override fun onLoadRequest(
+                    session: GeckoSession,
+                    request: GeckoSession.NavigationDelegate.LoadRequest
+                ): GeckoResult<AllowOrDeny>? {
+                    val blocked = BrowserFirewallRuntimeState.isEnabled(this@IsolatedGeckoActivity) &&
+                        BrowserFirewallPolicy.shouldBlock(request.uri, firewallRules.rulesForRequest(), firewallRules.hasUsablePolicy())
+                    if (blocked) BrowserFirewallRuntimeState.recordCustomRuleBlock(this@IsolatedGeckoActivity)
+                    return GeckoResult.fromValue(if (blocked) AllowOrDeny.DENY else AllowOrDeny.ALLOW)
+                }
+            }
             next.open(created)
             web.setSession(next)
             session = next
-            val initial = intent.getStringExtra(EXTRA_INITIAL_URL).orEmpty().ifBlank { homeUrl() }
-            navigate(initial)
             runtimeStarted = true
+            GeckoFirewallBridge.registerSession(created, next, applicationContext) { ready ->
+                runOnUiThread {
+                    if (closing || isFinishing || isDestroyed) return@runOnUiThread
+                    if (!ready) {
+                        runtimeStarted = false
+                        session = null
+                        GeckoFirewallBridge.unregisterSession(next)
+                        runCatching { web.releaseSession() }
+                        runCatching { next.close() }
+                        runCatching { created.shutdown() }
+                        runtime = null
+                        isolatedProfileDir?.let { runCatching { it.deleteRecursively() } }
+                        isolatedProfileDir = null
+                        fail("Nova Firewall could not initialise for this GeckoView session. Navigation is paused.", retry = {
+                            if (guest) { stopTor(); startTor() } else startGecko(null)
+                        })
+                    } else {
+                        val initial = intent.getStringExtra(EXTRA_INITIAL_URL).orEmpty().ifBlank { homeUrl() }
+                        navigate(initial)
+                    }
+                }
+            }
         } catch (error: Throwable) {
             createdSession?.let { runCatching { it.close() } }
             runCatching { web.releaseSession() }
@@ -282,6 +315,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     override fun onDestroy() {
         closing = true
         runCatching { web.releaseSession() }
+        session?.let { GeckoFirewallBridge.unregisterSession(it) }
         runCatching { session?.close() }; session = null
         runCatching { runtime?.shutdown() }; runtime = null
         isolatedProfileDir?.let { runCatching { it.deleteRecursively() } }; isolatedProfileDir = null

@@ -18,6 +18,7 @@ import com.cefrium.CefriumSecureDnsMode
 import com.cefrium.CefriumProfile
 import com.nova.browser.engine.BrowserNetworkRoute
 import com.nova.browser.data.BrowserSettingsRepository
+import com.nova.browser.data.FirewallRuleRepository
 import com.nova.browser.data.OfflineCapturedResource
 import com.nova.browser.data.OfflineSnapshotRecord
 import com.nova.browser.data.OfflineSnapshotPolicy
@@ -65,6 +66,7 @@ class CefriumBrowserEngine(
     private val vpnEngineId = UUID.randomUUID().toString()
     var onProxyFailure: ((Int) -> Unit)? = null
     private val browserContext = activity.applicationContext
+    private val firewallRuleRepository = FirewallRuleRepository(browserContext)
     override val view: View get() = browser.surfaceContainer
     override val type: EngineType = EngineType.CEFRIUM
     override var onPageStarted: ((String) -> Unit)? = null
@@ -127,6 +129,7 @@ class CefriumBrowserEngine(
     init {
         val settings = BrowserSettingsRepository(activity).read()
         dataSaverEnabled = settings.dataSaver && networkRoute != BrowserNetworkRoute.TOR
+        BrowserFirewallRuntimeState.initialize(activity)
         val dnsMode = when {
             !settings.secureDnsEnabled -> CefriumSecureDnsMode.OFF
             settings.secureDnsStrict -> CefriumSecureDnsMode.SECURE
@@ -164,6 +167,11 @@ class CefriumBrowserEngine(
                 if (networkRoute != BrowserNetworkRoute.DIRECT &&
                     (protectedRouteFailed || BrowserNetworkRoutingPolicy.blocksLoopbackDestination(networkRoute, request.url))) return true
                 if (offlineSnapshotId != null) return false
+                if (!request.isMainFrame && BrowserFirewallRuntimeState.isEnabled() &&
+                    BrowserFirewallPolicy.shouldBlock(request.url, firewallRuleRepository.rulesForRequest(), firewallRuleRepository.hasUsablePolicy())) {
+                    BrowserFirewallRuntimeState.recordCustomRuleBlock(browserContext)
+                    return true
+                }
                 val type = request.getType()
                 if (dataSaverEnabled && DataSaverPolicy.shouldBlock(type.name)) {
                     currentPageBlockedRequests.incrementAndGet()
@@ -294,6 +302,12 @@ class CefriumBrowserEngine(
                 }
                 if (networkRoute != BrowserNetworkRoute.DIRECT &&
                     (protectedRouteFailed || BrowserNetworkRoutingPolicy.blocksLoopbackDestination(networkRoute, request.url))) return true
+                if (request.isForMainFrame && offlineSnapshotId == null && BrowserFirewallRuntimeState.isEnabled() &&
+                    BrowserFirewallPolicy.shouldBlock(request.url, firewallRuleRepository.rulesForRequest(), firewallRuleRepository.hasUsablePolicy())) {
+                    BrowserFirewallRuntimeState.recordCustomRuleBlock(browserContext)
+                    onPageError?.invoke(request.url)
+                    return true
+                }
                 if (request.isForMainFrame && (networkRoute == BrowserNetworkRoute.DIRECT || networkRoute == BrowserNetworkRoute.ONE_VPN)) {
                     val host = runCatching { URI(request.url).host }.getOrNull()
                     if (!host.isNullOrBlank()) {

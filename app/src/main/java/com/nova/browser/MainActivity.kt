@@ -48,6 +48,8 @@ import androidx.core.content.ContextCompat
 import androidx.appcompat.widget.PopupMenu
 import com.nova.browser.data.Bookmark
 import com.nova.browser.data.BookmarkRepository
+import com.nova.browser.data.FirewallRuleRepository
+import com.nova.browser.data.FirewallRuleAction
 import com.nova.browser.data.BrowserSettingsRepository
 import com.nova.browser.data.DownloadRecord
 import com.nova.browser.data.DownloadRepository
@@ -81,6 +83,7 @@ import com.nova.browser.engine.BrowserEngine
 import com.nova.browser.engine.CefriumBrowserEngine
 import com.nova.browser.engine.BrowserNetworkRoute
 import com.nova.browser.engine.BrowserNetworkRoutingPolicy
+import com.nova.browser.engine.BrowserFirewallRuntimeState
 import com.nova.browser.engine.BrowserEngineEvictionPolicy
 import com.nova.browser.engine.EngineSelectionPolicy
 import com.nova.browser.engine.EngineType
@@ -397,7 +400,7 @@ class MainActivity : ComponentActivity() {
                         route == BrowserNetworkRoute.TOR -> "Tor"
                         else -> "Cefrium"
                     }
-                    status.text = "Nova · $mode · ${formatBytes(bytes)} received · $blocked Data Saver blocked"
+                    status.text = "Nova · $mode · ${formatBytes(bytes)} received · $blocked requests blocked"
                 }
             } }
             engine.onOfflineCaptureFinished = { record, error -> runOnUiThread {
@@ -894,6 +897,7 @@ class MainActivity : ComponentActivity() {
             }
             panel.addView(link, LinearLayout.LayoutParams(-1, dp(27)))
         }
+        addLink("Nova Firewall") { showFirewallSettings() }
         addLink("AI Assistant") { showAiAssistant() }
         if (browser is CefriumBrowserEngine && tabManager.active()?.mode == TabMode.NORMAL) {
             addLink("Site privacy settings") { showSitePrivacySettings() }
@@ -914,6 +918,7 @@ class MainActivity : ComponentActivity() {
             menu.add("Bookmarks").setOnMenuItemClickListener { showBookmarks(); true }
             menu.add("History").setOnMenuItemClickListener { showHistory(); true }
             menu.add("Downloads").setOnMenuItemClickListener { showDownloads(); true }
+            menu.add("Nova Firewall").setOnMenuItemClickListener { showFirewallSettings(); true }
             menu.add("Password vault").setOnMenuItemClickListener { openPasswordVault(); true }
             menu.add("Nova account").setOnMenuItemClickListener { showNovaAccount(); true }
             menu.add("AI assistant").setOnMenuItemClickListener { showAiAssistant(); true }
@@ -2928,6 +2933,142 @@ class MainActivity : ComponentActivity() {
                     java.net.URLEncoder.encode(currentUrl, "UTF-8")
                 navigate(target)
             }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun showFirewallSettings() {
+        BrowserFirewallRuntimeState.initialize(this)
+        val initialFirewallEnabled = BrowserFirewallRuntimeState.isEnabled()
+        val repository = FirewallRuleRepository(this)
+        val enabled = CheckBox(this).apply {
+            text = "Enable Nova Firewall"
+            isChecked = initialFirewallEnabled
+            textSize = 15f
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        val description = TextView(this).apply {
+            text = "Nova Firewall controls requests made by the browser. It does not filter traffic from other apps or create an Android-wide VPN. Domain rules apply to the selected host and its subdomains; the most specific rule wins."
+            textSize = 12f
+            setPadding(dp(8), dp(2), dp(8), dp(10))
+        }
+        val rulesPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun renderRules() {
+            rulesPanel.removeAllViews()
+            val rules = repository.rules(forceRefresh = true)
+            if (repository.hasReadFailure()) {
+                rulesPanel.addView(TextView(this).apply {
+                    text = "Saved firewall rules could not be read. Nova is retaining the last known rules in memory; avoid editing rules until storage recovers."
+                    textSize = 12f
+                    setTextColor(android.graphics.Color.RED)
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                })
+            } else if (rules.isEmpty()) {
+                rulesPanel.addView(TextView(this).apply {
+                    text = "No custom domain rules yet."
+                    textSize = 13f
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                })
+            }
+            rules.forEach { rule ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(8), dp(5), dp(4), dp(5))
+                }
+                val title = TextView(this).apply {
+                    text = "${rule.action.name}  ${rule.host}"
+                    textSize = 13f
+                }
+                row.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+                val remove = TextView(this).apply {
+                    text = "Remove"
+                    textSize = 12f
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    setOnClickListener {
+                        if (repository.removeRule(rule.host)) renderRules()
+                        else Toast.makeText(this@MainActivity, "Could not remove this firewall rule", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                row.addView(remove)
+                rulesPanel.addView(row)
+            }
+        }
+        fun promptRule(action: FirewallRuleAction) {
+            val input = EditText(this).apply {
+                hint = "example.com"
+                setSingleLine(true)
+                setPadding(dp(18), dp(12), dp(18), dp(12))
+            }
+            AlertDialog.Builder(this)
+                .setTitle(if (action == FirewallRuleAction.BLOCK) "Block a domain" else "Allow a domain")
+                .setMessage("Enter a hostname only. Do not include https://, a path, or a port.")
+                .setView(input)
+                .setPositiveButton("Save") { _, _ ->
+                    val host = FirewallRuleRepository.normalizeDomain(input.text.toString())
+                    if (host == null) {
+                        Toast.makeText(this, "Enter a valid domain name", Toast.LENGTH_LONG).show()
+                    } else if (!repository.addRule(host, action)) {
+                        Toast.makeText(this, "Could not save the rule (maximum 250 rules)", Toast.LENGTH_LONG).show()
+                    } else {
+                        renderRules()
+                        Toast.makeText(this, "${action.name} rule saved for $host", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        actions.addView(Button(this).apply {
+            text = "Block domain"
+            isAllCaps = false
+            setOnClickListener { promptRule(FirewallRuleAction.BLOCK) }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(Button(this).apply {
+            text = "Allow exception"
+            isAllCaps = false
+            setOnClickListener { promptRule(FirewallRuleAction.ALLOW) }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            addView(enabled)
+            addView(description)
+            addView(TextView(this@MainActivity).apply {
+                text = "CUSTOM DOMAIN RULES"
+                textSize = 11f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(dp(8), dp(8), dp(8), dp(4))
+            })
+            addView(actions)
+            addView(rulesPanel)
+            addView(TextView(this@MainActivity).apply {
+                text = "Coverage: Cefrium filters top-level and HTTP(S) subresource requests. GeckoView (including Private and Guest) uses a built-in blocking request extension for HTTP(S) subresources plus native top-level navigation checks. If the Gecko request bridge cannot initialise, subresource requests are denied."
+                textSize = 11f
+                setPadding(dp(8), dp(12), dp(8), dp(8))
+            })
+        }
+        renderRules()
+        val scroll = ScrollView(this).apply { addView(content) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Nova Firewall")
+            .setView(scroll)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Close", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (enabled.isChecked != initialFirewallEnabled &&
+                    !BrowserFirewallRuntimeState.setEnabled(this, enabled.isChecked)) {
+                    Toast.makeText(this, "Firewall setting could not be saved", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                Toast.makeText(this, if (enabled.isChecked) "Nova Firewall enabled" else "Nova Firewall disabled", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
     }
 
     private fun showSitePrivacySettings() {
