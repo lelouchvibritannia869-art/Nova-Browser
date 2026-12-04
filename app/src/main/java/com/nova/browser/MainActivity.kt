@@ -66,6 +66,8 @@ import com.nova.browser.data.SyncCredentialStore
 import com.nova.browser.data.BrowserSyncScheduler
 import com.nova.browser.data.BrowserSyncSignals
 import com.nova.browser.ai.AiConversationRepository
+import com.nova.browser.ai.AiFailureKind
+import com.nova.browser.ai.AiProviderException
 import com.nova.browser.ai.AiCredentialStore
 import com.nova.browser.ai.AiMessage
 import com.nova.browser.ai.AiProvider
@@ -995,16 +997,35 @@ class MainActivity : ComponentActivity() {
         }
         val store = AiCredentialStore(this)
         val exists = store.hasKey(provider)
+        fun persistSecret(secret: CharArray) {
+            try {
+                runCatching { store.saveKey(provider, secret) }
+                    .onSuccess { Toast.makeText(this, "${provider.label} key saved securely. It will be checked on your next request.", Toast.LENGTH_LONG).show() }
+                    .onFailure { Toast.makeText(this, it.message ?: "Could not save API key", Toast.LENGTH_LONG).show() }
+            } finally {
+                secret.fill('\u0000')
+            }
+        }
         AlertDialog.Builder(this).setTitle("${provider.label} API key")
-            .setMessage("Nova stores this key encrypted with Android Keystore on this device. It is sent only to ${provider.label}; Nova does not upload it to Nova servers. Provider usage or billing is controlled by your provider account.")
+            .setMessage(
+                "Nova encrypts this key with Android Keystore on this device and sends it only to ${provider.label}. " +
+                    if (exists) "Your current key stays active unless you confirm replacement." else "Nova does not upload it to Nova servers."
+            )
             .setView(input)
-            .setPositiveButton("Save key") { _, _ ->
+            .setPositiveButton(if (exists) "Replace key" else "Save key") { _, _ ->
                 val secret = input.text.toString().trim().toCharArray()
                 input.text.clear()
-                runCatching { store.saveKey(provider, secret) }
-                    .onSuccess { Toast.makeText(this, "${provider.label} key saved securely", Toast.LENGTH_SHORT).show() }
-                    .onFailure { Toast.makeText(this, it.message ?: "Could not save API key", Toast.LENGTH_LONG).show() }
-                secret.fill('\u0000')
+                if (exists) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Replace ${provider.label} key?")
+                        .setMessage("The existing encrypted key will remain active unless you confirm. The new key is never displayed again.")
+                        .setPositiveButton("Replace") { _, _ -> persistSecret(secret) }
+                        .setNegativeButton("Keep current key") { _, _ -> secret.fill('\u0000') }
+                        .setOnCancelListener { secret.fill('\u0000') }
+                        .show()
+                } else {
+                    persistSecret(secret)
+                }
             }
             .setNeutralButton(if (exists) "Remove key" else "Cancel") { _, _ ->
                 if (exists) {
@@ -1100,6 +1121,9 @@ class MainActivity : ComponentActivity() {
         var effortButton: TextView? = null
         var historyExpanded = false
         var historyList: LinearLayout? = null
+        var lastFailedPrompt: String? = null
+        var retryAction: Button? = null
+        var usageStatusView: TextView? = null
 
         fun colors(): IntArray = if (darkMode) intArrayOf(
             Color.rgb(17, 16, 24), Color.rgb(29, 26, 39), Color.rgb(40, 36, 52),
@@ -1285,7 +1309,14 @@ class MainActivity : ComponentActivity() {
             quickActions.addView(this, LinearLayout.LayoutParams(0, dp(38), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         }
 
-        fun runPrompt(prompt: String, pageContext: String? = null, expectedGeneration: Long = aiGeneration(tab.id), alreadyReserved: Boolean = false, pageRequest: PageSummaryRequest? = null) {
+        fun runPrompt(
+            prompt: String,
+            pageContext: String? = null,
+            expectedGeneration: Long = aiGeneration(tab.id),
+            alreadyReserved: Boolean = false,
+            pageRequest: PageSummaryRequest? = null,
+            appendUserMessage: Boolean = true
+        ) {
             if (!alreadyReserved && !AiConversationGenerationRegistry.inFlightTabs.add(tab.id)) {
                 Toast.makeText(this, "Wait for the current Nova AI request to finish", Toast.LENGTH_SHORT).show()
                 return
@@ -1300,6 +1331,7 @@ class MainActivity : ComponentActivity() {
                 AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
                 return
             }
+            usageStatusView?.visibility = View.GONE
             val provider = currentProvider()
             val model = modelInput.text.toString().trim().take(120).ifBlank { provider.defaultModel }
             providerSettings.save(provider, model)
@@ -1311,7 +1343,11 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, "Add your ${provider.label} API key first", Toast.LENGTH_LONG).show()
                 return
             }
-            conversations.append(tab.id, AiMessage("user", cleanPrompt), persistentHistory)
+            if (appendUserMessage) {
+                lastFailedPrompt = null
+                retryAction?.visibility = View.GONE
+                conversations.append(tab.id, AiMessage("user", cleanPrompt), persistentHistory)
+            }
             val cancellation = AiRequestCancellation()
             activeAiRequests.put(tab.id, cancellation)?.cancel()
             cancelButton.isEnabled = true
@@ -1326,7 +1362,7 @@ class MainActivity : ComponentActivity() {
                             if (pageRequest != null && pendingPageSummaryRequest !== pageRequest) {
                                 throw IllegalStateException("The page or tab changed before Nova sent the summary. Please try again.")
                             }
-                            AiProviderClient.complete(provider, model, apiKey, historySnapshot, pageContext, cancellation)
+                            AiProviderClient.completeDetailed(provider, model, apiKey, historySnapshot, pageContext, cancellation)
                         }
                     } finally {
                         apiKey.fill('\u0000')
@@ -1336,12 +1372,27 @@ class MainActivity : ComponentActivity() {
                         cancelButton.isEnabled = false
                         cancelButton.visibility = View.GONE
                         if (expectedGeneration == aiGeneration(tab.id) && !cancellation.isCancelled) {
-                            result.onSuccess { response -> conversations.append(tab.id, AiMessage("assistant", response), persistentHistory) }
+                            result.onSuccess { completion ->
+                                conversations.append(tab.id, AiMessage("assistant", completion.answer), persistentHistory)
+                                val usage = completion.usage?.summary()
+                                usageStatusView?.text = usage?.let { "Usage · $it" }.orEmpty()
+                                usageStatusView?.visibility = if (usage == null) View.GONE else View.VISIBLE
+                                lastFailedPrompt = null
+                                retryAction?.visibility = View.GONE
+                            }
                         }
                         AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
                         if (pendingPageSummaryRequest === pageRequest) pendingPageSummaryRequest = null
                         if (dialog.isShowing) renderConversation()
-                        if (!cancellation.isCancelled) result.exceptionOrNull()?.let { Toast.makeText(this, it.message ?: "AI request failed", Toast.LENGTH_LONG).show() }
+                        if (!cancellation.isCancelled) result.exceptionOrNull()?.let { error ->
+                            val providerError = error as? AiProviderException
+                            if ((providerError?.retryable == true || providerError?.kind == AiFailureKind.AUTHENTICATION) && pageContext == null) {
+                                lastFailedPrompt = cleanPrompt
+                                retryAction?.visibility = View.VISIBLE
+                            }
+                            Toast.makeText(this, error.message ?: "AI request failed", Toast.LENGTH_LONG).show()
+                            if (providerError?.kind == AiFailureKind.AUTHENTICATION) showAiKeyPrompt(provider)
+                        }
                     }
                 }
             } catch (error: Exception) {
@@ -1381,16 +1432,29 @@ class MainActivity : ComponentActivity() {
         statusLabel.setPadding(dp(12), dp(6), dp(12), dp(6))
         statusRow.addView(statusLabel)
         statusRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        usageStatusView = label("", 10f, colors()[4]).apply { visibility = View.GONE }
+        statusRow.addView(usageStatusView)
         statusRow.addView(label(if (incognito) "Not saved to history" else "Chat history enabled", 10f, colors()[4]))
         mainPanel.addView(statusRow)
         mainPanel.addView(transcriptScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         mainPanel.addView(quickActions)
         actionButton("Summarize page") { /* wired below after runPrompt is defined */ }
         actionButton("API key") { showAiKeyPrompt(currentProvider()) }
+        retryAction = actionButton("Retry last") {
+            val retryPrompt = lastFailedPrompt
+            if (retryPrompt != null) {
+                retryAction?.visibility = View.GONE
+                lastFailedPrompt = null
+                runPrompt(retryPrompt, appendUserMessage = false)
+            }
+        }.apply { visibility = View.GONE }
         actionButton("Clear chat") {
             activeAiRequests[tab.id]?.cancel()
             AiConversationGenerationRegistry.invalidate(tab.id)
             if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
+            lastFailedPrompt = null
+            retryAction?.visibility = View.GONE
+            usageStatusView?.visibility = View.GONE
             conversations.clear(tab.id, persistentHistory)
             renderConversation()
         }
@@ -1406,6 +1470,9 @@ class MainActivity : ComponentActivity() {
         val newChat = chip("＋  New chat") {
             activeAiRequests[tab.id]?.cancel()
             AiConversationGenerationRegistry.invalidate(tab.id)
+            lastFailedPrompt = null
+            retryAction?.visibility = View.GONE
+            usageStatusView?.visibility = View.GONE
             conversations.clear(tab.id, persistentHistory)
             settingsPanel.visibility = View.GONE
             mainPanel.visibility = View.VISIBLE
