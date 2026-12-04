@@ -27,11 +27,17 @@ class AiProviderException(
     message: String
 ) : IOException(message) {
     companion object {
-        fun fromHttp(provider: String, status: Int, retryAfter: String?, detail: String?): AiProviderException {
+        fun fromHttp(
+            provider: String,
+            status: Int,
+            retryAfter: String?,
+            detail: String?,
+            reason: String? = null
+        ): AiProviderException {
             val waitSeconds = retryAfter?.trim()?.toLongOrNull()?.coerceIn(1, 86_400)
             val safeDetail = detail.orEmpty().replace(Regex("[\\r\\n\\t]+"), " ").trim().take(180)
             return when {
-                status == 401 || status == 403 -> AiProviderException(
+                status == 401 || status == 403 || (status == 400 && reason.equals("API_KEY_INVALID", ignoreCase = true)) -> AiProviderException(
                     AiFailureKind.AUTHENTICATION, false,
                     message = "$provider rejected this API key or its permissions. Replace the saved key and try again."
                 )

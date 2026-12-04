@@ -1122,6 +1122,9 @@ class MainActivity : ComponentActivity() {
         var historyExpanded = false
         var historyList: LinearLayout? = null
         var lastFailedPrompt: String? = null
+        var lastFailedProvider: AiProvider? = null
+        var lastFailedModel: String? = null
+        var lastFailedHistory: List<AiMessage>? = null
         var retryAction: Button? = null
         var usageStatusView: TextView? = null
 
@@ -1315,7 +1318,10 @@ class MainActivity : ComponentActivity() {
             expectedGeneration: Long = aiGeneration(tab.id),
             alreadyReserved: Boolean = false,
             pageRequest: PageSummaryRequest? = null,
-            appendUserMessage: Boolean = true
+            appendUserMessage: Boolean = true,
+            providerOverride: AiProvider? = null,
+            modelOverride: String? = null,
+            historyOverride: List<AiMessage>? = null
         ) {
             if (!alreadyReserved && !AiConversationGenerationRegistry.inFlightTabs.add(tab.id)) {
                 Toast.makeText(this, "Wait for the current Nova AI request to finish", Toast.LENGTH_SHORT).show()
@@ -1332,8 +1338,8 @@ class MainActivity : ComponentActivity() {
                 return
             }
             usageStatusView?.visibility = View.GONE
-            val provider = currentProvider()
-            val model = modelInput.text.toString().trim().take(120).ifBlank { provider.defaultModel }
+            val provider = providerOverride ?: currentProvider()
+            val model = modelOverride ?: modelInput.text.toString().trim().take(120).ifBlank { provider.defaultModel }
             providerSettings.save(provider, model)
             val apiKey = credentials.getKey(provider)
             if (apiKey == null) {
@@ -1343,16 +1349,20 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, "Add your ${provider.label} API key first", Toast.LENGTH_LONG).show()
                 return
             }
+            // A retry remains available until the request has passed reservation and credential checks.
+            lastFailedPrompt = null
+            lastFailedProvider = null
+            lastFailedModel = null
+            lastFailedHistory = null
+            retryAction?.visibility = View.GONE
             if (appendUserMessage) {
-                lastFailedPrompt = null
-                retryAction?.visibility = View.GONE
                 conversations.append(tab.id, AiMessage("user", cleanPrompt), persistentHistory)
             }
             val cancellation = AiRequestCancellation()
             activeAiRequests.put(tab.id, cancellation)?.cancel()
             cancelButton.isEnabled = true
             cancelButton.visibility = View.VISIBLE
-            val historySnapshot = conversations.messages(tab.id, persistentHistory)
+            val historySnapshot = historyOverride ?: conversations.messages(tab.id, persistentHistory)
             renderConversation()
             messageInput.text.clear()
             try {
@@ -1388,6 +1398,9 @@ class MainActivity : ComponentActivity() {
                             val providerError = error as? AiProviderException
                             if ((providerError?.retryable == true || providerError?.kind == AiFailureKind.AUTHENTICATION) && pageContext == null) {
                                 lastFailedPrompt = cleanPrompt
+                                lastFailedProvider = provider
+                                lastFailedModel = model
+                                lastFailedHistory = historySnapshot
                                 retryAction?.visibility = View.VISIBLE
                             }
                             Toast.makeText(this, error.message ?: "AI request failed", Toast.LENGTH_LONG).show()
@@ -1402,6 +1415,13 @@ class MainActivity : ComponentActivity() {
                 cancelButton.visibility = View.GONE
                 AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
                 if (pendingPageSummaryRequest === pageRequest) pendingPageSummaryRequest = null
+                if (!appendUserMessage && pageContext == null) {
+                    lastFailedPrompt = cleanPrompt
+                    lastFailedProvider = provider
+                    lastFailedModel = model
+                    lastFailedHistory = historySnapshot
+                    retryAction?.visibility = View.VISIBLE
+                }
                 Toast.makeText(this, error.message ?: "Could not start AI request", Toast.LENGTH_LONG).show()
             }
         }
@@ -1442,10 +1462,20 @@ class MainActivity : ComponentActivity() {
         actionButton("API key") { showAiKeyPrompt(currentProvider()) }
         retryAction = actionButton("Retry last") {
             val retryPrompt = lastFailedPrompt
-            if (retryPrompt != null) {
-                retryAction?.visibility = View.GONE
-                lastFailedPrompt = null
-                runPrompt(retryPrompt, appendUserMessage = false)
+            val retryProvider = lastFailedProvider
+            val retryModel = lastFailedModel
+            val retryHistory = lastFailedHistory
+            if (retryPrompt != null && retryProvider != null && retryModel != null && retryHistory != null) {
+                if (currentProvider() != retryProvider) {
+                    Toast.makeText(this, "Retrying with " + retryProvider.label + ", the provider used for the failed request", Toast.LENGTH_LONG).show()
+                }
+                runPrompt(
+                    retryPrompt,
+                    appendUserMessage = false,
+                    providerOverride = retryProvider,
+                    modelOverride = retryModel,
+                    historyOverride = retryHistory
+                )
             }
         }.apply { visibility = View.GONE }
         actionButton("Clear chat") {
@@ -1453,6 +1483,9 @@ class MainActivity : ComponentActivity() {
             AiConversationGenerationRegistry.invalidate(tab.id)
             if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
             lastFailedPrompt = null
+            lastFailedProvider = null
+            lastFailedModel = null
+            lastFailedHistory = null
             retryAction?.visibility = View.GONE
             usageStatusView?.visibility = View.GONE
             conversations.clear(tab.id, persistentHistory)
@@ -1471,6 +1504,9 @@ class MainActivity : ComponentActivity() {
             activeAiRequests[tab.id]?.cancel()
             AiConversationGenerationRegistry.invalidate(tab.id)
             lastFailedPrompt = null
+            lastFailedProvider = null
+            lastFailedModel = null
+            lastFailedHistory = null
             retryAction?.visibility = View.GONE
             usageStatusView?.visibility = View.GONE
             conversations.clear(tab.id, persistentHistory)

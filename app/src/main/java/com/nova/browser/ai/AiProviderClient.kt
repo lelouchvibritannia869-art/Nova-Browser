@@ -68,12 +68,24 @@ object AiProviderClient {
             val response = (if (status in 200..299) connection.inputStream else connection.errorStream)
                 ?.bufferedReader(Charsets.UTF_8)?.use { it.readText().take(MAX_RESPONSE_CHARS) }.orEmpty()
             if (status !in 200..299) {
-                val detail = runCatching {
-                    val error = JSONObject(response).optJSONObject("error")
-                    (error?.opt("message") as? String)?.takeIf { it.isNotBlank() }
-                        ?: (JSONObject(response).opt("message") as? String)?.takeIf { it.isNotBlank() }
+                val parsedError = runCatching {
+                    val root = JSONObject(response)
+                    val error = root.optJSONObject("error")
+                    val detail = (error?.opt("message") as? String)?.takeIf { it.isNotBlank() }
+                        ?: (root.opt("message") as? String)?.takeIf { it.isNotBlank() }
+                    val reason = error?.optString("status")?.takeIf { it.isNotBlank() }
+                        ?: error?.optJSONArray("errors")?.optJSONObject(0)?.optString("reason")?.takeIf { it.isNotBlank() }
+                        ?: error?.optJSONArray("details")?.let { details ->
+                            (0 until details.length()).asSequence()
+                                .mapNotNull { details.optJSONObject(it)?.optString("reason") }
+                                .firstOrNull { it.isNotBlank() }
+                        }
+                    detail to reason
                 }.getOrNull()
-                throw AiProviderException.fromHttp(provider.label, status, connection.getHeaderField("Retry-After"), detail)
+                throw AiProviderException.fromHttp(
+                    provider.label, status, connection.getHeaderField("Retry-After"),
+                    parsedError?.first, parsedError?.second
+                )
             }
             val json = try {
                 JSONObject(response)
@@ -129,8 +141,13 @@ object AiProviderClient {
         return usage?.takeIf { it.summary() != null }
     }
 
-    private fun JSONObject.optIntOrNull(name: String): Int? =
-        if (has(name) && !isNull(name)) optInt(name).takeIf { it >= 0 } else null
+    private fun JSONObject.optIntOrNull(name: String): Int? {
+        if (!has(name) || isNull(name)) return null
+        val raw = opt(name) as? Number ?: return null
+        val value = raw.toDouble()
+        if (!value.isFinite() || value < 0.0 || value > Int.MAX_VALUE || value % 1.0 != 0.0) return null
+        return value.toInt()
+    }
 
     private fun openAiPayload(model: String, system: String, history: List<AiMessage>) = JSONObject()
         .put("model", model).put("temperature", 0.3).put("max_tokens", 1400)
