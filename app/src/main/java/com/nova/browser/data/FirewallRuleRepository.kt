@@ -19,6 +19,7 @@ class FirewallRuleRepository(context: Context) {
     private val storageFile = File(app.noBackupFilesDir, RULES_FILE)
     private val atomicFile = AtomicFile(storageFile)
     private val lockFile = File(app.noBackupFilesDir, RULES_LOCK_FILE)
+    @Volatile private var lastReadFailed = false
 
     fun rules(forceRefresh: Boolean = false): List<FirewallDomainRule> {
         if (!forceRefresh && loaded) return cached.toList()
@@ -46,6 +47,8 @@ class FirewallRuleRepository(context: Context) {
 
     /** Refreshes at most once per second, avoiding disk I/O for every resource request. */
     fun hasReadFailure(): Boolean = lastReadFailed
+
+    fun hasUsablePolicy(): Boolean = loaded
 
     fun rulesForRequest(): List<FirewallDomainRule> {
         val now = System.nanoTime()

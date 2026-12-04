@@ -31,6 +31,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     }
     private lateinit var mode: TabMode
     private lateinit var settings: BrowserSettingsRepository
+    private val firewallRules by lazy { FirewallRuleRepository(applicationContext) }
     private lateinit var address: EditText
     private lateinit var status: TextView
     private lateinit var web: GeckoView
