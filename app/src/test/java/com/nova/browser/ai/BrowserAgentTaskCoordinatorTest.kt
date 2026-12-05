@@ -214,6 +214,29 @@ class BrowserAgentTaskCoordinatorTest {
         assertTrue(api.executed.isEmpty())
     }
 
+    @Test fun stricterRuntimePermissionIsRememberedForLaterSteps() {
+        val api = RecordingControlApi()
+        val plan = BrowserAgentPlan(
+            "Two navigations",
+            listOf(
+                BrowserAgentAction(type = BrowserAgentActionType.NAVIGATE, description = "First"),
+                BrowserAgentAction(type = BrowserAgentActionType.NAVIGATE, description = "Second")
+            )
+        )
+        val coordinator = coordinator(api, plan)
+        val context = context(TabMode.NORMAL)
+        val task = coordinator.startUserTask("Navigate twice", context)
+
+        val first = coordinator.prepareNextStep(task.id, context, NormalBrowserAgentPermission.CONFIRM_EVERY_ACTION)
+        assertEquals(BrowserAgentGateStatus.NEEDS_CONFIRMATION, first.status)
+        val afterFirstApproval = coordinator.approveAndExecute(task.id, first.confirmationToken!!, context)
+        assertEquals(BrowserAgentGateStatus.ACTION_EXECUTED, afterFirstApproval.status)
+
+        val second = coordinator.prepareNextStep(task.id, context, NormalBrowserAgentPermission.BALANCED)
+        assertEquals(BrowserAgentGateStatus.NEEDS_CONFIRMATION, second.status)
+        assertEquals(1, api.executed.size)
+    }
+
     @Test fun approvalTokenIsInvalidatedWhenTheDocumentChangesAtTheSameTab() {
         val api = RecordingControlApi()
         val coordinator = coordinator(api, oneStepPlan())

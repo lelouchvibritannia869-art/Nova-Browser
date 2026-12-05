@@ -18,7 +18,7 @@ class BrowserAgentTaskCoordinator(
         val boundMode: TabMode,
         val boundTabId: String,
         val boundEngineIdentity: Any,
-        val normalPermission: NormalBrowserAgentPermission,
+        var normalPermission: NormalBrowserAgentPermission,
         val cancellationFlag: AtomicBoolean = AtomicBoolean(false),
         var pendingApprovalToken: String? = null,
         var pendingApprovalDocumentGeneration: Long? = null,
@@ -71,6 +71,9 @@ class BrowserAgentTaskCoordinator(
     ): BrowserAgentStepGate {
         val entry = tasks[taskId] ?: return missingTask()
         synchronized(entry) {
+            if (normalPermission == NormalBrowserAgentPermission.CONFIRM_EVERY_ACTION) {
+                entry.normalPermission = NormalBrowserAgentPermission.CONFIRM_EVERY_ACTION
+            }
             if (entry.task.status == BrowserAgentTaskStatus.COMPLETED) {
                 return gate(BrowserAgentGateStatus.COMPLETED, entry.task)
             }

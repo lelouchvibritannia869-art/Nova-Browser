@@ -54,3 +54,8 @@ Unit tests cover strict plan parsing, bounded action arguments, task cancellatio
 - A `CLICK` action cannot activate native submit controls. Form submission is a separate `SUBMIT_FORM` action with its own confirmation.
 - Cancelling during planning disconnects the provider request. If cancellation or a timeout happens after an action was dispatched but before its result is confirmed, Nova reports that the outcome may be unknown and tells the user to check the page before retrying.
 - Safe editable-field labels are available only to explicit agent page-context requests. Ordinary page summaries do not receive that additional form metadata, and editable field values are excluded from page context.
+
+
+## Click approval and website-defined effects
+
+An approval for `CLICK` authorizes the selected visible control and its website-defined click handlers. A site may use those handlers to submit data or make an authenticated account change; Nova cannot reliably predict every JavaScript side effect in advance. The confirmation preview therefore calls out this risk and displays the exact target and permitted arguments. Do not approve a click unless you trust the control and its effects. `SUBMIT_FORM` remains a separate action for direct form submission initiated by Nova. This distinction does not guarantee that every site-defined submission can be detected or separated from an ordinary click.

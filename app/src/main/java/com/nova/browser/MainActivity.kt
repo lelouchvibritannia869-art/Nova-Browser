@@ -116,7 +116,10 @@ private fun formatAgentActionForConfirmation(
     append("Action: ").append(action.type.name).append("\n")
     append(action.description.take(500))
     action.arguments.toSortedMap().forEach { (key, value) ->
-        append("\n").append(key).append(": ").append(value.take(1_000))
+        append("\n").append(key).append(": ").append(value.take(2_000))
+    }
+    if (action.type.name == "CLICK") {
+        append("\n\nImportant: this click may run website code, including submitting data or changing your account. Review the exact target before allowing it.")
     }
 }
 
@@ -1407,7 +1410,19 @@ class MainActivity : ComponentActivity() {
                         }
                         AlertDialog.Builder(this@MainActivity)
                             .setTitle("Allow this browser action?")
-                            .setMessage(formatAgentActionForConfirmation(action, tab.url))
+                            .setView(android.widget.ScrollView(this@MainActivity).apply {
+                                isFillViewport = true
+                                addView(android.widget.TextView(this@MainActivity).apply {
+                                    text = formatAgentActionForConfirmation(action, tab.url)
+                                    textSize = 14f
+                                    setPadding(dp(20), dp(12), dp(20), dp(12))
+                                }, android.widget.ScrollView.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                                ))
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT, dp(280)
+                                )
+                            })
                             .setPositiveButton("Allow once") { _, _ ->
                                 if (cancelled.get()) {
                                     runtime.cancelTask(id)

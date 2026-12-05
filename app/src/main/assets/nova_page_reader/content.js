@@ -44,8 +44,8 @@ function extractPageText(includeFieldHints = false) {
     const el = node, tag = el.tagName.toLowerCase();
     if (["script","style","noscript","template","input","textarea","select","option"].includes(tag)) return;
     if (el.hidden || el.getAttribute("aria-hidden") === "true") return;
-    const style = getComputedStyle(el), rects = el.getClientRects();
-    if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || Number(style.opacity) === 0 || rects.length === 0) return;
+    const style = getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || Number(style.opacity) === 0) return;
     const isEditable = editable || el.isContentEditable || (el.hasAttribute("contenteditable") && el.getAttribute("contenteditable") !== "false");
     for (const child of el.childNodes) walk(child, isEditable);
     if (["p","div","li","br","section","article","h1","h2","h3","h4","tr"].includes(tag)) visibleText.push("\n");
