@@ -18,6 +18,7 @@ class BrowserAgentTaskCoordinator(
         val boundMode: TabMode,
         val boundTabId: String,
         val boundEngineIdentity: Any,
+        val normalPermission: NormalBrowserAgentPermission,
         val cancellationFlag: AtomicBoolean = AtomicBoolean(false),
         var pendingApprovalToken: String? = null,
         var pendingApprovalDocumentGeneration: Long? = null,
@@ -29,7 +30,8 @@ class BrowserAgentTaskCoordinator(
         userInstruction: String,
         planningContext: BrowserAgentContext,
         untrustedPageContext: String? = null,
-        cancellation: AiRequestCancellation = AiRequestCancellation()
+        cancellation: AiRequestCancellation = AiRequestCancellation(),
+        normalPermission: NormalBrowserAgentPermission = NormalBrowserAgentPermission.BALANCED
     ): BrowserAgentTask {
         val instruction = userInstruction.trim()
         require(instruction.isNotEmpty() && instruction.length <= MAX_INSTRUCTION_LENGTH) {
@@ -54,7 +56,7 @@ class BrowserAgentTaskCoordinator(
             status = if (plan.clarification != null) BrowserAgentTaskStatus.NEEDS_CLARIFICATION
             else BrowserAgentTaskStatus.READY
         )
-        tasks[task.id] = Entry(task, planningContext.mode, planningContext.tabId!!, planningContext.engineIdentity!!)
+        tasks[task.id] = Entry(task, planningContext.mode, planningContext.tabId!!, planningContext.engineIdentity!!, normalPermission)
         return task
     }
 
@@ -144,13 +146,13 @@ class BrowserAgentTaskCoordinator(
                 entry.pendingApprovalToken = null
                 entry.pendingApprovalDocumentGeneration = null
                 entry.task = entry.task.copy(status = BrowserAgentTaskStatus.READY)
-                return prepareNextStep(taskId, context)
+                return prepareNextStep(taskId, context, entry.normalPermission)
             }
             entry.pendingApprovalToken = null
             entry.pendingApprovalDocumentGeneration = null
             val action = entry.task.currentAction
                 ?: return gate(BrowserAgentGateStatus.FAILED, entry.task, message = "The action no longer exists.")
-            if (permissionPolicy.decide(action, context, NormalBrowserAgentPermission.BALANCED) ==
+            if (permissionPolicy.decide(action, context, entry.normalPermission) ==
                 BrowserAgentPermissionDecision.DENY
             ) return failTargetChanged(entry, action)
             return executeOne(entry, action, context)

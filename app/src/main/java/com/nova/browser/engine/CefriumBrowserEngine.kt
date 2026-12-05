@@ -570,10 +570,21 @@ class CefriumBrowserEngine(
                     .filter(el => visible(el) && textEntry(el) && !sensitive(el) && !el.disabled && !el.readOnly)
                     .map(el => { const label = labelOf(el); return label ? label + ' (' + (el.type || (el.isContentEditable ? 'editable' : el.tagName.toLowerCase())) + ')' : null; })
                     .filter(Boolean).slice(0, 40) : [];
-                const bodyClone = document.body ? document.body.cloneNode(true) : null;
-                bodyClone?.querySelectorAll('input,textarea,select,[contenteditable]:not([contenteditable="false"])').forEach(el => el.remove());
-                const rootEditable = bodyClone && bodyClone.hasAttribute('contenteditable') && bodyClone.getAttribute('contenteditable') !== 'false';
-                const body = bodyClone && !rootEditable ? bodyClone.innerText : '';
+                const visibleText = [];
+                const walk = (node, editable = false) => {
+                    if (node.nodeType === Node.TEXT_NODE) { if (!editable && node.nodeValue) visibleText.push(node.nodeValue); return; }
+                    if (node.nodeType !== Node.ELEMENT_NODE) return;
+                    const el = node, tag = el.tagName.toLowerCase();
+                    if (['script','style','noscript','template','input','textarea','select','option'].includes(tag)) return;
+                    if (el.hidden || el.getAttribute('aria-hidden') === 'true') return;
+                    const style = getComputedStyle(el), rects = el.getClientRects();
+                    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || Number(style.opacity) === 0 || rects.length === 0) return;
+                    const isEditable = editable || el.isContentEditable || (el.hasAttribute('contenteditable') && el.getAttribute('contenteditable') !== 'false');
+                    for (const child of el.childNodes) walk(child, isEditable);
+                    if (['p','div','li','br','section','article','h1','h2','h3','h4','tr'].includes(tag)) visibleText.push('\n');
+                };
+                if (document.body) walk(document.body);
+                const body = visibleText.join('').replace(/[\t\r ]+/g,' ').replace(/\n{3,}/g,'\n\n').trim();
                 const fieldText = fields.length ? '\n\nVisible editable fields:\n' + fields.join('\n') : '';
                 return {title: (document.title || '').slice(0, 300), text: body.slice(0, 7600) + fieldText.slice(0, 3800)};
             })())

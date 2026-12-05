@@ -130,6 +130,7 @@ class EngineBrowserAgentControlApi(
             while (true) {
                 val current = state.get()
                 if (current == DISPATCH_COMPLETED || current == DISPATCH_ABANDONED) return
+                if (current == DISPATCH_STARTED) dispatchStarted.set(true)
                 if (state.compareAndSet(current, DISPATCH_ABANDONED)) {
                     cancelOperation.get()?.let { runCatching(it) }
                     return
@@ -273,7 +274,7 @@ class EngineBrowserAgentControlApi(
             state.compareAndSet(DISPATCH_PENDING, DISPATCH_ABANDONED)
             state.compareAndSet(DISPATCH_CLAIMED, DISPATCH_ABANDONED)
         }
-        if (!received) return if (actionStarted.get()) BrowserAgentActionResult(
+        if (!received) return if (actionStarted.get() || state.get() == DISPATCH_STARTED || state.get() == DISPATCH_ABANDONED && dispatchStarted.get()) BrowserAgentActionResult(
             false, "The browser action started, but Nova did not receive confirmation. It may have taken effect. Check the page before retrying.",
             mapOf("outcome" to "unknown")
         ) else if (cancellation.isCancelled()) cancelled() else notStarted(
@@ -329,7 +330,8 @@ class EngineBrowserAgentControlApi(
 
     private fun succeeded(message: String) = BrowserAgentActionResult(true, message)
     private fun failed(message: String) = BrowserAgentActionResult(false, message)
-    private fun cancelled() = failed("The task was cancelled.")
+    private fun notStarted(message: String) = BrowserAgentActionResult(false, message, mapOf("outcome" to "not_started"))
+    private fun cancelled() = notStarted("The task was cancelled before dispatch.")
 
     private companion object {
         const val PAGE_ACTION_TIMEOUT_MS = 8_000L

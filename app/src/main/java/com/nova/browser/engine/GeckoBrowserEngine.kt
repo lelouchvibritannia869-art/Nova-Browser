@@ -50,6 +50,8 @@ class GeckoBrowserEngine(
     override val type = EngineType.GECKO
 
     private val pageReaderOwnerId = UUID.randomUUID().toString()
+    private val documentGenerationCounter = AtomicLong(0L)
+    override val documentGeneration: Long get() = documentGenerationCounter.get()
     private var lastUrl: String? = null
     private var desktopMode = false
     @Volatile private var mediaPlaying = false

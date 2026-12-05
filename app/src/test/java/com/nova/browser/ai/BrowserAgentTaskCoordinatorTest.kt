@@ -197,6 +197,22 @@ class BrowserAgentTaskCoordinatorTest {
 
 
 
+    @Test fun confirmEveryActionPermissionSurvivesDocumentChange() {
+        val api = RecordingControlApi()
+        val coordinator = BrowserAgentTaskCoordinator(FakePlanner(oneStepPlan()), api)
+        val original = context(TabMode.NORMAL).copy(documentGeneration = 20L)
+        val task = coordinator.startUserTask(
+            "Scroll", original,
+            normalPermission = NormalBrowserAgentPermission.CONFIRM_EVERY_ACTION
+        )
+        val first = coordinator.prepareNextStep(task.id, original, NormalBrowserAgentPermission.CONFIRM_EVERY_ACTION)
+        assertEquals(BrowserAgentGateStatus.NEEDS_CONFIRMATION, first.status)
+        val changed = original.copy(documentGeneration = 21L)
+        val refreshed = coordinator.approveAndExecute(task.id, first.confirmationToken!!, changed)
+        assertEquals(BrowserAgentGateStatus.NEEDS_CONFIRMATION, refreshed.status)
+        assertTrue(api.executed.isEmpty())
+    }
+
     @Test fun approvalTokenIsInvalidatedWhenTheDocumentChangesAtTheSameTab() {
         val api = RecordingControlApi()
         val coordinator = coordinator(api, oneStepPlan())

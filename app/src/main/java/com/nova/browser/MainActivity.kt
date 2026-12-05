@@ -108,6 +108,18 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicBoolean
 
+private fun formatAgentActionForConfirmation(
+    action: com.nova.browser.ai.BrowserAgentAction,
+    currentPageUrl: String
+): String = buildString {
+    append("Current page: ").append(currentPageUrl.take(1_200)).append("\n")
+    append("Action: ").append(action.type.name).append("\n")
+    append(action.description.take(500))
+    action.arguments.toSortedMap().forEach { (key, value) ->
+        append("\n").append(key).append(": ").append(value.take(1_000))
+    }
+}
+
 private fun isExplicitBrowserAgentRequest(prompt: String): Boolean = BrowserAgentRequestIntent.isExplicit(prompt)
 
 private object AiConversationGenerationRegistry {

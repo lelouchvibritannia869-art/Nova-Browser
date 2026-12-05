@@ -34,10 +34,24 @@ function extractPageText(includeFieldHints = false) {
     .filter(el => visible(el) && isTextEntry(el) && !sensitiveField(el) && !el.disabled && !el.readOnly)
     .map(el => { const label=fieldLabel(el); return label ? label + " (" + (el.type || (el.isContentEditable ? "editable" : el.tagName.toLowerCase())) + ")" : null; })
     .filter(Boolean).slice(0,40) : [];
-  const clone = document.body ? document.body.cloneNode(true) : null;
-  clone?.querySelectorAll('input,textarea,select,[contenteditable]:not([contenteditable="false"])').forEach(el => el.remove());
-  const rootEditable = clone && clone.hasAttribute("contenteditable") && clone.getAttribute("contenteditable") !== "false";
-  const body = clone && !rootEditable ? (clone.innerText || "") : "";
+  const visibleText = [];
+  const walk = (node, editable = false) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (!editable && node.nodeValue) visibleText.push(node.nodeValue);
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node, tag = el.tagName.toLowerCase();
+    if (["script","style","noscript","template","input","textarea","select","option"].includes(tag)) return;
+    if (el.hidden || el.getAttribute("aria-hidden") === "true") return;
+    const style = getComputedStyle(el), rects = el.getClientRects();
+    if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || Number(style.opacity) === 0 || rects.length === 0) return;
+    const isEditable = editable || el.isContentEditable || (el.hasAttribute("contenteditable") && el.getAttribute("contenteditable") !== "false");
+    for (const child of el.childNodes) walk(child, isEditable);
+    if (["p","div","li","br","section","article","h1","h2","h3","h4","tr"].includes(tag)) visibleText.push("\n");
+  };
+  if (document.body) walk(document.body);
+  const body = visibleText.join("").replace(/[\t\r ]+/g," ").replace(/\n{3,}/g,"\n\n").trim();
   const fieldText = fields.length ? "\n\nVisible editable fields:\n" + fields.join("\n") : "";
   return (body.slice(0,7600) + fieldText.slice(0,3800)).slice(0,11400);
 }
@@ -51,7 +65,7 @@ function runAgentAction(m) {
   const clickable='a,button,[role="button"],[role="menuitem"],input[type="button"]';
   const nativeSubmit=el=>{
     const tag=el.tagName.toLowerCase(), type=String(el.type||"").toLowerCase();
-    return (tag==="button" && String(el.getAttribute("type")||"submit").toLowerCase()==="submit") ||
+    return (tag==="button" && String(el.type||"submit").toLowerCase()==="submit") ||
       (tag==="input" && ["submit","image"].includes(type));
   };
   const unique=items=>Array.from(new Set(items));
