@@ -24,7 +24,11 @@ class BrowserAgentTaskCoordinator(
     )
     private val tasks = ConcurrentHashMap<String, Entry>()
 
-    fun startUserTask(userInstruction: String, planningContext: BrowserAgentContext): BrowserAgentTask {
+    fun startUserTask(
+        userInstruction: String,
+        planningContext: BrowserAgentContext,
+        untrustedPageContext: String? = null
+    ): BrowserAgentTask {
         val instruction = userInstruction.trim()
         require(instruction.isNotEmpty() && instruction.length <= MAX_INSTRUCTION_LENGTH) {
             "Enter a task between 1 and $MAX_INSTRUCTION_LENGTH characters."
@@ -33,7 +37,10 @@ class BrowserAgentTaskCoordinator(
             !planningContext.tabId.isNullOrBlank() && planningContext.engineIdentity != null) {
             "AI tasks must be bound to the current active tab and its live engine."
         }
-        val plan = planner.plan(instruction, planningContext)
+        require(untrustedPageContext == null || untrustedPageContext.length <= MAX_PAGE_CONTEXT_LENGTH) {
+            "Page context must not exceed $MAX_PAGE_CONTEXT_LENGTH characters."
+        }
+        val plan = planner.plan(instruction, planningContext, untrustedPageContext)
         val frozenSteps = Collections.unmodifiableList(plan.steps.map { action ->
             action.copy(arguments = Collections.unmodifiableMap(LinkedHashMap(action.arguments)))
         })
@@ -215,5 +222,8 @@ class BrowserAgentTaskCoordinator(
     ) = BrowserAgentStepGate(status, task, action, token, result, message)
 
     private fun missingTask() = gate(BrowserAgentGateStatus.FAILED, null, message = "The requested task does not exist.")
-    private companion object { const val MAX_INSTRUCTION_LENGTH = 4_000 }
+    private companion object {
+        const val MAX_INSTRUCTION_LENGTH = 4_000
+        const val MAX_PAGE_CONTEXT_LENGTH = 12_000
+    }
 }
