@@ -36,6 +36,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private lateinit var web: GeckoView
     private val executor = Executors.newSingleThreadExecutor()
     private var session: GeckoSession? = null
+    private val pageReaderOwnerId = UUID.randomUUID().toString()
     private var runtime: GeckoRuntime? = null
     private var isolatedProfileDir: File? = null
     private var torService: TorService? = null
@@ -187,6 +188,8 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     runOnUiThread { Toast.makeText(this@IsolatedGeckoActivity, "Downloads are disabled in isolated mode.", Toast.LENGTH_LONG).show() }
                 }
             }
+            GeckoPageReaderBridge.registerSession(next, pageReaderOwnerId)
+            GeckoPageReaderBridge.ensureInstalled(created)
             next.open(created)
             web.setSession(next)
             session = next
@@ -194,7 +197,11 @@ class IsolatedGeckoActivity : ComponentActivity() {
             navigate(initial)
             runtimeStarted = true
         } catch (error: Throwable) {
-            createdSession?.let { runCatching { it.close() } }
+            createdSession?.let {
+                GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
+                GeckoPageReaderBridge.unregisterSession(it)
+                runCatching { it.close() }
+            }
             runCatching { web.releaseSession() }
             session = null
             runtimeStarted = false
@@ -282,7 +289,11 @@ class IsolatedGeckoActivity : ComponentActivity() {
     override fun onDestroy() {
         closing = true
         runCatching { web.releaseSession() }
-        runCatching { session?.close() }; session = null
+        session?.let { currentSession ->
+            GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
+            GeckoPageReaderBridge.unregisterSession(currentSession)
+            runCatching { currentSession.close() }
+        }; session = null
         runCatching { runtime?.shutdown() }; runtime = null
         isolatedProfileDir?.let { runCatching { it.deleteRecursively() } }; isolatedProfileDir = null
         stopTor()
