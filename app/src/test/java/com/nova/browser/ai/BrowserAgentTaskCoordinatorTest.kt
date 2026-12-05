@@ -205,7 +205,8 @@ class BrowserAgentTaskCoordinatorTest {
             "Scroll", original,
             normalPermission = NormalBrowserAgentPermission.CONFIRM_EVERY_ACTION
         )
-        val first = coordinator.prepareNextStep(task.id, original, NormalBrowserAgentPermission.CONFIRM_EVERY_ACTION)
+        // A later caller cannot downgrade the task by passing Balanced.
+        val first = coordinator.prepareNextStep(task.id, original, NormalBrowserAgentPermission.BALANCED)
         assertEquals(BrowserAgentGateStatus.NEEDS_CONFIRMATION, first.status)
         val changed = original.copy(documentGeneration = 21L)
         val refreshed = coordinator.approveAndExecute(task.id, first.confirmationToken!!, changed)

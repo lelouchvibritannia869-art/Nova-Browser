@@ -107,7 +107,7 @@ class BrowserAgentTaskCoordinator(
             }
             val action = task.currentAction
                 ?: return gate(BrowserAgentGateStatus.COMPLETED, task.copy(status = BrowserAgentTaskStatus.COMPLETED))
-            when (permissionPolicy.decide(action, context, normalPermission)) {
+            when (permissionPolicy.decide(action, context, entry.normalPermission)) {
                 BrowserAgentPermissionDecision.DENY -> return failTargetChanged(entry, action)
                 BrowserAgentPermissionDecision.REQUIRE_CONFIRMATION -> {
                     val token = UUID.randomUUID().toString()
