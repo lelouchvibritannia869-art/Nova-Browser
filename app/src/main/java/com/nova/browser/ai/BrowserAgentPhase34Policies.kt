@@ -38,10 +38,11 @@ internal object BrowserAgentDownloadPolicy {
         if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrBlank() || uri.rawUserInfo != null) {
             return "Downloads require a valid HTTP(S) address without embedded credentials."
         }
-        val host = uri.host.lowercase()
+        val host = uri.host.lowercase().removePrefix("[").removeSuffix("]")
         val privateHost = host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") ||
             host == "::1" || host == "0.0.0.0" || host.startsWith("127.") ||
-            host.startsWith("10.") || host.startsWith("192.168.") ||
+            host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("169.254.") ||
+            host.startsWith("100.64.") || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:") ||
             Regex("""^172\.(1[6-9]|2[0-9]|3[01])\.""").containsMatchIn(host)
         if (privateHost) return "Downloads from local or private network addresses are blocked."
         return null

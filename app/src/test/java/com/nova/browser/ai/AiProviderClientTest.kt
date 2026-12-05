@@ -1,5 +1,6 @@
 package com.nova.browser.ai
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -15,7 +16,12 @@ class AiProviderClientTest {
         assertTrue(prepared[0].content.startsWith(AiProviderClient.PAGE_CONTEXT_PREFIX))
         assertEquals("Plan a search", prepared[1].content)
         val serialized = AiProviderClient.serializedContent(prepared[0])
-        assertTrue(serialized.endsWith("Email (email)"))
-        assertEquals(AiProviderClient.PAGE_CONTEXT_PREFIX.length + context.length, serialized.length)
+        assertTrue(serialized.contains("Email (email)"))
+        assertTrue(serialized.contains("\\nVisible editable fields"))
+        assertTrue(serialized.endsWith("}"))
+        assertEquals(
+            AiProviderClient.PAGE_CONTEXT_PREFIX.length + JSONObject().put("content", context).toString().length,
+            serialized.length
+        )
     }
 }
