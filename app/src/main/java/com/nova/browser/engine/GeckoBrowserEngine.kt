@@ -224,6 +224,28 @@ class GeckoBrowserEngine(
         )
     }
 
+    override fun performPageAction(
+        action: BrowserPageAction,
+        callback: (BrowserPageActionResult) -> Unit
+    ): () -> Unit {
+        val validation = BrowserPageActionValidator.validate(action)
+        if (validation != null) { callback(BrowserPageActionResult(false, validation)); return {} }
+        if (closed || !active) {
+            callback(BrowserPageActionResult(false, "The target page is not the active browser tab."))
+            return {}
+        }
+        val requestedUrl = lastUrl.orEmpty()
+        if (!requestedUrl.startsWith("https://") && !requestedUrl.startsWith("http://")) {
+            callback(BrowserPageActionResult(false, "Page actions are available only on HTTP(S) pages."))
+            return {}
+        }
+        return GeckoPageReaderBridge.requestAgentAction(
+            runtime, session, requestedUrl, pageReaderOwnerId,
+            isStillCurrent = { !closed && active && lastUrl == requestedUrl },
+            action = action
+        ) { raw -> callback(BrowserPageActionScripts.parseResult(raw)) }
+    }
+
     override fun goBack() = session.goBack()
     override fun goForward() = session.goForward()
     override fun reload() = session.reload()
