@@ -90,6 +90,7 @@ class EngineBrowserAgentControlApi(
             BrowserAgentActionType.TYPE_TEXT -> BrowserPageAction(
                 BrowserPageActionType.TYPE_TEXT,
                 selector = action.arguments["selector"],
+                fieldLabel = action.arguments["fieldLabel"],
                 text = action.arguments["text"]
             )
             BrowserAgentActionType.SCROLL -> BrowserPageAction(

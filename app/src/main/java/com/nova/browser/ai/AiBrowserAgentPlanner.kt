@@ -56,6 +56,15 @@ class AiBrowserAgentPlanner(context: Context) : BrowserAgentPlanner {
                 If essential information is missing, return a non-empty clarification and an empty steps array.
                 Allowed action names: $actionNames
                 Maximum actions: 12.
+                Argument schema:
+                - NAVIGATE: url (absolute HTTP or HTTPS URL only)
+                - SEARCH_WEB: query
+                - CLICK: exactly one of selector or targetText
+                - TYPE_TEXT: exactly one of selector or fieldLabel, plus text; prefer a fieldLabel shown in page data
+                - SCROLL: direction (up or down), optional pixels from 100 to 1200
+                - SUBMIT_FORM: selector for the specific form
+                - GO_BACK, GO_FORWARD, RELOAD, EXTRACT_PAGE_TEXT: no arguments
+                Do not invent selectors or field labels. If page data does not identify the target, ask for clarification.
                 Arguments must be simple strings, numbers or booleans. Never include passwords, OTPs, payment details,
                 credentials or API keys. Do not generate JavaScript, shell commands or arbitrary code.
                 User request:

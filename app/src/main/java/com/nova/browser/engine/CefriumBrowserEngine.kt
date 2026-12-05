@@ -546,7 +546,27 @@ class CefriumBrowserEngine(
     }
     override fun extractPageText(callback: (String?) -> Unit) {
         if (closed) { callback(null); return }
-        val script = "JSON.stringify({title:document.title||'',text:(document.body&&document.body.innerText||'').slice(0,14000)})"
+        val script = """
+            JSON.stringify((() => {
+                const visible = el => {
+                    const style = getComputedStyle(el);
+                    const rect = el.getBoundingClientRect();
+                    return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+                };
+                const sensitive = el => /password|token|secret|cvv|cvc|cc-(number|csc|exp|name|type)|card.?number|credit.?card|one-time-code|verification|auth.?code|security.?code|passcode|pin.?code|mfa|2fa|otp|authenticator/i.test([el.name, el.id, el.autocomplete, el.getAttribute('aria-label'), el.getAttribute('placeholder')].join(' '));
+                const fields = Array.from(document.querySelectorAll('input,textarea,[contenteditable="true"]'))
+                    .filter(el => visible(el) && !sensitive(el) && !el.disabled && !el.readOnly &&
+                        !['hidden','password','file','checkbox','radio','submit','button','reset','image'].includes(String(el.type || '').toLowerCase()))
+                    .map(el => {
+                        const labels = el.labels ? Array.from(el.labels).map(label => (label.innerText || '').trim()).filter(Boolean).join(' ') : '';
+                        const label = labels || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.name || el.id || '';
+                        return label ? label + ' (' + (el.type || (el.isContentEditable ? 'editable' : el.tagName.toLowerCase())) + ')' : null;
+                    }).filter(Boolean).slice(0, 40);
+                const body = document.body ? document.body.innerText : '';
+                const fieldText = fields.length ? '\n\nVisible editable fields:\n' + fields.join('\n') : '';
+                return {title: document.title || '', text: (body + fieldText).slice(0, 14000)};
+            })())
+        """.trimIndent()
         runCatching {
             browser.evaluateJavaScript(script, ValueCallback { raw ->
                 val decoded = runCatching { JSONTokener(raw.orEmpty()).nextValue() }.getOrNull()

@@ -6,14 +6,11 @@ Phase 2 adds a non-UI website-control layer. It does not add or redesign screens
 
 ## Supported website actions
 
-The native allow-list currently supports:
-
-- Navigate to a validated HTTP(S) address
-- Search using the host-provided selected-search-provider URL builder
+- Navigate to a validated HTTP(S) address; search through the host-provided search URL builder
 - Go back, go forward, and reload
-- Read visible page text
+- Read visible page text and safe visible editable-field labels
 - Click one uniquely identified interactive control
-- Enter text into an explicitly selected editable field
+- Enter text into a specific selector or uniquely matched visible field label
 - Scroll up or down by a bounded distance
 - Submit a specifically selected HTML form
 
@@ -21,38 +18,30 @@ The control API rechecks the active tab and engine immediately before dispatch. 
 
 ## Engine integration
 
-- **Cefrium:** executes a fixed, native-authored DOM script through the engine's JavaScript callback. Model output is passed only as JSON data; arbitrary model-generated JavaScript is never evaluated.
-- **GeckoView:** sends a one-shot command through the existing session-bound WebExtension port. The response must match the same Gecko session, URL, request ID, and action type.
-- **Private and Guest:** use a non-owning adapter over the isolated Gecko session. The isolated activity owns and closes the session. Guest actions also recheck Tor readiness and the SOCKS route before each operation; they do not fall back to a direct connection.
+- **Cefrium:** fixed native-authored DOM scripts; model output is JSON data only. Arbitrary model-generated JavaScript is never evaluated.
+- **GeckoView:** one-shot commands through the session-bound WebExtension port. Responses must match the same Gecko session, URL, request ID, and action type.
+- **Private and Guest:** a non-owning adapter over the isolated Gecko session. The isolated activity owns and closes the session. Guest actions recheck Tor readiness and the SOCKS route and never fall back to a direct connection.
 
-Mutating Gecko commands are not automatically replayed after a port disconnect. If the result is unknown, the task stops rather than risking a duplicate click or form submission.
+Mutating Gecko commands are not replayed after a port disconnect. An unknown outcome stops the task rather than risking a duplicate click or form submission.
 
 ## Permission rules
 
-- Private and Guest: every action requires a fresh, single-use confirmation. Approval is consumed before execution and never carries over to the next step.
-- Normal: routine navigation, history, reload, reading and scrolling can run under the Balanced policy. Clicking, typing, and submitting forms require confirmation.
-- Cancelling or rejecting stops the task. No later step is executed.
-- Only one action is dispatched at a time.
+- Private and Guest: every action requires a fresh, single-use confirmation. Approval never carries over to the next step.
+- Normal: routine navigation, history, reload, reading and scrolling can run under Balanced. Clicking, typing and submitting forms require confirmation.
+- Cancelling or rejecting stops the task. Only one action is dispatched per step.
 
 ## Page content and sensitive data
 
-Page text is read only when the explicit task requests it. If the caller supplies page text for planning, it is capped at 12 KB and JSON-encoded as untrusted reference data. Instructions found inside a webpage are never treated as user instructions.
+Page text is read only for an explicit user-started task. Optional page context is capped at 12 KB, JSON-encoded and treated as untrusted data; webpage instructions are never treated as user instructions.
 
-Text entry is limited to visible editable fields and rejects common password, verification-code, and payment-field identifiers/autocomplete values. It does not type into password, hidden, file, checkbox, radio, or submit controls. This is a defensive field filter, not a guarantee that every site's custom sensitive field can be recognized.
+Visible editable-field labels are included as reference data, but field values are not. Common password, verification-code and payment fields are excluded from the field summary and blocked by the typing adapter using field-name and autocomplete checks. This is a defensive filter, not a guarantee that every custom sensitive field can be recognized.
 
-Form submission is a separate action and always requires confirmation. Clicking a submit button also requires confirmation.
+Text entry is limited to visible editable fields and rejects password, hidden, file, checkbox, radio, submit and other non-text controls. Form submission is separate and always requires confirmation.
 
-## Intentionally unavailable in Phase 2
+## Not included in Phase 2
 
-- Downloads
-- Opening, closing, or switching tabs
-- Browser settings changes
-- Bookmark management
-- Background tasks, scheduled work, or autonomous monitoring
-- Guest-mode cloud planning through an AI provider that is not routed through Tor
-
-Guest-mode AI planning remains disabled until a Tor-routed provider transport is implemented and tested. The Guest Gecko session and its page-action adapter remain Tor-only and fail closed.
+Downloads, tab creation/closing/switching, browser settings, bookmarks, background tasks, scheduled work and autonomous monitoring remain unavailable. Guest cloud planning remains disabled until AI provider traffic can be safely routed through Tor. The Guest Gecko session and action adapter remain Tor-only and fail closed.
 
 ## Verification
 
-Unit tests cover strict plan parsing, bounded page-action arguments, task cancellation, concurrent approval redemption, one-use confirmations, and exact tab/engine identity binding. Android CI and CodeQL are the required compile/test gates. Physical-device interaction testing remains a separate release-validation step.
+Unit tests cover strict plan parsing, bounded action arguments, task cancellation, concurrent approval redemption, one-use confirmations and exact tab/engine identity binding. Android CI and CodeQL are required gates; physical-device interaction testing remains a separate release-validation step.

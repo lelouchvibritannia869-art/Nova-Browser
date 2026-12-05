@@ -213,6 +213,7 @@ object GeckoPageReaderBridge {
             .put("action", action.type.name)
             .put("selector", action.selector)
             .put("targetText", action.targetText)
+            .put("fieldLabel", action.fieldLabel)
             .put("text", action.text)
             .put("direction", action.direction)
             .put("pixels", action.pixels)
