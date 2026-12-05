@@ -40,6 +40,11 @@ interface BrowserEngine {
     fun reload()
     /** Returns visible page text only after an explicit user request. */
     fun extractPageText(callback: (String?) -> Unit) { callback(null) }
+    /** Runs a fixed native allow-list action in the current HTTP(S) document. */
+    fun performPageAction(action: BrowserPageAction, callback: (BrowserPageActionResult) -> Unit): () -> Unit {
+        callback(BrowserPageActionResult(false, "Page actions are not available in this engine."))
+        return {}
+    }
     fun setActive(active: Boolean) {}
     fun setDesktopMode(enabled: Boolean) {}
     fun isMediaPlaying(): Boolean = false
@@ -54,9 +59,9 @@ interface BrowserEngine {
 }
 
 object SafeEngineHandoffPolicy {
- fun nextIsSafe(previousWasGet: Boolean, method: String, isMainFrame: Boolean, isRedirect: Boolean): Boolean {
-  if (!isMainFrame) return previousWasGet
-  val get = method.equals("GET", true)
-  return if (isRedirect) previousWasGet && get else get
- }
+    fun nextIsSafe(previousWasGet: Boolean, method: String, isMainFrame: Boolean, isRedirect: Boolean): Boolean {
+        if (!isMainFrame) return previousWasGet
+        val get = method.equals("GET", true)
+        return if (isRedirect) previousWasGet && get else get
+    }
 }
