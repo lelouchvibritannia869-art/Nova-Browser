@@ -31,6 +31,9 @@ interface BrowserEngine {
     /** Increments for each newly loaded document, including reloads of the same URL. */
     val documentGeneration: Long get() = 0L
     var onPageStarted: ((String) -> Unit)?
+    var onPageFinished: ((String) -> Unit)?
+        get() = null
+        set(value) {}
     var onPageError: ((String?) -> Unit)?
     var onTitleChanged: ((String) -> Unit)?
     var onInternalNavigation: ((String) -> Boolean)?

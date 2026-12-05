@@ -13,6 +13,13 @@ class BrowserAgentPlanParserTest {
         assertEquals(BrowserAgentActionType.NAVIGATE, plan.steps.single().type)
         assertEquals("https://example.com", plan.steps.single().arguments["url"])
     }
+    @Test fun acceptsOnlySimpleHttpDownloadArguments() {
+        val plan = BrowserAgentPlanParser.parse(
+            """{"summary":"Download a report","steps":[{"action":"DOWNLOAD_FILE","description":"Download the report","arguments":{"url":"https://example.com/report.pdf","title":"Report"}}]}"""
+        )
+        assertEquals(BrowserAgentActionType.DOWNLOAD_FILE, plan.steps.single().type)
+        assertEquals("https://example.com/report.pdf", plan.steps.single().arguments["url"])
+    }
     @Test fun acceptsClarificationWithoutExecutableSteps() {
         val plan = BrowserAgentPlanParser.parse(
             """{"summary":"Which site?","clarification":"Tell me the website","steps":[]}"""

@@ -59,3 +59,8 @@ Unit tests cover strict plan parsing, bounded action arguments, task cancellatio
 ## Click approval and website-defined effects
 
 An approval for `CLICK` authorizes the selected visible control and its website-defined click handlers. A site may use those handlers to submit data or make an authenticated account change; Nova cannot reliably predict every JavaScript side effect in advance. The confirmation preview therefore calls out this risk and displays the exact target and permitted arguments. Do not approve a click unless you trust the control and its effects. `SUBMIT_FORM` remains a separate action for direct form submission initiated by Nova. This distinction does not guarantee that every site-defined submission can be detected or separated from an ordinary click.
+
+
+## Follow-on implementation
+
+Phase 3 and Phase 4 implementation details, including multi-source synthesis, load-completion waits, bounded safe retry, sensitive-data redaction and route-aware downloads, are documented in `AI_BROWSER_AGENT_PHASE3_4.md`.

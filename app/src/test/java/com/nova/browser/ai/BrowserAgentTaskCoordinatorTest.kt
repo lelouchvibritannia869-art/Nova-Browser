@@ -309,6 +309,71 @@ class BrowserAgentTaskCoordinatorTest {
         assertTrue(!plannerCalled)
     }
 
+    @Test fun retryRunsOnlyWhenActionWasDefinitelyNotStartedAndOnlyOnce() {
+        val calls = AtomicInteger()
+        val api = object : BrowserAgentControlApi {
+            override fun execute(action: BrowserAgentAction, context: BrowserAgentContext,
+                cancellation: BrowserAgentCancellationSignal): BrowserAgentActionResult {
+                return if (calls.incrementAndGet() == 1) {
+                    BrowserAgentActionResult(false, "Dispatch did not start", mapOf("outcome" to "not_started"))
+                } else BrowserAgentActionResult(true, "Completed")
+            }
+        }
+        val coordinator = coordinator(api, oneStepPlan())
+        val task = coordinator.startUserTask("Scroll", context(TabMode.NORMAL))
+        val failed = coordinator.prepareNextStep(task.id, context(TabMode.NORMAL))
+        assertEquals(BrowserAgentGateStatus.FAILED, failed.status)
+        val retried = coordinator.retryFailedAction(task.id, context(TabMode.NORMAL))
+        assertEquals(BrowserAgentGateStatus.COMPLETED, retried.status)
+        assertEquals(2, calls.get())
+        assertEquals(BrowserAgentGateStatus.FAILED,
+            coordinator.retryFailedAction(task.id, context(TabMode.NORMAL)).status)
+        assertEquals(2, calls.get())
+    }
+
+    @Test fun retryWithUnknownOutcomeIsNeverDispatchedAgain() {
+        val calls = AtomicInteger()
+        val api = object : BrowserAgentControlApi {
+            override fun execute(action: BrowserAgentAction, context: BrowserAgentContext,
+                cancellation: BrowserAgentCancellationSignal): BrowserAgentActionResult {
+                calls.incrementAndGet()
+                return BrowserAgentActionResult(false, "May have run", mapOf("outcome" to "unknown"))
+            }
+        }
+        val coordinator = coordinator(api, oneStepPlan())
+        val task = coordinator.startUserTask("Scroll", context(TabMode.NORMAL))
+        coordinator.prepareNextStep(task.id, context(TabMode.NORMAL))
+        assertEquals(BrowserAgentGateStatus.FAILED,
+            coordinator.retryFailedAction(task.id, context(TabMode.NORMAL)).status)
+        assertEquals(1, calls.get())
+    }
+
+    @Test fun privateRetryRequiresACompletelyFreshApproval() {
+        val calls = AtomicInteger()
+        val api = object : BrowserAgentControlApi {
+            override fun execute(action: BrowserAgentAction, context: BrowserAgentContext,
+                cancellation: BrowserAgentCancellationSignal): BrowserAgentActionResult {
+                return if (calls.incrementAndGet() == 1) {
+                    BrowserAgentActionResult(false, "Not dispatched", mapOf("outcome" to "not_started"))
+                } else BrowserAgentActionResult(true, "Completed")
+            }
+        }
+        val coordinator = coordinator(api, oneStepPlan())
+        val context = context(TabMode.PRIVATE)
+        val task = coordinator.startUserTask("Scroll", context)
+        val firstGate = coordinator.prepareNextStep(task.id, context)
+        val firstToken = firstGate.confirmationToken!!
+        assertEquals(BrowserAgentGateStatus.FAILED,
+            coordinator.approveAndExecute(task.id, firstToken, context).status)
+        val retryGate = coordinator.retryFailedAction(task.id, context)
+        assertEquals(BrowserAgentGateStatus.NEEDS_CONFIRMATION, retryGate.status)
+        assertNotEquals(firstToken, retryGate.confirmationToken)
+        assertEquals(1, calls.get())
+        assertEquals(BrowserAgentGateStatus.COMPLETED,
+            coordinator.approveAndExecute(task.id, retryGate.confirmationToken!!, context).status)
+        assertEquals(2, calls.get())
+    }
+
     private fun coordinator(api: BrowserAgentControlApi, plan: BrowserAgentPlan = BrowserAgentPlan(
         "Two-step task",
         listOf(

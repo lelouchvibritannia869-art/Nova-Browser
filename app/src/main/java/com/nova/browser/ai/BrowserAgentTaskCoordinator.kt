@@ -22,6 +22,8 @@ class BrowserAgentTaskCoordinator(
         val cancellationFlag: AtomicBoolean = AtomicBoolean(false),
         var pendingApprovalToken: String? = null,
         var pendingApprovalDocumentGeneration: Long? = null,
+        var lastActionResult: BrowserAgentActionResult? = null,
+        var retryCount: Int = 0,
         @Volatile var actionInProgress: Boolean = false
     )
     private val tasks = ConcurrentHashMap<String, Entry>()
@@ -162,6 +164,38 @@ class BrowserAgentTaskCoordinator(
         }
     }
 
+    /** Retry exactly once, and only when the engine guarantees that dispatch never began. */
+    fun retryFailedAction(taskId: String, context: BrowserAgentContext): BrowserAgentStepGate {
+        val entry = tasks[taskId] ?: return missingTask()
+        synchronized(entry) {
+            if (entry.actionInProgress) {
+                return gate(BrowserAgentGateStatus.ACTION_IN_PROGRESS, entry.task,
+                    message = "A browser action is already running for this task.")
+            }
+            if (!matchesBoundTarget(entry, context)) return failTargetChanged(entry)
+            if (entry.cancellationFlag.get() || entry.task.status == BrowserAgentTaskStatus.CANCELLED) {
+                return gate(BrowserAgentGateStatus.CANCELLED, entry.task)
+            }
+            if (entry.task.status != BrowserAgentTaskStatus.FAILED) {
+                return gate(BrowserAgentGateStatus.FAILED, entry.task,
+                    message = "There is no failed browser action available to retry.")
+            }
+            val action = entry.task.currentAction ?: return gate(BrowserAgentGateStatus.FAILED, entry.task,
+                message = "The failed action is no longer available.")
+            val result = entry.lastActionResult ?: return gate(BrowserAgentGateStatus.FAILED, entry.task,
+                action, message = "Nova cannot verify that the failed action was not started. It will not retry it.")
+            if (!BrowserAgentRecoveryPolicy.canRetry(result, entry.retryCount)) {
+                return gate(BrowserAgentGateStatus.FAILED, entry.task, action, result = result,
+                    message = "Nova cannot safely retry this action because its outcome is unknown or its one retry was already used.")
+            }
+            entry.retryCount += 1
+            entry.lastActionResult = null
+            entry.task = entry.task.copy(status = BrowserAgentTaskStatus.READY, failureMessage = null)
+            // This creates a new approval token for Private/Guest and sensitive Normal actions.
+            return prepareNextStep(taskId, context, entry.normalPermission)
+        }
+    }
+
     fun rejectAndStop(taskId: String, confirmationToken: String): BrowserAgentStepGate {
         val entry = tasks[taskId] ?: return missingTask()
         synchronized(entry) {
@@ -234,9 +268,15 @@ class BrowserAgentTaskCoordinator(
                 return gate(BrowserAgentGateStatus.CANCELLED, entry.task, action, result = result)
             }
             if (!result.succeeded) {
-                entry.task = entry.task.copy(status = BrowserAgentTaskStatus.FAILED, failureMessage = result.message)
-                return gate(BrowserAgentGateStatus.FAILED, entry.task, action, result = result, message = result.message)
+                val recordedResult = if (result.details["outcome"] == "not_started" &&
+                    entry.retryCount >= BrowserAgentRecoveryPolicy.MAX_RETRIES_PER_ACTION
+                ) result.copy(details = result.details + ("retryAllowed" to "false")) else result
+                entry.lastActionResult = recordedResult
+                entry.task = entry.task.copy(status = BrowserAgentTaskStatus.FAILED, failureMessage = recordedResult.message)
+                return gate(BrowserAgentGateStatus.FAILED, entry.task, action, result = recordedResult, message = recordedResult.message)
             }
+            entry.lastActionResult = null
+            entry.retryCount = 0
             val nextIndex = entry.task.nextStepIndex + 1
             val nextStatus = if (nextIndex >= entry.task.steps.size) BrowserAgentTaskStatus.COMPLETED
             else BrowserAgentTaskStatus.READY

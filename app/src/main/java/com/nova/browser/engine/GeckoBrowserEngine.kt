@@ -64,6 +64,7 @@ class GeckoBrowserEngine(
     var onExternalResponse: ((WebResponse) -> Unit)? = null
     override var onPageError: ((String?) -> Unit)? = null
     override var onPageStarted: ((String) -> Unit)? = null
+    override var onPageFinished: ((String) -> Unit)? = null
     override var onTitleChanged: ((String) -> Unit)? = null
     override var onInternalNavigation: ((String) -> Boolean)? = null
     var onFilePrompt: ((FilePrompt) -> GeckoResult<PromptResponse>?)? = null
@@ -120,6 +121,10 @@ class GeckoBrowserEngine(
         target.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
                 publishCurrentUrl(url)
+            }
+
+            override fun onPageStop(session: GeckoSession, success: Boolean) {
+                if (success) lastUrl?.takeIf { it.isNotBlank() }?.let { onPageFinished?.invoke(it) }
             }
 
             override fun onSessionStateChange(

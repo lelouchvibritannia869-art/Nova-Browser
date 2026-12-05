@@ -121,6 +121,12 @@ private fun formatAgentActionForConfirmation(
     if (action.type.name == "CLICK") {
         append("\n\nImportant: this click may run website code, including submitting data or changing your account. Review the exact target before allowing it.")
     }
+    if (action.type.name == "SUBMIT_FORM") {
+        append("\n\nImportant: submitting this form sends its entered values to the website and may create an account change, order, or other side effect. Review the form before allowing it.")
+    }
+    if (action.type.name == "DOWNLOAD_FILE") {
+        append("\n\nImportant: Android Download Manager performs a direct GET request and may follow HTTP redirects. Verify the source and destination before allowing this download.")
+    }
 }
 
 private fun isExplicitBrowserAgentRequest(prompt: String): Boolean = BrowserAgentRequestIntent.isExplicit(prompt)
@@ -1350,6 +1356,27 @@ class MainActivity : ComponentActivity() {
                         tab.mode, settings.read().oneVpnEnabled, if (tab.engineOverride) tab.engine else null
                     ).route
                     !BrowserNetworkRoutingPolicy.blocksLoopbackDestination(route, url)
+                },
+                downloadFile = { url, title, actionContext ->
+                    val reason = com.nova.browser.ai.BrowserAgentDownloadPolicy.rejectionReason(
+                        actionContext.mode, settings.read().oneVpnEnabled, url
+                    )
+                    if (reason != null) {
+                        com.nova.browser.ai.BrowserAgentActionResult(false, reason)
+                    } else {
+                        val downloadTitle = title.ifBlank { Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() } ?: "Nova download" }
+                        val downloadId = downloads.enqueue(url, downloadTitle)
+                        if (downloadId != null) {
+                            com.nova.browser.ai.BrowserAgentActionResult(
+                                true, "The download was added to Android Downloads.", mapOf("downloadId" to downloadId.toString())
+                            )
+                        } else {
+                            com.nova.browser.ai.BrowserAgentActionResult(
+                                false, "Android Download Manager did not confirm the request. Check Downloads before retrying.",
+                                mapOf("outcome" to "unknown")
+                            )
+                        }
+                    }
                 }
             )
             val cancelled = AtomicBoolean(false)
@@ -1363,7 +1390,15 @@ class MainActivity : ComponentActivity() {
             status.text = "Nova · Planning browser actions…"
             val taskId = java.util.concurrent.atomic.AtomicReference<String?>(null)
             val completedActions = mutableListOf<String>()
-            val extractedPageText = mutableListOf<String>()
+            val extractedPageResults = mutableListOf<com.nova.browser.ai.BrowserAgentResearchSource>()
+            val instruction = BrowserAgentRequestIntent.instruction(cleanPrompt)
+
+            fun captureExtractedPage(gate: BrowserAgentStepGate) {
+                val text = gate.result?.details?.get("untrustedPageText")?.takeIf { it.isNotBlank() } ?: return
+                val sourceUrl = tabManager.find(tab.id)?.url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                    ?: tab.url
+                extractedPageResults += com.nova.browser.ai.BrowserAgentResearchSource(sourceUrl, text.take(16_000))
+            }
 
             fun finishAgent(message: String) {
                 if (dialog.isShowing && expectedGeneration == aiGeneration(tab.id)) {
@@ -1401,6 +1436,9 @@ class MainActivity : ComponentActivity() {
                 }
                 when (gate.status) {
                     BrowserAgentGateStatus.NEEDS_CONFIRMATION -> {
+                        val stepNumber = (gate.task?.nextStepIndex ?: 0) + 1
+                        val totalSteps = gate.task?.steps?.size ?: 0
+                        status.text = "Nova · Waiting for approval ($stepNumber/$totalSteps)"
                         val action = gate.action
                         val token = gate.confirmationToken
                         val id = taskId.get()
@@ -1447,7 +1485,8 @@ class MainActivity : ComponentActivity() {
                     BrowserAgentGateStatus.ACTION_EXECUTED -> {
                         val description = gate.action?.description ?: gate.result?.message ?: "Browser action completed"
                         completedActions.add(description)
-                        gate.result?.details?.get("untrustedPageText")?.takeIf { it.isNotBlank() }?.let { extractedPageText.add(it.take(16_000)) }
+                        captureExtractedPage(gate)
+                        status.text = "Nova · Completed ${gate.task?.nextStepIndex ?: completedActions.size}/${gate.task?.steps?.size ?: completedActions.size}: $description"
                         val id = taskId.get() ?: run {
                             finishAgent("Nova stopped because the task identifier was lost.")
                             return
@@ -1459,11 +1498,51 @@ class MainActivity : ComponentActivity() {
                     }
                     BrowserAgentGateStatus.COMPLETED -> {
                         gate.action?.let { action -> completedActions.add(action.description) }
-                        gate.result?.details?.get("untrustedPageText")?.takeIf { it.isNotBlank() }?.let { extractedPageText.add(it.take(16_000)) }
+                        captureExtractedPage(gate)
                         val details = completedActions.joinToString("\n") { "• $it" }
-                        val pageText = extractedPageText.lastOrNull()?.let { "\n\nPage text (untrusted website content):\n$it" }.orEmpty()
-                        val summary = if (details.isBlank()) "The browser task completed without requiring an action." else "Completed browser actions:\n$details"
-                        finishAgent(summary + pageText)
+                        val summary = if (details.isBlank()) "The browser task completed without requiring an action."
+                            else "Completed browser actions:\n$details"
+                        if (extractedPageResults.isEmpty()) {
+                            finishAgent(summary)
+                        } else {
+                            val synthesisPrompt = com.nova.browser.ai.BrowserAgentResearchSynthesis.buildPrompt(
+                                instruction, extractedPageResults.toList()
+                            )
+                            val synthesisCancellation = AiRequestCancellation()
+                            activeAgentPlanningCancellation = synthesisCancellation
+                            status.text = "Nova · Comparing sources and preparing results…"
+                            aiExecutor.execute {
+                                val key = credentials.getKey(provider)
+                                val synthesis = try {
+                                    if (key == null) {
+                                        Result.failure<String>(IllegalStateException("The selected provider key is no longer available."))
+                                    } else {
+                                        Result.success(AiProviderClient.complete(
+                                            provider, model, key, listOf(AiMessage("user", synthesisPrompt)),
+                                            cancellation = synthesisCancellation
+                                        ))
+                                    }
+                                } catch (error: Exception) {
+                                    Result.failure<String>(error)
+                                } finally {
+                                    key?.fill('\u0000')
+                                }
+                                runOnUiThread {
+                                    if (cancelled.get() || synthesisCancellation.isCancelled) {
+                                        finishAgent("Browser task cancelled while preparing the research results.")
+                                    } else if (expectedGeneration != aiGeneration(tab.id)) {
+                                        finishAgent("Browser task stopped because the assistant session changed.")
+                                    } else {
+                                        val answer = synthesis.getOrElse {
+                                            val sources = extractedPageResults.take(com.nova.browser.ai.BrowserAgentResearchSynthesis.MAX_SOURCES)
+                                                .joinToString("\n") { "• ${it.url}" }
+                                            "Nova captured ${extractedPageResults.size.coerceAtMost(com.nova.browser.ai.BrowserAgentResearchSynthesis.MAX_SOURCES)} source(s), but could not prepare the final comparison: ${it.message ?: "AI synthesis failed."}\n\nSources:\n$sources"
+                                        }
+                                        finishAgent(summary + "\n\n" + answer)
+                                    }
+                                }
+                            }
+                        }
                     }
                     BrowserAgentGateStatus.NEEDS_CLARIFICATION ->
                         finishAgent("I need one detail before I can continue: ${gate.message ?: gate.task?.summary ?: "Please clarify the browser target."}")
@@ -1472,7 +1551,22 @@ class MainActivity : ComponentActivity() {
                         val message = if (result?.details?.get("outcome") == "unknown") {
                             "Browser task stopped. The last action may have taken effect, but Nova did not receive confirmation. Check the page before retrying."
                         } else "Browser task stopped: ${gate.message ?: gate.task?.failureMessage ?: "The action could not be completed."}"
-                        finishAgent(message)
+                        val id = taskId.get()
+                        if (result?.details?.get("outcome") == "not_started" && result.details["retryAllowed"] != "false" &&
+                            !cancelled.get() && !id.isNullOrBlank()) {
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle("Retry this action once?")
+                                .setMessage("Nova confirmed that this action was not dispatched. It can be retried once. Sensitive actions will ask for approval again.")
+                                .setPositiveButton("Retry once") { _, _ ->
+                                    aiExecutor.execute {
+                                        val retry = runtime.retryFailedAction(id)
+                                        runOnUiThread { showAgentGate(retry) }
+                                    }
+                                }
+                                .setNegativeButton("Stop task") { _, _ -> finishAgent(message) }
+                                .setOnCancelListener { finishAgent(message) }
+                                .show()
+                        } else finishAgent(message)
                     }
                     BrowserAgentGateStatus.CANCELLED -> finishAgent("Browser task cancelled. No further actions will run.")
                     BrowserAgentGateStatus.INVALID_APPROVAL -> finishAgent("Nova rejected an expired or invalid approval. No action was run.")
@@ -1480,7 +1574,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            val instruction = BrowserAgentRequestIntent.instruction(cleanPrompt)
             try {
                 aiExecutor.execute {
                     try {

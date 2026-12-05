@@ -16,6 +16,15 @@ class BrowserAgentPermissionPolicyTest {
         assertEquals(BrowserAgentPermissionDecision.REQUIRE_CONFIRMATION,
             BrowserAgentPermissionPolicy.decide(sensitiveAction, context(TabMode.NORMAL)))
     }
+    @Test fun downloadsRequireConfirmationInNormalMode() {
+        val download = BrowserAgentAction(
+            type = BrowserAgentActionType.DOWNLOAD_FILE,
+            description = "Download the requested file",
+            arguments = mapOf("url" to "https://example.com/report.pdf")
+        )
+        assertEquals(BrowserAgentPermissionDecision.REQUIRE_CONFIRMATION,
+            BrowserAgentPermissionPolicy.decide(download, context(TabMode.NORMAL)))
+    }
     @Test fun normalModeCanRequireConfirmationForEveryAction() {
         assertEquals(BrowserAgentPermissionDecision.REQUIRE_CONFIRMATION,
             BrowserAgentPermissionPolicy.decide(

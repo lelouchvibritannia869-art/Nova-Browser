@@ -25,7 +25,10 @@ class EngineBrowserAgentControlApi(
     private val targets: BrowserAgentBrowserTargetProvider,
     private val searchUrlForQuery: (String) -> String? = { null },
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
-    private val isNavigationAllowed: (String) -> Boolean = { true }
+    private val isNavigationAllowed: (String) -> Boolean = { true },
+    private val downloadFile: (String, String, BrowserAgentContext) -> BrowserAgentActionResult = { _, _, _ ->
+        BrowserAgentActionResult(false, "Agent downloads are unavailable in this browser session.")
+    }
 ) : BrowserAgentControlApi {
     override fun execute(
         action: BrowserAgentAction,
@@ -44,10 +47,7 @@ class EngineBrowserAgentControlApi(
             BrowserAgentActionType.NAVIGATE -> {
                 val url = action.arguments["url"].orEmpty()
                 if (!isSafeHttpUrl(url)) failed("Navigation is limited to valid HTTP(S) addresses.")
-                else dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) {
-                    if (!runCatching { isNavigationAllowed(url) }.getOrDefault(false)) failed("This destination is blocked by the current browser network route.")
-                    else { engine.loadUrl(url); succeeded("Opened the requested address.") }
-                }
+                else navigateAndWait(target, context, url, cancellation)
             }
             BrowserAgentActionType.SEARCH_WEB -> {
                 val query = action.arguments["query"].orEmpty().trim()
@@ -55,10 +55,7 @@ class EngineBrowserAgentControlApi(
                 else {
                     val url = runCatching { searchUrlForQuery(query) }.getOrNull()
                     if (url == null || !isSafeHttpUrl(url)) failed("The selected search provider is unavailable.")
-                    else dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) {
-                        if (!runCatching { isNavigationAllowed(url) }.getOrDefault(false)) failed("This search destination is blocked by the current browser network route.")
-                        else { engine.loadUrl(url); succeeded("Opened search results.") }
-                    }
+                    else navigateAndWait(target, context, url, cancellation)
                 }
             }
             BrowserAgentActionType.GO_BACK ->
@@ -72,14 +69,101 @@ class EngineBrowserAgentControlApi(
             BrowserAgentActionType.TYPE_TEXT,
             BrowserAgentActionType.SCROLL,
             BrowserAgentActionType.SUBMIT_FORM -> performPageAction(target, action, context, cancellation)
+            BrowserAgentActionType.DOWNLOAD_FILE -> {
+                val url = action.arguments["url"].orEmpty().trim()
+                val title = action.arguments["title"].orEmpty().trim().take(160)
+                if (!isSafeHttpUrl(url)) failed("Downloads require a valid HTTP(S) address without embedded credentials.")
+                else dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) {
+                    if (!runCatching { isNavigationAllowed(url) }.getOrDefault(false)) {
+                        failed("This download destination is blocked by the current browser network route.")
+                    } else downloadFile(url, title, context)
+                }
+            }
             BrowserAgentActionType.OPEN_TAB,
             BrowserAgentActionType.CLOSE_TAB,
             BrowserAgentActionType.SELECT_TAB,
             BrowserAgentActionType.SET_BROWSER_SETTING,
-            BrowserAgentActionType.ADD_BOOKMARK,
-            BrowserAgentActionType.DOWNLOAD_FILE ->
+            BrowserAgentActionType.ADD_BOOKMARK ->
                 failed("This browser action is not part of Phase 2 and remains unavailable.")
         }
+    }
+
+    private fun navigateAndWait(
+        target: BrowserAgentBrowserTarget,
+        context: BrowserAgentContext,
+        url: String,
+        cancellation: BrowserAgentCancellationSignal
+    ): BrowserAgentActionResult {
+        val engine = target.engine
+        val startingGeneration = engine.documentGeneration
+        val finished = CountDownLatch(1)
+        val previousFinished = AtomicReference<((String) -> Unit)?>(null)
+        val previousError = AtomicReference<((String?) -> Unit)?>(null)
+        val installedFinished = AtomicReference<((String) -> Unit)?>(null)
+        val installedError = AtomicReference<((String?) -> Unit)?>(null)
+        val listenersInstalled = AtomicBoolean(false)
+        val pageError = AtomicReference<String?>(null)
+
+        fun restoreListeners() {
+            if (!listenersInstalled.get()) return
+            mainHandler.post {
+                installedFinished.get()?.let { installed ->
+                    if (engine.onPageFinished === installed) engine.onPageFinished = previousFinished.get()
+                }
+                installedError.get()?.let { installed ->
+                    if (engine.onPageError === installed) engine.onPageError = previousError.get()
+                }
+                listenersInstalled.set(false)
+            }
+        }
+
+        val dispatched = dispatchMain(
+            cancellation,
+            verifyTarget = { isTargetCurrent(target, context) }
+        ) {
+            if (!runCatching { isNavigationAllowed(url) }.getOrDefault(false)) {
+                failed("This destination is blocked by the current browser network route.")
+            } else {
+                val oldFinished = engine.onPageFinished
+                val oldError = engine.onPageError
+                previousFinished.set(oldFinished)
+                previousError.set(oldError)
+                val finishListener: (String) -> Unit = { finishedUrl ->
+                    runCatching { oldFinished?.invoke(finishedUrl) }
+                    if (engine.documentGeneration > startingGeneration) finished.countDown()
+                }
+                val errorListener: (String?) -> Unit = { failedUrl ->
+                    runCatching { oldError?.invoke(failedUrl) }
+                    pageError.set(failedUrl ?: url)
+                    finished.countDown()
+                }
+                installedFinished.set(finishListener)
+                installedError.set(errorListener)
+                engine.onPageFinished = finishListener
+                engine.onPageError = errorListener
+                listenersInstalled.set(true)
+                engine.loadUrl(url)
+                succeeded("Navigation started; waiting for the requested page to finish loading.")
+            }
+        }
+        if (!dispatched.succeeded) {
+            restoreListeners()
+            return dispatched
+        }
+
+        val completed = await(finished, cancellation, NAVIGATION_TIMEOUT_MS, ::restoreListeners)
+        restoreListeners()
+        if (!completed) return BrowserAgentActionResult(
+            false,
+            if (cancellation.isCancelled()) "Navigation was cancelled before the page finished loading. Check the page before continuing."
+            else "The requested page did not finish loading in time. Check the page before retrying.",
+            mapOf("outcome" to "unknown")
+        )
+        pageError.get()?.let { return BrowserAgentActionResult(
+            false, "The requested page reported a load error. The workflow stopped before reading page content.",
+            mapOf("outcome" to "unknown")
+        ) }
+        return succeeded("The requested page finished loading.")
     }
 
     private fun performPageAction(
@@ -208,7 +292,9 @@ class EngineBrowserAgentControlApi(
             if (!state.compareAndSet(DISPATCH_CLAIMED, DISPATCH_STARTED)) return@post
             engine.extractPageText { value ->
                 if (state.compareAndSet(DISPATCH_STARTED, DISPATCH_COMPLETED)) {
-                    pageText.set(if (isTargetCurrent(target, context)) value?.take(MAX_PAGE_TEXT_LENGTH) else null)
+                    pageText.set(if (isTargetCurrent(target, context)) value?.let {
+                        BrowserAgentSensitiveDataPolicy.redactPageText(it).take(MAX_PAGE_TEXT_LENGTH)
+                    } else null)
                     latch.countDown()
                 }
             }
@@ -334,6 +420,7 @@ class EngineBrowserAgentControlApi(
     private fun cancelled() = notStarted("The task was cancelled before dispatch.")
 
     private companion object {
+        const val NAVIGATION_TIMEOUT_MS = 30_000L
         const val PAGE_ACTION_TIMEOUT_MS = 8_000L
         const val PAGE_TEXT_TIMEOUT_MS = 8_000L
         const val MAIN_ACTION_TIMEOUT_MS = 5_000L

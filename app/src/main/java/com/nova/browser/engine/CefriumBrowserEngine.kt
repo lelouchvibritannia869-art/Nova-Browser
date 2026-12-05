@@ -70,6 +70,7 @@ class CefriumBrowserEngine(
     override val type: EngineType = EngineType.CEFRIUM
     override val documentGeneration: Long get() = documentGenerationCounter.get()
     override var onPageStarted: ((String) -> Unit)? = null
+    override var onPageFinished: ((String) -> Unit)? = null
     override var onPageError: ((String?) -> Unit)? = null
     override var onTitleChanged: ((String) -> Unit)? = null
     override var onInternalNavigation: ((String) -> Boolean)? = null
@@ -341,6 +342,7 @@ class CefriumBrowserEngine(
             }
             override fun onLoadingStateChanged(browser: CefriumBrowser, loading: Boolean, canGoBack: Boolean, canGoForward: Boolean) {
                 if (!loading) {
+                    browser.url.orEmpty().takeIf { it.isNotBlank() }?.let { onPageFinished?.invoke(it) }
                     scheduleCaptureFinish()
                     val bytes = currentPageBytes.get()
                     val blocked = currentPageBlockedRequests.get()

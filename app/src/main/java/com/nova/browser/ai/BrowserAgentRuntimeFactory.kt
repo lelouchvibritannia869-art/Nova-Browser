@@ -71,6 +71,9 @@ class BrowserAgentRuntime internal constructor(
     fun rejectAndStop(taskId: String, confirmationToken: String): BrowserAgentStepGate =
         coordinator.rejectAndStop(taskId, confirmationToken)
 
+    fun retryFailedAction(taskId: String): BrowserAgentStepGate =
+        coordinator.retryFailedAction(taskId, currentContext())
+
     fun cancelTask(taskId: String): BrowserAgentTask? = coordinator.cancelTask(taskId)
 
     private companion object { const val MAX_PAGE_CONTEXT_LENGTH = 12_000 }
@@ -84,7 +87,10 @@ object BrowserAgentRuntimeFactory {
         engine: BrowserEngine,
         isCurrentTarget: () -> Boolean,
         searchUrlForQuery: (String) -> String? = { null },
-        isNavigationAllowed: (String) -> Boolean = { true }
+        isNavigationAllowed: (String) -> Boolean = { true },
+        downloadFile: (String, String, BrowserAgentContext) -> BrowserAgentActionResult = { _, _, _ ->
+            BrowserAgentActionResult(false, "Agent downloads are unavailable in this browser session.")
+        }
     ): BrowserAgentRuntime {
         require(tabId.isNotBlank()) { "A browser agent runtime needs a tab ID." }
         val targetProvider = BrowserAgentBrowserTargetProvider { requested ->
@@ -96,7 +102,8 @@ object BrowserAgentRuntimeFactory {
         val controlApi = EngineBrowserAgentControlApi(
             targets = targetProvider,
             searchUrlForQuery = searchUrlForQuery,
-            isNavigationAllowed = isNavigationAllowed
+            isNavigationAllowed = isNavigationAllowed,
+            downloadFile = downloadFile
         )
         val coordinator = BrowserAgentTaskCoordinator(AiBrowserAgentPlanner(context), controlApi)
         return BrowserAgentRuntime(tabId, mode, engine, isCurrentTarget, coordinator)
