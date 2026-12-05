@@ -274,7 +274,7 @@ class EngineBrowserAgentControlApi(
             state.compareAndSet(DISPATCH_PENDING, DISPATCH_ABANDONED)
             state.compareAndSet(DISPATCH_CLAIMED, DISPATCH_ABANDONED)
         }
-        if (!received) return if (actionStarted.get() || state.get() == DISPATCH_STARTED || state.get() == DISPATCH_ABANDONED && dispatchStarted.get()) BrowserAgentActionResult(
+        if (!received) return if (actionStarted.get() || state.get() == DISPATCH_STARTED) BrowserAgentActionResult(
             false, "The browser action started, but Nova did not receive confirmation. It may have taken effect. Check the page before retrying.",
             mapOf("outcome" to "unknown")
         ) else if (cancellation.isCancelled()) cancelled() else notStarted(
