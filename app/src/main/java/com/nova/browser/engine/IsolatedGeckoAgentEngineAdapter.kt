@@ -37,12 +37,12 @@ class IsolatedGeckoAgentEngineAdapter(
 
     override fun goBack() {
         check(isSessionAvailable()) { "The isolated Gecko session or its protected route is unavailable." }
-        if (session.canGoBack()) session.goBack()
+        session.goBack()
     }
 
     override fun goForward() {
         check(isSessionAvailable()) { "The isolated Gecko session or its protected route is unavailable." }
-        if (session.canGoForward()) session.goForward()
+        session.goForward()
     }
 
     override fun reload() {
