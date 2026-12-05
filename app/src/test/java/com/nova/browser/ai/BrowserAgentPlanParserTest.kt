@@ -42,4 +42,24 @@ class BrowserAgentPlanParserTest {
             )
         }
     }
+    @Test fun rejectsArrayArgumentsContainer() {
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserAgentPlanParser.parse(
+                """{"summary":"Invalid","steps":[{"action":"NAVIGATE","description":"Navigate","arguments":["unexpected"]}]}"""
+            )
+        }
+    }
+    @Test fun rejectsScalarArgumentsContainer() {
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserAgentPlanParser.parse(
+                """{"summary":"Invalid","steps":[{"action":"NAVIGATE","description":"Navigate","arguments":"unexpected"}]}"""
+            )
+        }
+    }
+    @Test fun defaultsMissingArgumentsToEmptyObject() {
+        val plan = BrowserAgentPlanParser.parse(
+            """{"summary":"Open a site","steps":[{"action":"RELOAD","description":"Reload page"}]}"""
+        )
+        assertEquals(emptyMap<String, String>(), plan.steps.single().arguments)
+    }
 }

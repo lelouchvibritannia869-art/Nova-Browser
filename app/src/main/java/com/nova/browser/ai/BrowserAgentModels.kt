@@ -4,9 +4,8 @@ import com.nova.browser.engine.TabMode
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Actions the planner may describe. Concrete engine handlers are registered by later integration phases. */
 enum class BrowserAgentActionType(val requiresConfirmationInNormalMode: Boolean) {
-    NAVIGATE(false), OPEN_TAB(false), CLOSE_TAB(true), SELECT_TAB(false), CLICK(false),
+    NAVIGATE(false), OPEN_TAB(false), CLOSE_TAB(true), SELECT_TAB(false), CLICK(true),
     TYPE_TEXT(true), SCROLL(false), GO_BACK(false), GO_FORWARD(false), RELOAD(false),
     EXTRACT_PAGE_TEXT(false), SEARCH_WEB(false), SET_BROWSER_SETTING(true), ADD_BOOKMARK(false),
     DOWNLOAD_FILE(true), SUBMIT_FORM(true)
@@ -16,16 +15,21 @@ enum class BrowserAgentTaskOrigin { USER }
 enum class NormalBrowserAgentPermission { BALANCED, CONFIRM_EVERY_ACTION }
 enum class BrowserAgentPermissionDecision { ALLOW, REQUIRE_CONFIRMATION, DENY }
 enum class BrowserAgentGateStatus {
-    NEEDS_CONFIRMATION, ACTION_EXECUTED, NEEDS_CLARIFICATION, COMPLETED, CANCELLED, FAILED, INVALID_APPROVAL
+    NEEDS_CONFIRMATION, ACTION_EXECUTED, NEEDS_CLARIFICATION, COMPLETED, CANCELLED, FAILED,
+    INVALID_APPROVAL, ACTION_IN_PROGRESS
 }
 
-data class BrowserAgentContext(val mode: TabMode, val isActiveTab: Boolean, val isSameEngine: Boolean)
-
-/** Cooperative cancellation signal passed to each action handler. Handlers must check it during long work. */
+/** Exact tab and engine object captured when the user starts a task. */
+data class BrowserAgentContext(
+    val mode: TabMode,
+    val isActiveTab: Boolean,
+    val isSameEngine: Boolean,
+    val tabId: String? = null,
+    val engineIdentity: Any? = null
+)
 class BrowserAgentCancellationSignal internal constructor(private val cancelled: AtomicBoolean) {
     fun isCancelled(): Boolean = cancelled.get()
 }
-
 data class BrowserAgentAction(
     val id: String = UUID.randomUUID().toString(),
     val type: BrowserAgentActionType,

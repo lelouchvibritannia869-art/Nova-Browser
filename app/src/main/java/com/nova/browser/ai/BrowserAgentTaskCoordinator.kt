@@ -1,40 +1,49 @@
 package com.nova.browser.ai
 
+import com.nova.browser.engine.TabMode
+import java.util.Collections
+import java.util.LinkedHashMap
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * In-memory task coordinator. Tasks are created only through startUserTask and are never scheduled
- * or persisted. It executes at most one action per call, so every Private/Guest action gets a new gate.
- */
+/** In-memory, user-started task coordinator. It dispatches no more than one action per call. */
 class BrowserAgentTaskCoordinator(
     private val planner: BrowserAgentPlanner,
     private val controlApi: BrowserAgentControlApi,
     private val permissionPolicy: BrowserAgentPermissionPolicy = BrowserAgentPermissionPolicy
 ) {
     private data class Entry(
-        var task: BrowserAgentTask,
+        @Volatile var task: BrowserAgentTask,
+        val boundMode: TabMode,
+        val boundTabId: String,
+        val boundEngineIdentity: Any,
         val cancellationFlag: AtomicBoolean = AtomicBoolean(false),
-        var pendingApprovalToken: String? = null
+        var pendingApprovalToken: String? = null,
+        var actionInProgress: Boolean = false
     )
     private val tasks = ConcurrentHashMap<String, Entry>()
 
-    /** The only task-creation entry point; invoke it only in response to a direct user instruction. */
     fun startUserTask(userInstruction: String, planningContext: BrowserAgentContext): BrowserAgentTask {
         val instruction = userInstruction.trim()
         require(instruction.isNotEmpty() && instruction.length <= MAX_INSTRUCTION_LENGTH) {
             "Enter a task between 1 and $MAX_INSTRUCTION_LENGTH characters."
         }
+        require(planningContext.isActiveTab && planningContext.isSameEngine &&
+            !planningContext.tabId.isNullOrBlank() && planningContext.engineIdentity != null) {
+            "AI tasks must be bound to the current active tab and its live engine."
+        }
         val plan = planner.plan(instruction, planningContext)
-        val status = if (plan.clarification != null) BrowserAgentTaskStatus.NEEDS_CLARIFICATION
-        else BrowserAgentTaskStatus.READY
+        val frozenSteps = Collections.unmodifiableList(plan.steps.map { action ->
+            action.copy(arguments = Collections.unmodifiableMap(LinkedHashMap(action.arguments)))
+        })
         val task = BrowserAgentTask(
             summary = plan.clarification ?: plan.summary,
-            steps = plan.steps.toList(),
-            status = status
+            steps = frozenSteps,
+            status = if (plan.clarification != null) BrowserAgentTaskStatus.NEEDS_CLARIFICATION
+            else BrowserAgentTaskStatus.READY
         )
-        tasks[task.id] = Entry(task)
+        tasks[task.id] = Entry(task, planningContext.mode, planningContext.tabId!!, planningContext.engineIdentity!!)
         return task
     }
 
@@ -42,7 +51,6 @@ class BrowserAgentTaskCoordinator(
         synchronized(entry) { entry.task }
     }
 
-    /** Prepares exactly one next action. Private/Guest actions always return a fresh approval token. */
     fun prepareNextStep(
         taskId: String,
         context: BrowserAgentContext,
@@ -50,6 +58,14 @@ class BrowserAgentTaskCoordinator(
     ): BrowserAgentStepGate {
         val entry = tasks[taskId] ?: return missingTask()
         synchronized(entry) {
+            if (entry.task.status == BrowserAgentTaskStatus.COMPLETED) {
+                return gate(BrowserAgentGateStatus.COMPLETED, entry.task)
+            }
+            if (entry.actionInProgress) {
+                return gate(BrowserAgentGateStatus.ACTION_IN_PROGRESS, entry.task,
+                    message = "A browser action is already running for this task.")
+            }
+            if (!matchesBoundTarget(entry, context)) return failTargetChanged(entry)
             if (entry.cancellationFlag.get()) {
                 entry.pendingApprovalToken = null
                 entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
@@ -67,17 +83,10 @@ class BrowserAgentTaskCoordinator(
                     return gate(BrowserAgentGateStatus.FAILED, task, message = task.failureMessage)
                 BrowserAgentTaskStatus.READY -> Unit
             }
-
             val action = task.currentAction
                 ?: return gate(BrowserAgentGateStatus.COMPLETED, task.copy(status = BrowserAgentTaskStatus.COMPLETED))
             when (permissionPolicy.decide(action, context, normalPermission)) {
-                BrowserAgentPermissionDecision.DENY -> {
-                    entry.task = task.copy(
-                        status = BrowserAgentTaskStatus.FAILED,
-                        failureMessage = "The active tab or browser engine changed. The task was stopped."
-                    )
-                    return gate(BrowserAgentGateStatus.FAILED, entry.task, action, message = entry.task.failureMessage)
-                }
+                BrowserAgentPermissionDecision.DENY -> return failTargetChanged(entry, action)
                 BrowserAgentPermissionDecision.REQUIRE_CONFIRMATION -> {
                     val token = UUID.randomUUID().toString()
                     entry.pendingApprovalToken = token
@@ -89,7 +98,6 @@ class BrowserAgentTaskCoordinator(
         }
     }
 
-    /** Consumes approval before execution. A token can never authorize a later action. */
     fun approveAndExecute(
         taskId: String,
         confirmationToken: String,
@@ -97,6 +105,11 @@ class BrowserAgentTaskCoordinator(
     ): BrowserAgentStepGate {
         val entry = tasks[taskId] ?: return missingTask()
         synchronized(entry) {
+            if (entry.actionInProgress) {
+                return gate(BrowserAgentGateStatus.ACTION_IN_PROGRESS, entry.task,
+                    message = "A browser action is already running for this task.")
+            }
+            if (!matchesBoundTarget(entry, context)) return failTargetChanged(entry)
             if (entry.cancellationFlag.get() || entry.task.status == BrowserAgentTaskStatus.CANCELLED) {
                 return gate(BrowserAgentGateStatus.CANCELLED, entry.task)
             }
@@ -111,18 +124,11 @@ class BrowserAgentTaskCoordinator(
                 ?: return gate(BrowserAgentGateStatus.FAILED, entry.task, message = "The action no longer exists.")
             if (permissionPolicy.decide(action, context, NormalBrowserAgentPermission.BALANCED) ==
                 BrowserAgentPermissionDecision.DENY
-            ) {
-                entry.task = entry.task.copy(
-                    status = BrowserAgentTaskStatus.FAILED,
-                    failureMessage = "The active tab or browser engine changed. The task was stopped."
-                )
-                return gate(BrowserAgentGateStatus.FAILED, entry.task, action, message = entry.task.failureMessage)
-            }
+            ) return failTargetChanged(entry, action)
             return executeOne(entry, action, context)
         }
     }
 
-    /** Rejecting an action stops the complete task; no later action is attempted. */
     fun rejectAndStop(taskId: String, confirmationToken: String): BrowserAgentStepGate {
         val entry = tasks[taskId] ?: return missingTask()
         synchronized(entry) {
@@ -141,15 +147,29 @@ class BrowserAgentTaskCoordinator(
 
     fun cancelTask(taskId: String): BrowserAgentTask? {
         val entry = tasks[taskId] ?: return null
-        // Set this before taking the monitor so an in-flight handler can observe cancellation immediately.
+        if (entry.task.status == BrowserAgentTaskStatus.COMPLETED) return entry.task
         entry.cancellationFlag.set(true)
         synchronized(entry) {
+            if (entry.task.status == BrowserAgentTaskStatus.COMPLETED) return entry.task
             entry.pendingApprovalToken = null
-            if (entry.task.status != BrowserAgentTaskStatus.COMPLETED) {
-                entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
-            }
+            entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
             return entry.task
         }
+    }
+
+    private fun matchesBoundTarget(entry: Entry, context: BrowserAgentContext): Boolean =
+        context.isActiveTab && context.isSameEngine &&
+            context.mode == entry.boundMode &&
+            context.tabId == entry.boundTabId &&
+            context.engineIdentity === entry.boundEngineIdentity
+
+    private fun failTargetChanged(entry: Entry, action: BrowserAgentAction? = entry.task.currentAction): BrowserAgentStepGate {
+        entry.pendingApprovalToken = null
+        entry.task = entry.task.copy(
+            status = BrowserAgentTaskStatus.FAILED,
+            failureMessage = "The active tab, browsing mode, or engine instance changed. The task was stopped."
+        )
+        return gate(BrowserAgentGateStatus.FAILED, entry.task, action, message = entry.task.failureMessage)
     }
 
     private fun executeOne(
@@ -161,43 +181,39 @@ class BrowserAgentTaskCoordinator(
             entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
             return gate(BrowserAgentGateStatus.CANCELLED, entry.task, action)
         }
-        val signal = BrowserAgentCancellationSignal(entry.cancellationFlag)
-        val result = runCatching { controlApi.execute(action, context, signal) }
-            .getOrElse { BrowserAgentActionResult(false, "The browser action failed safely.") }
-
-        // Cancellation wins over a late handler success; never advance the task after cancellation.
-        if (entry.cancellationFlag.get()) {
-            entry.pendingApprovalToken = null
-            entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
-            return gate(BrowserAgentGateStatus.CANCELLED, entry.task, action, result = result)
+        entry.actionInProgress = true
+        try {
+            val signal = BrowserAgentCancellationSignal(entry.cancellationFlag)
+            val result = runCatching { controlApi.execute(action, context, signal) }
+                .getOrElse { BrowserAgentActionResult(false, "The browser action failed safely.") }
+            if (entry.cancellationFlag.get()) {
+                entry.pendingApprovalToken = null
+                entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
+                return gate(BrowserAgentGateStatus.CANCELLED, entry.task, action, result = result)
+            }
+            if (!result.succeeded) {
+                entry.task = entry.task.copy(status = BrowserAgentTaskStatus.FAILED, failureMessage = result.message)
+                return gate(BrowserAgentGateStatus.FAILED, entry.task, action, result = result, message = result.message)
+            }
+            val nextIndex = entry.task.nextStepIndex + 1
+            val nextStatus = if (nextIndex >= entry.task.steps.size) BrowserAgentTaskStatus.COMPLETED
+            else BrowserAgentTaskStatus.READY
+            entry.task = entry.task.copy(nextStepIndex = nextIndex, status = nextStatus)
+            return gate(
+                if (nextStatus == BrowserAgentTaskStatus.COMPLETED) BrowserAgentGateStatus.COMPLETED
+                else BrowserAgentGateStatus.ACTION_EXECUTED,
+                entry.task, action, result = result
+            )
+        } finally {
+            entry.actionInProgress = false
         }
-        if (!result.succeeded) {
-            entry.task = entry.task.copy(status = BrowserAgentTaskStatus.FAILED, failureMessage = result.message)
-            return gate(BrowserAgentGateStatus.FAILED, entry.task, action, result = result, message = result.message)
-        }
-        val nextIndex = entry.task.nextStepIndex + 1
-        val nextStatus = if (nextIndex >= entry.task.steps.size) BrowserAgentTaskStatus.COMPLETED
-        else BrowserAgentTaskStatus.READY
-        entry.task = entry.task.copy(nextStepIndex = nextIndex, status = nextStatus)
-        return gate(
-            if (nextStatus == BrowserAgentTaskStatus.COMPLETED) BrowserAgentGateStatus.COMPLETED
-            else BrowserAgentGateStatus.ACTION_EXECUTED,
-            entry.task, action, result = result
-        )
     }
 
     private fun gate(
-        status: BrowserAgentGateStatus,
-        task: BrowserAgentTask?,
-        action: BrowserAgentAction? = null,
-        token: String? = null,
-        result: BrowserAgentActionResult? = null,
-        message: String? = null
+        status: BrowserAgentGateStatus, task: BrowserAgentTask?, action: BrowserAgentAction? = null,
+        token: String? = null, result: BrowserAgentActionResult? = null, message: String? = null
     ) = BrowserAgentStepGate(status, task, action, token, result, message)
 
-    private fun missingTask() = gate(
-        BrowserAgentGateStatus.FAILED, null, message = "The requested task does not exist."
-    )
-
+    private fun missingTask() = gate(BrowserAgentGateStatus.FAILED, null, message = "The requested task does not exist.")
     private companion object { const val MAX_INSTRUCTION_LENGTH = 4_000 }
 }

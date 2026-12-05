@@ -3,7 +3,7 @@ package com.nova.browser.ai
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Strict parser for model-generated plans. Unknown actions and oversized plans fail closed. */
+/** Strict parser for model-generated plans. Unknown actions and malformed values fail closed. */
 internal object BrowserAgentPlanParser {
     const val MAX_STEPS = 12
     private const val MAX_ARGUMENTS = 12
@@ -12,16 +12,11 @@ internal object BrowserAgentPlanParser {
     private const val MAX_DESCRIPTION_LENGTH = 240
 
     fun parse(raw: String): BrowserAgentPlan {
-        val jsonText = raw.trim()
-            .removePrefix("\u0060\u0060\u0060json")
-            .removePrefix("\u0060\u0060\u0060")
-            .removeSuffix("\u0060\u0060\u0060")
-            .trim()
+        val jsonText = raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
         require(jsonText.isNotEmpty()) { "The AI planner returned an empty plan." }
         val root = JSONObject(jsonText)
         val summary = root.optString("summary", "").trim().take(300)
         require(summary.isNotEmpty()) { "The AI planner did not provide a task summary." }
-
         val clarification = root.optString("clarification", "").trim().take(500).takeIf { it.isNotEmpty() }
         val rawSteps = root.optJSONArray("steps") ?: JSONArray()
         require(rawSteps.length() <= MAX_STEPS) { "The plan contains too many actions." }
@@ -35,7 +30,10 @@ internal object BrowserAgentPlanParser {
             val description = item.optString("description", "").trim().take(MAX_DESCRIPTION_LENGTH)
             require(description.isNotEmpty()) { "Every plan action needs a description." }
 
-            val rawArguments = item.optJSONObject("arguments") ?: JSONObject()
+            val rawArguments = if (item.has("arguments")) {
+                item.opt("arguments") as? JSONObject
+                    ?: throw IllegalArgumentException("Plan arguments must be an object.")
+            } else JSONObject()
             require(rawArguments.length() <= MAX_ARGUMENTS) { "A plan action contains too many arguments." }
             val arguments = linkedMapOf<String, String>()
             val keys = rawArguments.keys()
@@ -52,7 +50,6 @@ internal object BrowserAgentPlanParser {
             }
             BrowserAgentAction(type = actionType, description = description, arguments = arguments)
         }
-
         require(steps.isNotEmpty() || clarification != null) {
             "The AI planner returned no actions and no clarification request."
         }
