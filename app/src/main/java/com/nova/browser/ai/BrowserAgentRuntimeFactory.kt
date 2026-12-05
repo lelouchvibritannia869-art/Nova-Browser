@@ -1,13 +1,13 @@
 package com.nova.browser.ai
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import com.nova.browser.engine.BrowserEngine
 import com.nova.browser.engine.TabMode
+import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * A task-scoped facade for one tab and one live engine instance.
- * It exposes no scheduler and starts work only when startUserTask is called by the app.
- */
+/** Task-scoped facade for one tab and one live engine instance; it exposes no scheduler. */
 class BrowserAgentRuntime internal constructor(
     private val tabId: String,
     private val mode: TabMode,
@@ -15,10 +15,11 @@ class BrowserAgentRuntime internal constructor(
     private val isCurrentTarget: () -> Boolean,
     val coordinator: BrowserAgentTaskCoordinator
 ) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     fun currentContext(): BrowserAgentContext {
         val current = runCatching(isCurrentTarget).getOrDefault(false)
-        return BrowserAgentContext(mode, isActiveTab = current, isSameEngine = current,
-            tabId = tabId, engineIdentity = engine)
+        return BrowserAgentContext(mode, current, current, tabId, engine)
     }
 
     /** Call only when the explicit user request needs the current page as reference data. */
@@ -27,10 +28,20 @@ class BrowserAgentRuntime internal constructor(
             callback(null)
             return
         }
-        engine.extractPageText { text ->
-            val stillCurrent = runCatching(isCurrentTarget).getOrDefault(false)
-            callback(if (stillCurrent) text?.take(MAX_PAGE_CONTEXT_LENGTH) else null)
+        val completed = AtomicBoolean(false)
+        val posted = mainHandler.post {
+            if (!runCatching(isCurrentTarget).getOrDefault(false)) {
+                if (completed.compareAndSet(false, true)) callback(null)
+            } else {
+                engine.extractPageText { text ->
+                    if (completed.compareAndSet(false, true)) {
+                        val stillCurrent = runCatching(isCurrentTarget).getOrDefault(false)
+                        callback(if (stillCurrent) text?.take(MAX_PAGE_CONTEXT_LENGTH) else null)
+                    }
+                }
+            }
         }
+        if (!posted && completed.compareAndSet(false, true)) callback(null)
     }
 
     /** Must be called from a worker thread because provider planning is synchronous. */
