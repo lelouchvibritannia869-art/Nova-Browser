@@ -80,7 +80,7 @@ function runAgentAction(message) {
       if (!el || !visible(el)) { respond(false, "The requested input is not visible."); return; }
       const tag = el.tagName.toLowerCase();
       const type = String(el.type || "").toLowerCase();
-      const sensitive = /password|token|secret|cvv|cvc|card.?number|credit.?card|otp|authenticator/i
+      const sensitive = /password|token|secret|cvv|cvc|cc-(?:number|csc|exp|name|type)|card.?number|credit.?card|one-time-code|verification|auth.?code|security.?code|passcode|pin.?code|mfa|2fa|otp|authenticator/i
         .test([el.name, el.id, el.autocomplete].join(" "));
       if (sensitive || ["password","hidden","file","checkbox","radio","submit","button","reset","image"].includes(type)) {
         respond(false, "Nova will not type into password, verification, or payment fields.");

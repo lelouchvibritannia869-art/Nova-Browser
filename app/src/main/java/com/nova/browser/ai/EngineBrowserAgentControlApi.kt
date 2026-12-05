@@ -42,7 +42,7 @@ class EngineBrowserAgentControlApi(
             BrowserAgentActionType.NAVIGATE -> {
                 val url = action.arguments["url"].orEmpty()
                 if (!isSafeHttpUrl(url)) failed("Navigation is limited to valid HTTP(S) addresses.")
-                else dispatchMain(cancellation) { engine.loadUrl(url); succeeded("Opened the requested address.") }
+                else dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) { engine.loadUrl(url); succeeded("Opened the requested address.") }
             }
             BrowserAgentActionType.SEARCH_WEB -> {
                 val query = action.arguments["query"].orEmpty().trim()
@@ -50,20 +50,20 @@ class EngineBrowserAgentControlApi(
                 else {
                     val url = runCatching { searchUrlForQuery(query) }.getOrNull()
                     if (url == null || !isSafeHttpUrl(url)) failed("The selected search provider is unavailable.")
-                    else dispatchMain(cancellation) { engine.loadUrl(url); succeeded("Opened search results.") }
+                    else dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) { engine.loadUrl(url); succeeded("Opened search results.") }
                 }
             }
             BrowserAgentActionType.GO_BACK ->
-                dispatchMain(cancellation) { engine.goBack(); succeeded("Went back one page.") }
+                dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) { engine.goBack(); succeeded("Went back one page.") }
             BrowserAgentActionType.GO_FORWARD ->
-                dispatchMain(cancellation) { engine.goForward(); succeeded("Went forward one page.") }
+                dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) { engine.goForward(); succeeded("Went forward one page.") }
             BrowserAgentActionType.RELOAD ->
-                dispatchMain(cancellation) { engine.reload(); succeeded("Reloaded the current page.") }
-            BrowserAgentActionType.EXTRACT_PAGE_TEXT -> readPageText(engine, cancellation)
+                dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) { engine.reload(); succeeded("Reloaded the current page.") }
+            BrowserAgentActionType.EXTRACT_PAGE_TEXT -> readPageText(target, context, cancellation)
             BrowserAgentActionType.CLICK,
             BrowserAgentActionType.TYPE_TEXT,
             BrowserAgentActionType.SCROLL,
-            BrowserAgentActionType.SUBMIT_FORM -> performPageAction(engine, action, cancellation)
+            BrowserAgentActionType.SUBMIT_FORM -> performPageAction(target, action, context, cancellation)
             BrowserAgentActionType.OPEN_TAB,
             BrowserAgentActionType.CLOSE_TAB,
             BrowserAgentActionType.SELECT_TAB,
@@ -75,10 +75,12 @@ class EngineBrowserAgentControlApi(
     }
 
     private fun performPageAction(
-        engine: BrowserEngine,
+        target: BrowserAgentBrowserTarget,
         action: BrowserAgentAction,
+        context: BrowserAgentContext,
         cancellation: BrowserAgentCancellationSignal
     ): BrowserAgentActionResult {
+        val engine = target.engine
         val pageAction = when (action.type) {
             BrowserAgentActionType.CLICK -> BrowserPageAction(
                 BrowserPageActionType.CLICK,
@@ -112,6 +114,10 @@ class EngineBrowserAgentControlApi(
                 completed.set(true)
                 result.set(BrowserPageActionResult(false, "The task was cancelled."))
                 latch.countDown()
+            } else if (!isTargetCurrent(target, context)) {
+                completed.set(true)
+                result.set(BrowserPageActionResult(false, "The active tab changed before the action could run."))
+                latch.countDown()
             } else {
                 val cancel = engine.performPageAction(pageAction) { value ->
                     if (completed.compareAndSet(false, true)) {
@@ -142,20 +148,22 @@ class EngineBrowserAgentControlApi(
     }
 
     private fun readPageText(
-        engine: BrowserEngine,
+        target: BrowserAgentBrowserTarget,
+        context: BrowserAgentContext,
         cancellation: BrowserAgentCancellationSignal
     ): BrowserAgentActionResult {
+        val engine = target.engine
         val completed = AtomicBoolean(false)
         val pageText = AtomicReference<String?>(null)
         val latch = CountDownLatch(1)
         val posted = mainHandler.post {
-            if (cancellation.isCancelled()) {
+            if (cancellation.isCancelled() || !isTargetCurrent(target, context)) {
                 completed.set(true)
                 latch.countDown()
             } else {
                 engine.extractPageText { value ->
                     if (completed.compareAndSet(false, true)) {
-                        pageText.set(value?.take(MAX_PAGE_TEXT_LENGTH))
+                        pageText.set(if (isTargetCurrent(target, context)) value?.take(MAX_PAGE_TEXT_LENGTH) else null)
                         latch.countDown()
                     }
                 }
@@ -177,6 +185,7 @@ class EngineBrowserAgentControlApi(
 
     private fun dispatchMain(
         cancellation: BrowserAgentCancellationSignal,
+        verifyTarget: () -> Boolean = { true },
         action: () -> BrowserAgentActionResult
     ): BrowserAgentActionResult {
         val result = AtomicReference<BrowserAgentActionResult?>(null)
@@ -184,8 +193,11 @@ class EngineBrowserAgentControlApi(
         val latch = CountDownLatch(1)
         val posted = mainHandler.post {
             result.set(
-                if (cancellation.isCancelled() || abandoned.get()) cancelled()
-                else runCatching(action).getOrElse { failed("The browser action failed safely.") }
+                when {
+                    cancellation.isCancelled() || abandoned.get() -> cancelled()
+                    !runCatching(verifyTarget).getOrDefault(false) -> failed("The active tab changed before the action could run.")
+                    else -> runCatching(action).getOrElse { failed("The browser action failed safely.") }
+                }
             )
             latch.countDown()
         }
@@ -218,6 +230,12 @@ class EngineBrowserAgentControlApi(
                     TimeUnit.MILLISECONDS)
             ) return true
         }
+    }
+
+    private fun isTargetCurrent(expected: BrowserAgentBrowserTarget, context: BrowserAgentContext): Boolean {
+        if (!context.isActiveTab || !context.isSameEngine) return false
+        val latest = runCatching { targets.resolve(context) }.getOrNull() ?: return false
+        return latest.tabId == expected.tabId && latest.mode == expected.mode && latest.engine === expected.engine
     }
 
     private fun isSafeHttpUrl(value: String): Boolean = runCatching {
