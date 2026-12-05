@@ -82,11 +82,11 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate --spec platforms/ios/project.yml
       - name: Run iOS resolver unit tests on Apple Silicon compatibility target
-        run: xcodebuild test -project platforms/ios/Nova.xcodeproj -scheme Nova -destination 'platform=macOS,variant=Designed for [iPad,iPhone]' -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO
+        run: xcodebuild test -project platforms/ios/Nova.xcodeproj -scheme Nova -destination 'platform=iOS Simulator,name=iPhone 16' -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO
       - name: Build iOS simulator package
         run: xcodebuild build -project platforms/ios/Nova.xcodeproj -scheme Nova -sdk iphonesimulator -configuration Release -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO
       - name: Package iOS simulator app
-        run: ditto -c -k -r --sequesterRsrc --keepParent build-ios/Build/Products/Release-iphonesimulator/Nova.app nova-ios-simulator.zip
+        run: ditto -c -k --sequesterRsrc --keepParent build-ios/Build/Products/Release-iphonesimulator/Nova.app nova-ios-simulator.zip
       - uses: actions/upload-artifact@v4
         with:
           name: nova-ios-simulator
