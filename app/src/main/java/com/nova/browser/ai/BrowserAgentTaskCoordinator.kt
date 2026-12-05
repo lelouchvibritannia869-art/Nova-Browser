@@ -20,14 +20,16 @@ class BrowserAgentTaskCoordinator(
         val boundEngineIdentity: Any,
         val cancellationFlag: AtomicBoolean = AtomicBoolean(false),
         var pendingApprovalToken: String? = null,
-        var actionInProgress: Boolean = false
+        var pendingApprovalDocumentGeneration: Long? = null,
+        @Volatile var actionInProgress: Boolean = false
     )
     private val tasks = ConcurrentHashMap<String, Entry>()
 
     fun startUserTask(
         userInstruction: String,
         planningContext: BrowserAgentContext,
-        untrustedPageContext: String? = null
+        untrustedPageContext: String? = null,
+        cancellation: AiRequestCancellation = AiRequestCancellation()
     ): BrowserAgentTask {
         val instruction = userInstruction.trim()
         require(instruction.isNotEmpty() && instruction.length <= MAX_INSTRUCTION_LENGTH) {
@@ -40,7 +42,9 @@ class BrowserAgentTaskCoordinator(
         require(untrustedPageContext == null || untrustedPageContext.length <= MAX_PAGE_CONTEXT_LENGTH) {
             "Page context must not exceed $MAX_PAGE_CONTEXT_LENGTH characters."
         }
-        val plan = planner.plan(instruction, planningContext, untrustedPageContext)
+        cancellation.throwIfCancelled()
+        val plan = planner.plan(instruction, planningContext, untrustedPageContext, cancellation)
+        cancellation.throwIfCancelled()
         val frozenSteps = Collections.unmodifiableList(plan.steps.map { action ->
             action.copy(arguments = Collections.unmodifiableMap(LinkedHashMap(action.arguments)))
         })
@@ -75,8 +79,17 @@ class BrowserAgentTaskCoordinator(
             if (!matchesBoundTarget(entry, context)) return failTargetChanged(entry)
             if (entry.cancellationFlag.get()) {
                 entry.pendingApprovalToken = null
+                entry.pendingApprovalDocumentGeneration = null
                 entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
                 return gate(BrowserAgentGateStatus.CANCELLED, entry.task)
+            }
+            if (entry.task.status == BrowserAgentTaskStatus.AWAITING_CONFIRMATION) {
+                if (entry.pendingApprovalDocumentGeneration == context.documentGeneration) {
+                    return gate(BrowserAgentGateStatus.NEEDS_CONFIRMATION, entry.task, entry.task.currentAction, entry.pendingApprovalToken)
+                }
+                entry.pendingApprovalToken = null
+                entry.pendingApprovalDocumentGeneration = null
+                entry.task = entry.task.copy(status = BrowserAgentTaskStatus.READY)
             }
             val task = entry.task
             when (task.status) {
@@ -97,6 +110,7 @@ class BrowserAgentTaskCoordinator(
                 BrowserAgentPermissionDecision.REQUIRE_CONFIRMATION -> {
                     val token = UUID.randomUUID().toString()
                     entry.pendingApprovalToken = token
+                    entry.pendingApprovalDocumentGeneration = context.documentGeneration
                     entry.task = task.copy(status = BrowserAgentTaskStatus.AWAITING_CONFIRMATION)
                     return gate(BrowserAgentGateStatus.NEEDS_CONFIRMATION, entry.task, action, token)
                 }
@@ -126,7 +140,14 @@ class BrowserAgentTaskCoordinator(
                 return gate(BrowserAgentGateStatus.INVALID_APPROVAL, entry.task,
                     message = "This approval is invalid, expired, or already used.")
             }
+            if (entry.pendingApprovalDocumentGeneration != context.documentGeneration) {
+                entry.pendingApprovalToken = null
+                entry.pendingApprovalDocumentGeneration = null
+                entry.task = entry.task.copy(status = BrowserAgentTaskStatus.READY)
+                return prepareNextStep(taskId, context)
+            }
             entry.pendingApprovalToken = null
+            entry.pendingApprovalDocumentGeneration = null
             val action = entry.task.currentAction
                 ?: return gate(BrowserAgentGateStatus.FAILED, entry.task, message = "The action no longer exists.")
             if (permissionPolicy.decide(action, context, NormalBrowserAgentPermission.BALANCED) ==
@@ -147,6 +168,7 @@ class BrowserAgentTaskCoordinator(
             }
             entry.cancellationFlag.set(true)
             entry.pendingApprovalToken = null
+            entry.pendingApprovalDocumentGeneration = null
             entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
             return gate(BrowserAgentGateStatus.CANCELLED, entry.task, entry.task.currentAction)
         }
@@ -154,11 +176,13 @@ class BrowserAgentTaskCoordinator(
 
     fun cancelTask(taskId: String): BrowserAgentTask? {
         val entry = tasks[taskId] ?: return null
-        if (entry.task.status == BrowserAgentTaskStatus.COMPLETED) return entry.task
         entry.cancellationFlag.set(true)
+        if (entry.actionInProgress) return entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
         synchronized(entry) {
             if (entry.task.status == BrowserAgentTaskStatus.COMPLETED) return entry.task
             entry.pendingApprovalToken = null
+            entry.pendingApprovalDocumentGeneration = null
+            if (entry.actionInProgress) return entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
             entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
             return entry.task
         }
@@ -172,6 +196,7 @@ class BrowserAgentTaskCoordinator(
 
     private fun failTargetChanged(entry: Entry, action: BrowserAgentAction? = entry.task.currentAction): BrowserAgentStepGate {
         entry.pendingApprovalToken = null
+        entry.pendingApprovalDocumentGeneration = null
         entry.task = entry.task.copy(
             status = BrowserAgentTaskStatus.FAILED,
             failureMessage = "The active tab, browsing mode, or engine instance changed. The task was stopped."
@@ -192,9 +217,14 @@ class BrowserAgentTaskCoordinator(
         try {
             val signal = BrowserAgentCancellationSignal(entry.cancellationFlag)
             val result = runCatching { controlApi.execute(action, context, signal) }
-                .getOrElse { BrowserAgentActionResult(false, "The browser action failed safely.") }
+                .getOrElse { BrowserAgentActionResult(
+                    false,
+                    "The browser action raised an error after dispatch may have started. It may have taken effect. Check the page before retrying.",
+                    mapOf("outcome" to "unknown")
+                ) }
             if (entry.cancellationFlag.get()) {
                 entry.pendingApprovalToken = null
+                entry.pendingApprovalDocumentGeneration = null
                 entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
                 return gate(BrowserAgentGateStatus.CANCELLED, entry.task, action, result = result)
             }

@@ -15,7 +15,9 @@ class IsolatedGeckoAgentEngineAdapter(
     private val ownerId: String,
     private val mode: TabMode,
     private val currentUrl: () -> String,
-    private val isSessionAvailable: () -> Boolean
+    private val isSessionAvailable: () -> Boolean,
+    private val isNavigationAllowed: (String) -> Boolean = { true },
+    private val documentGenerationProvider: () -> Long = { 0L }
 ) : BrowserEngine {
     init {
         require(mode == TabMode.PRIVATE || mode == TabMode.GUEST) {
@@ -24,6 +26,7 @@ class IsolatedGeckoAgentEngineAdapter(
     }
 
     override val type: EngineType = EngineType.GECKO
+    override val documentGeneration: Long get() = runCatching(documentGenerationProvider).getOrDefault(0L)
     override var onPageStarted: ((String) -> Unit)? = null
     override var onPageError: ((String?) -> Unit)? = null
     override var onTitleChanged: ((String) -> Unit)? = null
@@ -32,6 +35,9 @@ class IsolatedGeckoAgentEngineAdapter(
     override fun loadUrl(url: String) {
         check(isSessionAvailable()) { "The isolated Gecko session or its protected route is unavailable." }
         check(isSafeHttpUrl(url)) { "Isolated agent navigation is limited to valid HTTP(S) addresses." }
+        check(runCatching { isNavigationAllowed(url) }.getOrDefault(false)) {
+            "This destination is blocked by the current isolated network route."
+        }
         session.loadUri(url)
     }
 
@@ -63,11 +69,23 @@ class IsolatedGeckoAgentEngineAdapter(
         )
     }
 
+    override fun extractAgentPageContext(callback: (String?) -> Unit) {
+        val url = currentUrl()
+        val requestedGeneration = documentGeneration
+        if (!isSessionAvailable() || !isSafeHttpUrl(url)) { callback(null); return }
+        GeckoPageReaderBridge.requestAgentPageContext(
+            runtime, session, url, ownerId,
+            isStillCurrent = { isSessionAvailable() && currentUrl() == url && documentGeneration == requestedGeneration },
+            callback = callback
+        )
+    }
+
     override fun performPageAction(
         action: BrowserPageAction,
         callback: (BrowserPageActionResult) -> Unit
     ): () -> Unit {
-        val validation = BrowserPageActionValidator.validate(action)
+        val normalizedAction = action.normalized()
+        val validation = BrowserPageActionValidator.validate(normalizedAction)
         if (validation != null) {
             callback(BrowserPageActionResult(false, validation))
             return {}
@@ -80,7 +98,7 @@ class IsolatedGeckoAgentEngineAdapter(
         return GeckoPageReaderBridge.requestAgentAction(
             runtime, session, url, ownerId,
             isStillCurrent = { isSessionAvailable() && currentUrl() == url },
-            action = action
+            action = normalizedAction
         ) { raw -> callback(BrowserPageActionScripts.parseResult(raw)) }
     }
 

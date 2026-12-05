@@ -28,6 +28,8 @@ object EngineSelectionPolicy {
 interface BrowserEngine {
     val view: View
     val type: EngineType
+    /** Increments for each newly loaded document, including reloads of the same URL. */
+    val documentGeneration: Long get() = 0L
     var onPageStarted: ((String) -> Unit)?
     var onPageError: ((String?) -> Unit)?
     var onTitleChanged: ((String) -> Unit)?
@@ -40,6 +42,8 @@ interface BrowserEngine {
     fun reload()
     /** Returns visible page text only after an explicit user request. */
     fun extractPageText(callback: (String?) -> Unit) { callback(null) }
+    /** Agent-only page context may include safe field labels; normal summaries must not receive that metadata. */
+    fun extractAgentPageContext(callback: (String?) -> Unit) { extractPageText(callback) }
     /** Runs a fixed native allow-list action in the current HTTP(S) document. */
     fun performPageAction(action: BrowserPageAction, callback: (BrowserPageActionResult) -> Unit): () -> Unit {
         callback(BrowserPageActionResult(false, "Page actions are not available in this engine."))

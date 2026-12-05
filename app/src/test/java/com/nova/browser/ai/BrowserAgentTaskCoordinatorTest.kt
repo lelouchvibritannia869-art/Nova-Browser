@@ -194,6 +194,81 @@ class BrowserAgentTaskCoordinatorTest {
         assertEquals("https://example.com", task.steps.single().arguments["url"])
     }
 
+
+
+
+    @Test fun approvalTokenIsInvalidatedWhenTheDocumentChangesAtTheSameTab() {
+        val api = RecordingControlApi()
+        val coordinator = coordinator(api, oneStepPlan())
+        val originalContext = context(TabMode.PRIVATE).copy(documentGeneration = 10L)
+        val task = coordinator.startUserTask("Scroll", originalContext)
+        val firstGate = coordinator.prepareNextStep(task.id, originalContext)
+        val firstToken = firstGate.confirmationToken!!
+
+        val refreshedContext = originalContext.copy(documentGeneration = 11L)
+        val refreshedGate = coordinator.approveAndExecute(task.id, firstToken, refreshedContext)
+        assertEquals(BrowserAgentGateStatus.NEEDS_CONFIRMATION, refreshedGate.status)
+        assertNotEquals(firstToken, refreshedGate.confirmationToken)
+        assertTrue(api.executed.isEmpty())
+
+        val completed = coordinator.approveAndExecute(task.id, refreshedGate.confirmationToken!!, refreshedContext)
+        assertEquals(BrowserAgentGateStatus.COMPLETED, completed.status)
+        assertEquals(1, api.executed.size)
+    }
+
+    @Test fun cancellationDoesNotWaitForAnInFlightEngineAction() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val api = object : BrowserAgentControlApi {
+            override fun execute(action: BrowserAgentAction, context: BrowserAgentContext,
+                cancellation: BrowserAgentCancellationSignal): BrowserAgentActionResult {
+                entered.countDown()
+                release.await(2, TimeUnit.SECONDS)
+                return BrowserAgentActionResult(true, "Action returned")
+            }
+        }
+        val coordinator = coordinator(api, oneStepPlan())
+        val task = coordinator.startUserTask("Scroll", context(TabMode.NORMAL))
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val running = pool.submit<BrowserAgentStepGate> {
+                coordinator.prepareNextStep(task.id, context(TabMode.NORMAL))
+            }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            val startedAt = System.nanoTime()
+            coordinator.cancelTask(task.id)
+            val cancelMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+            assertTrue("Cancellation should not wait for the browser callback", cancelMillis < 500L)
+            release.countDown()
+            val result = running.get(2, TimeUnit.SECONDS)
+            assertEquals(BrowserAgentGateStatus.CANCELLED, result.status)
+            assertEquals(BrowserAgentTaskStatus.CANCELLED, coordinator.getTask(task.id)?.status)
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun cancelledPlanningDoesNotCallThePlanner() {
+        var plannerCalled = false
+        val planner = object : BrowserAgentPlanner {
+            override fun plan(userInstruction: String, context: BrowserAgentContext): BrowserAgentPlan {
+                plannerCalled = true
+                return oneStepPlan()
+            }
+        }
+        val coordinator = BrowserAgentTaskCoordinator(planner, RecordingControlApi())
+        val cancellation = AiRequestCancellation().apply { cancel() }
+        var cancelled = false
+        try {
+            coordinator.startUserTask("Scroll", context(TabMode.NORMAL), cancellation = cancellation)
+        } catch (_: Exception) {
+            cancelled = true
+        }
+        assertTrue(cancelled)
+        assertTrue(!plannerCalled)
+    }
+
     private fun coordinator(api: BrowserAgentControlApi, plan: BrowserAgentPlan = BrowserAgentPlan(
         "Two-step task",
         listOf(

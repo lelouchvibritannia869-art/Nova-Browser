@@ -25,7 +25,8 @@ data class BrowserAgentContext(
     val isActiveTab: Boolean,
     val isSameEngine: Boolean,
     val tabId: String? = null,
-    val engineIdentity: Any? = null
+    val engineIdentity: Any? = null,
+    val documentGeneration: Long = 0L
 )
 class BrowserAgentCancellationSignal internal constructor(private val cancelled: AtomicBoolean) {
     fun isCancelled(): Boolean = cancelled.get()

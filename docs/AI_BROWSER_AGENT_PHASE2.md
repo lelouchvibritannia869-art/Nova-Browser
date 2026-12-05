@@ -45,3 +45,12 @@ Downloads, tab creation/closing/switching, browser settings, bookmarks, backgrou
 ## Verification
 
 Unit tests cover strict plan parsing, bounded action arguments, task cancellation, concurrent approval redemption, one-use confirmations and exact tab/engine identity binding. Android CI and CodeQL are required gates; physical-device interaction testing remains a separate release-validation step.
+
+
+## Invocation, approval and cancellation safeguards
+
+- Browser control starts only when the user explicitly prefixes a request with `/agent` or `browser:`. Ordinary assistant questions such as “read this paragraph” or “find the derivative” remain normal AI chat.
+- Each approval dialog shows the current page address and the exact action type, target, selector, search query, or text to be entered. Approval is single-use and is bound to the current document generation; a reload or navigation invalidates an open approval and requires a new one.
+- A `CLICK` action cannot activate native submit controls. Form submission is a separate `SUBMIT_FORM` action with its own confirmation.
+- Cancelling during planning disconnects the provider request. If cancellation or a timeout happens after an action was dispatched but before its result is confirmed, Nova reports that the outcome may be unknown and tells the user to check the page before retrying.
+- Safe editable-field labels are available only to explicit agent page-context requests. Ordinary page summaries do not receive that additional form metadata, and editable field values are excluded from page context.

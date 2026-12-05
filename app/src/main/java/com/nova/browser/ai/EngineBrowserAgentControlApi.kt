@@ -12,6 +12,7 @@ import java.net.URI
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 data class BrowserAgentBrowserTarget(val tabId: String, val mode: TabMode, val engine: BrowserEngine)
@@ -23,7 +24,8 @@ fun interface BrowserAgentBrowserTargetProvider {
 class EngineBrowserAgentControlApi(
     private val targets: BrowserAgentBrowserTargetProvider,
     private val searchUrlForQuery: (String) -> String? = { null },
-    private val mainHandler: Handler = Handler(Looper.getMainLooper())
+    private val mainHandler: Handler = Handler(Looper.getMainLooper()),
+    private val isNavigationAllowed: (String) -> Boolean = { true }
 ) : BrowserAgentControlApi {
     override fun execute(
         action: BrowserAgentAction,
@@ -42,7 +44,10 @@ class EngineBrowserAgentControlApi(
             BrowserAgentActionType.NAVIGATE -> {
                 val url = action.arguments["url"].orEmpty()
                 if (!isSafeHttpUrl(url)) failed("Navigation is limited to valid HTTP(S) addresses.")
-                else dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) { engine.loadUrl(url); succeeded("Opened the requested address.") }
+                else dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) {
+                    if (!runCatching { isNavigationAllowed(url) }.getOrDefault(false)) failed("This destination is blocked by the current browser network route.")
+                    else { engine.loadUrl(url); succeeded("Opened the requested address.") }
+                }
             }
             BrowserAgentActionType.SEARCH_WEB -> {
                 val query = action.arguments["query"].orEmpty().trim()
@@ -50,7 +55,10 @@ class EngineBrowserAgentControlApi(
                 else {
                     val url = runCatching { searchUrlForQuery(query) }.getOrNull()
                     if (url == null || !isSafeHttpUrl(url)) failed("The selected search provider is unavailable.")
-                    else dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) { engine.loadUrl(url); succeeded("Opened search results.") }
+                    else dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) {
+                        if (!runCatching { isNavigationAllowed(url) }.getOrDefault(false)) failed("This search destination is blocked by the current browser network route.")
+                        else { engine.loadUrl(url); succeeded("Opened search results.") }
+                    }
                 }
             }
             BrowserAgentActionType.GO_BACK ->
@@ -104,48 +112,81 @@ class EngineBrowserAgentControlApi(
             )
             else -> return failed("This page action is not supported.")
         }
-        BrowserPageActionValidator.validate(pageAction)?.let { return failed(it) }
+        val normalizedAction = pageAction.normalized()
+        BrowserPageActionValidator.validate(normalizedAction)?.let { return failed(it) }
 
-        val completed = AtomicBoolean(false)
+        val state = AtomicInteger(DISPATCH_PENDING)
+        val dispatchStarted = AtomicBoolean(false)
         val result = AtomicReference<BrowserPageActionResult?>(null)
+        val cancelOperation = AtomicReference<(() -> Unit)?>(null)
         val latch = CountDownLatch(1)
-        val cancelOperation = AtomicReference<() -> Unit>({})
+        fun completeFromClaimed(value: BrowserPageActionResult) {
+            if (state.compareAndSet(DISPATCH_CLAIMED, DISPATCH_COMPLETED)) {
+                result.set(value)
+                latch.countDown()
+            }
+        }
+        fun abandon() {
+            while (true) {
+                val current = state.get()
+                if (current == DISPATCH_COMPLETED || current == DISPATCH_ABANDONED) return
+                if (state.compareAndSet(current, DISPATCH_ABANDONED)) {
+                    cancelOperation.get()?.let { runCatching(it) }
+                    return
+                }
+            }
+        }
         val posted = mainHandler.post {
+            if (!state.compareAndSet(DISPATCH_PENDING, DISPATCH_CLAIMED)) return@post
             if (cancellation.isCancelled()) {
-                completed.set(true)
-                result.set(BrowserPageActionResult(false, "The task was cancelled."))
-                latch.countDown()
-            } else if (!isTargetCurrent(target, context)) {
-                completed.set(true)
-                result.set(BrowserPageActionResult(false, "The active tab changed before the action could run."))
-                latch.countDown()
-            } else {
-                val cancel = engine.performPageAction(pageAction) { value ->
-                    if (completed.compareAndSet(false, true)) {
+                completeFromClaimed(BrowserPageActionResult(false, "The task was cancelled."))
+                return@post
+            }
+            if (!isTargetCurrent(target, context)) {
+                completeFromClaimed(BrowserPageActionResult(false, "The active tab changed before the action could run."))
+                return@post
+            }
+            // The worker may abandon a queued request while target validation is running.
+            if (!state.compareAndSet(DISPATCH_CLAIMED, DISPATCH_STARTED)) return@post
+            dispatchStarted.set(true)
+            val cancel = runCatching {
+                engine.performPageAction(normalizedAction) { value ->
+                    if (state.compareAndSet(DISPATCH_STARTED, DISPATCH_COMPLETED)) {
                         result.set(value)
                         latch.countDown()
                     }
                 }
-                cancelOperation.set(cancel)
-                if (cancellation.isCancelled() && completed.compareAndSet(false, true)) {
-                    cancelOperation.get().invoke()
-                    result.set(BrowserPageActionResult(false, "The task was cancelled."))
+            }.getOrElse {
+                if (state.compareAndSet(DISPATCH_STARTED, DISPATCH_COMPLETED)) {
+                    result.set(BrowserPageActionResult(
+                        false,
+                        "The page action raised an error after dispatch began. It may have taken effect. Check the page before retrying.",
+                        mapOf("outcome" to "unknown")
+                    ))
                     latch.countDown()
                 }
+                return@post
             }
+            cancelOperation.set(cancel)
+            if (state.get() == DISPATCH_ABANDONED) runCatching(cancel)
         }
         if (!posted) return failed("The browser engine is not accepting page actions.")
-        val received = await(latch, cancellation, PAGE_ACTION_TIMEOUT_MS) {
-            if (completed.compareAndSet(false, true)) cancelOperation.get().invoke()
-        }
+        val received = await(latch, cancellation, PAGE_ACTION_TIMEOUT_MS, ::abandon)
         if (!received) {
-            if (completed.compareAndSet(false, true)) cancelOperation.get().invoke()
-            return if (cancellation.isCancelled()) cancelled()
-            else failed("The page action timed out. Nova did not retry it.")
+            abandon()
+            return if (dispatchStarted.get()) BrowserAgentActionResult(
+                false,
+                "The page action was dispatched, but Nova did not receive confirmation. It may have taken effect. Check the page before retrying.",
+                mapOf("outcome" to "unknown")
+            ) else if (cancellation.isCancelled()) cancelled() else notStarted(
+                "The page action was abandoned before dispatch and was not run."
+            )
         }
-        val value = result.get() ?: return failed("The browser engine returned no page-action result.")
-        return if (value.succeeded) BrowserAgentActionResult(true, value.message, value.details)
-        else failed(value.message)
+        val value = result.get() ?: return if (dispatchStarted.get()) BrowserAgentActionResult(
+            false, "The page action may have taken effect, but the browser returned no confirmation. Check the page before retrying.",
+            mapOf("outcome" to "unknown")
+        ) else failed("The browser engine returned no page-action result.")
+        return BrowserAgentActionResult(value.succeeded, value.message, value.details)
     }
 
     private fun readPageText(
@@ -154,27 +195,32 @@ class EngineBrowserAgentControlApi(
         cancellation: BrowserAgentCancellationSignal
     ): BrowserAgentActionResult {
         val engine = target.engine
-        val completed = AtomicBoolean(false)
+        val state = AtomicInteger(DISPATCH_PENDING)
         val pageText = AtomicReference<String?>(null)
         val latch = CountDownLatch(1)
         val posted = mainHandler.post {
+            if (!state.compareAndSet(DISPATCH_PENDING, DISPATCH_CLAIMED)) return@post
             if (cancellation.isCancelled() || !isTargetCurrent(target, context)) {
-                completed.set(true)
-                latch.countDown()
-            } else {
-                engine.extractPageText { value ->
-                    if (completed.compareAndSet(false, true)) {
-                        pageText.set(if (isTargetCurrent(target, context)) value?.take(MAX_PAGE_TEXT_LENGTH) else null)
-                        latch.countDown()
-                    }
+                if (state.compareAndSet(DISPATCH_CLAIMED, DISPATCH_COMPLETED)) latch.countDown()
+                return@post
+            }
+            if (!state.compareAndSet(DISPATCH_CLAIMED, DISPATCH_STARTED)) return@post
+            engine.extractPageText { value ->
+                if (state.compareAndSet(DISPATCH_STARTED, DISPATCH_COMPLETED)) {
+                    pageText.set(if (isTargetCurrent(target, context)) value?.take(MAX_PAGE_TEXT_LENGTH) else null)
+                    latch.countDown()
                 }
             }
         }
         if (!posted) return failed("The browser engine could not read this page.")
-        val received = await(latch, cancellation, PAGE_TEXT_TIMEOUT_MS) { completed.set(true) }
+        val received = await(latch, cancellation, PAGE_TEXT_TIMEOUT_MS) {
+            state.compareAndSet(DISPATCH_PENDING, DISPATCH_ABANDONED)
+            state.compareAndSet(DISPATCH_CLAIMED, DISPATCH_ABANDONED)
+            state.compareAndSet(DISPATCH_STARTED, DISPATCH_ABANDONED)
+        }
         if (!received) {
-            completed.set(true)
-            return if (cancellation.isCancelled()) cancelled() else failed("The page text request timed out.")
+            if (cancellation.isCancelled()) return cancelled()
+            return failed("The page text request timed out.")
         }
         val text = pageText.get()?.takeIf { it.isNotBlank() } ?: return failed("No readable page text was available.")
         return BrowserAgentActionResult(
@@ -189,24 +235,50 @@ class EngineBrowserAgentControlApi(
         verifyTarget: () -> Boolean = { true },
         action: () -> BrowserAgentActionResult
     ): BrowserAgentActionResult {
+        val state = AtomicInteger(DISPATCH_PENDING)
+        val actionStarted = AtomicBoolean(false)
         val result = AtomicReference<BrowserAgentActionResult?>(null)
-        val abandoned = AtomicBoolean(false)
         val latch = CountDownLatch(1)
         val posted = mainHandler.post {
-            result.set(
-                when {
-                    cancellation.isCancelled() || abandoned.get() -> cancelled()
-                    !runCatching(verifyTarget).getOrDefault(false) -> failed("The active tab changed before the action could run.")
-                    else -> runCatching(action).getOrElse { failed("The browser action failed safely.") }
+            if (!state.compareAndSet(DISPATCH_PENDING, DISPATCH_CLAIMED)) return@post
+            val preflight = when {
+                cancellation.isCancelled() -> cancelled()
+                !runCatching(verifyTarget).getOrDefault(false) -> failed("The active tab changed before the action could run.")
+                else -> null
+            }
+            if (preflight != null) {
+                if (state.compareAndSet(DISPATCH_CLAIMED, DISPATCH_COMPLETED)) {
+                    result.set(preflight)
+                    latch.countDown()
                 }
-            )
-            latch.countDown()
+                return@post
+            }
+            // A timeout can abandon the request while target validation runs; only the winner starts it.
+            if (!state.compareAndSet(DISPATCH_CLAIMED, DISPATCH_STARTED)) return@post
+            actionStarted.set(true)
+            val value = runCatching(action).getOrElse {
+                BrowserAgentActionResult(
+                    false,
+                    "The browser action raised an error after dispatch began. It may have taken effect. Check the page before retrying.",
+                    mapOf("outcome" to "unknown")
+                )
+            }
+            if (state.compareAndSet(DISPATCH_STARTED, DISPATCH_COMPLETED)) {
+                result.set(value)
+                latch.countDown()
+            }
         }
         if (!posted) return failed("The browser engine is not accepting actions.")
-        if (!await(latch, cancellation, MAIN_ACTION_TIMEOUT_MS) { abandoned.set(true) }) {
-            abandoned.set(true)
-            return if (cancellation.isCancelled()) cancelled() else failed("The browser action timed out.")
+        val received = await(latch, cancellation, MAIN_ACTION_TIMEOUT_MS) {
+            state.compareAndSet(DISPATCH_PENDING, DISPATCH_ABANDONED)
+            state.compareAndSet(DISPATCH_CLAIMED, DISPATCH_ABANDONED)
         }
+        if (!received) return if (actionStarted.get()) BrowserAgentActionResult(
+            false, "The browser action started, but Nova did not receive confirmation. It may have taken effect. Check the page before retrying.",
+            mapOf("outcome" to "unknown")
+        ) else if (cancellation.isCancelled()) cancelled() else notStarted(
+            "The browser action was abandoned before dispatch and was not run."
+        )
         return result.get() ?: failed("The browser action returned no result.")
     }
 
@@ -218,25 +290,35 @@ class EngineBrowserAgentControlApi(
     ): Boolean {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
         while (true) {
+            if (latch.count == 0L) return true
             if (cancellation.isCancelled()) {
                 onCancelOrTimeout()
-                return false
+                return latch.count == 0L
             }
             val remaining = deadline - System.nanoTime()
             if (remaining <= 0L) {
                 onCancelOrTimeout()
-                return false
+                return latch.count == 0L
             }
-            if (latch.await(minOf(50L, TimeUnit.NANOSECONDS.toMillis(remaining).coerceAtLeast(1L)),
-                    TimeUnit.MILLISECONDS)
-            ) return true
+            try {
+                if (latch.await(
+                        minOf(50L, TimeUnit.NANOSECONDS.toMillis(remaining).coerceAtLeast(1L)),
+                        TimeUnit.MILLISECONDS
+                    )
+                ) return true
+            } catch (_: InterruptedException) {
+                onCancelOrTimeout()
+                Thread.currentThread().interrupt()
+                return latch.count == 0L
+            }
         }
     }
 
     private fun isTargetCurrent(expected: BrowserAgentBrowserTarget, context: BrowserAgentContext): Boolean {
         if (!context.isActiveTab || !context.isSameEngine) return false
         val latest = runCatching { targets.resolve(context) }.getOrNull() ?: return false
-        return latest.tabId == expected.tabId && latest.mode == expected.mode && latest.engine === expected.engine
+        return latest.tabId == expected.tabId && latest.mode == expected.mode && latest.engine === expected.engine &&
+            latest.engine.documentGeneration == context.documentGeneration
     }
 
     private fun isSafeHttpUrl(value: String): Boolean = runCatching {
@@ -254,5 +336,10 @@ class EngineBrowserAgentControlApi(
         const val PAGE_TEXT_TIMEOUT_MS = 8_000L
         const val MAIN_ACTION_TIMEOUT_MS = 5_000L
         const val MAX_PAGE_TEXT_LENGTH = 16_000
+        const val DISPATCH_PENDING = 0
+        const val DISPATCH_CLAIMED = 1
+        const val DISPATCH_STARTED = 2
+        const val DISPATCH_COMPLETED = 3
+        const val DISPATCH_ABANDONED = 4
     }
 }

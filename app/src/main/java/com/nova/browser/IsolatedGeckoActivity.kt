@@ -53,6 +53,9 @@ class IsolatedGeckoActivity : ComponentActivity() {
     @Volatile private var closing = false
     @Volatile private var torBindingGeneration = 0L
     private var runtimeStarted = false
+    @Volatile private var loadedPageUrl = ""
+    @Volatile private var loadedPageGeneration = 0L
+    @Volatile private var activityResumed = false
     private val guest get() = mode == TabMode.GUEST
     private val route get() = if (guest) BrowserNetworkRoute.TOR else BrowserNetworkRoute.DIRECT
 
@@ -183,6 +186,8 @@ class IsolatedGeckoActivity : ComponentActivity() {
             createdSession = next
             next.progressDelegate = object : GeckoSession.ProgressDelegate {
                 override fun onPageStart(session: GeckoSession, url: String) {
+                    loadedPageUrl = url
+                    loadedPageGeneration += 1L
                     runOnUiThread { address.setText(url); status.text = if (guest) "Guest · Tor" else "Private · Direct" }
                 }
             }
@@ -284,12 +289,14 @@ class IsolatedGeckoActivity : ComponentActivity() {
         session = activeSession,
         ownerId = pageReaderOwnerId,
         mode = mode,
-        currentUrl = { address.text.toString() },
-        isSessionAvailable = { isAgentSessionAvailable(activeSession) }
+        currentUrl = { loadedPageUrl },
+        isSessionAvailable = { isAgentSessionAvailable(activeSession) },
+        isNavigationAllowed = { url -> !BrowserNetworkRoutingPolicy.blocksLoopbackDestination(route, url) },
+        documentGenerationProvider = { loadedPageGeneration }
     )
 
     private fun isAgentSessionAvailable(expectedSession: GeckoSession): Boolean {
-        if (closing || !runtimeStarted || session !== expectedSession) return false
+        if (closing || !runtimeStarted || !activityResumed || session !== expectedSession) return false
         if (!guest) return true
         return torReady && torBound && torService?.socksPort?.let { it in 1..65535 } == true
     }
@@ -306,7 +313,8 @@ class IsolatedGeckoActivity : ComponentActivity() {
             isCurrentTarget = { agentEngineAdapter === adapter && isAgentSessionAvailable(session ?: return@create false) },
             searchUrlForQuery = { query ->
                 settings.read().searchProvider.template + URLEncoder.encode(query, "UTF-8")
-            }
+            },
+            isNavigationAllowed = { url -> !BrowserNetworkRoutingPolicy.blocksLoopbackDestination(route, url) }
         )
     }
 
@@ -327,8 +335,21 @@ class IsolatedGeckoActivity : ComponentActivity() {
         }
     }
 
-    override fun onPause() { session?.setActive(false); super.onPause() }
-    override fun onResume() { super.onResume(); session?.setActive(true) }
+    override fun onPause() {
+        activityResumed = false
+        agentEngineAdapter = null
+        session?.setActive(false)
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        activityResumed = true
+        session?.let { activeSession ->
+            activeSession.setActive(true)
+            runtime?.let { activeRuntime -> agentEngineAdapter = createAgentEngineAdapter(activeRuntime, activeSession) }
+        }
+    }
 
     override fun onDestroy() {
         closing = true

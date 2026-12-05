@@ -46,14 +46,9 @@ object GeckoPageReaderBridge {
     )
 
     fun registerSession(session: GeckoSession, ownerId: String) {
-        val (extension, invalidatedRequests) = synchronized(lock) {
+        val extension = synchronized(lock) {
             registeredSessions[session] = ownerId
-            val requests = if (registeredSessions.size > 1) pending.toList().also { pending.clear() } else emptyList()
-            installedExtension to requests
-        }
-        invalidatedRequests.forEach { (_, request) ->
-            handler.removeCallbacks(request.timeout)
-            handler.post { request.callback(null) }
+            installedExtension
         }
         if (extension != null) attachSessionDelegate(session, extension)
     }
@@ -85,18 +80,25 @@ object GeckoPageReaderBridge {
             when (payload.optString("type")) {
                 "unavailable" -> complete(requestId, null)
                 request.expectedResponseType -> {
-                    if (payload.optString("url") != request.expectedUrl ||
-                        !runCatching(request.isStillCurrent).getOrDefault(false) ||
-                        !isRegisteredSession(session)
-                    ) {
+                    val validAcknowledgement = if (request.expectedActionType == null) {
+                        payload.optString("url") == request.expectedUrl &&
+                            runCatching(request.isStillCurrent).getOrDefault(false)
+                    } else {
+                        // The page script verified requestUrl before execution; url may change after a click.
+                        payload.optString("requestUrl") == request.expectedUrl &&
+                            payload.optString("action") == request.expectedActionType &&
+                            isHttpUrl(payload.optString("url"))
+                    }
+                    if (!validAcknowledgement || !isRegisteredSession(session)) {
                         complete(requestId, null)
                         return
                     }
-                    if (request.expectedActionType != null &&
-                        payload.optString("action") != request.expectedActionType
-                    ) return
+                    if (request.expectedActionType != null && payload.optString("action") != request.expectedActionType) {
+                        complete(requestId, null)
+                        return
+                    }
 
-                    if (request.expectedResponseType == "page_text") {
+                    if (request.expectedResponseType == "page_text" || request.expectedResponseType == "agent_page_context") {
                         val title = payload.optString("title").trim()
                         val text = payload.optString("text").trim()
                         val result = listOf(title, text)
@@ -139,11 +141,23 @@ object GeckoPageReaderBridge {
                 }
                 if (!accepted) return
                 port.setDelegate(portDelegate)
-                synchronized(lock) {
+                val failedRequests = synchronized(lock) {
                     if (!registeredSessions.containsKey(expectedSession)) return
-                    portsBySession.put(expectedSession, port)?.let { old -> sessionsByPort.remove(old) }
+                    val failed = mutableListOf<String>()
+                    val old = portsBySession.put(expectedSession, port)
+                    if (old != null && old !== port) {
+                        sessionsByPort.remove(old)
+                        pending.forEach { (id, request) ->
+                            if (request.sentPort === old) {
+                                if (request.retryOnDisconnect) request.sentPort = null
+                                else failed += id
+                            }
+                        }
+                    }
                     sessionsByPort[port] = expectedSession
+                    failed
                 }
+                failedRequests.forEach { complete(it, null) }
                 runCatching { port.postMessage(JSONObject().put("type", "ready")) }
                 sendPendingRequests()
             }
@@ -193,6 +207,25 @@ object GeckoPageReaderBridge {
         )
     }
 
+    /** Reads page text plus safe editable-field labels for explicit agent planning only. */
+    fun requestAgentPageContext(
+        runtime: GeckoRuntime,
+        session: GeckoSession,
+        url: String,
+        ownerId: String,
+        isStillCurrent: () -> Boolean,
+        callback: (String?) -> Unit
+    ) {
+        if (!isHttpUrl(url)) { callback(null); return }
+        enqueueRequest(
+            runtime, session, url, ownerId, isStillCurrent, callback,
+            message = JSONObject().put("type", "extract_agent_context"),
+            expectedResponseType = "agent_page_context",
+            expectedActionType = null,
+            retryOnDisconnect = true
+        )
+    }
+
     /** Sends one allow-listed DOM action. The returned function cancels the pending native response. */
     fun requestAgentAction(
         runtime: GeckoRuntime,
@@ -203,25 +236,26 @@ object GeckoPageReaderBridge {
         action: BrowserPageAction,
         callback: (String?) -> Unit
     ): () -> Unit {
-        val validation = BrowserPageActionValidator.validate(action)
+        val normalizedAction = action.normalized()
+        val validation = BrowserPageActionValidator.validate(normalizedAction)
         if (validation != null || !isHttpUrl(url)) {
             handler.post { callback(null) }
             return {}
         }
         val message = JSONObject()
             .put("type", "agent_action")
-            .put("action", action.type.name)
-            .put("selector", action.selector)
-            .put("targetText", action.targetText)
-            .put("fieldLabel", action.fieldLabel)
-            .put("text", action.text)
-            .put("direction", action.direction)
-            .put("pixels", action.pixels)
+            .put("action", normalizedAction.type.name)
+            .put("selector", normalizedAction.selector)
+            .put("targetText", normalizedAction.targetText)
+            .put("fieldLabel", normalizedAction.fieldLabel)
+            .put("text", normalizedAction.text)
+            .put("direction", normalizedAction.direction)
+            .put("pixels", normalizedAction.pixels)
         return enqueueRequest(
             runtime, session, url, ownerId, isStillCurrent, callback,
             message = message,
             expectedResponseType = "agent_action_result",
-            expectedActionType = action.type.name,
+            expectedActionType = normalizedAction.type.name,
             retryOnDisconnect = false
         )
     }
@@ -306,7 +340,7 @@ object GeckoPageReaderBridge {
         val snapshot = synchronized(lock) {
             pending.mapNotNull { (id, request) ->
                 val port = portsBySession[request.expectedSession] ?: return@mapNotNull null
-                if (request.sentPort === port) null else Triple(id, request, port)
+                if (request.sentPort != null) null else Triple(id, request, port)
             }
         }
         snapshot.forEach { (id, request, port) ->

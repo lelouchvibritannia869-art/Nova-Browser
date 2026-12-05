@@ -19,7 +19,7 @@ class BrowserAgentRuntime internal constructor(
 
     fun currentContext(): BrowserAgentContext {
         val current = runCatching(isCurrentTarget).getOrDefault(false)
-        return BrowserAgentContext(mode, current, current, tabId, engine)
+        return BrowserAgentContext(mode, current, current, tabId, engine, engine.documentGeneration)
     }
 
     /** Call only when the explicit user request needs the current page as reference data. */
@@ -28,14 +28,16 @@ class BrowserAgentRuntime internal constructor(
             callback(null)
             return
         }
+        val requestedDocumentGeneration = engine.documentGeneration
         val completed = AtomicBoolean(false)
         val posted = mainHandler.post {
-            if (!runCatching(isCurrentTarget).getOrDefault(false)) {
+            if (!runCatching(isCurrentTarget).getOrDefault(false) || engine.documentGeneration != requestedDocumentGeneration) {
                 if (completed.compareAndSet(false, true)) callback(null)
             } else {
-                engine.extractPageText { text ->
+                engine.extractAgentPageContext { text ->
                     if (completed.compareAndSet(false, true)) {
-                        val stillCurrent = runCatching(isCurrentTarget).getOrDefault(false)
+                        val stillCurrent = runCatching(isCurrentTarget).getOrDefault(false) &&
+                            engine.documentGeneration == requestedDocumentGeneration
                         callback(if (stillCurrent) text?.take(MAX_PAGE_CONTEXT_LENGTH) else null)
                     }
                 }
@@ -45,12 +47,17 @@ class BrowserAgentRuntime internal constructor(
     }
 
     /** Must be called from a worker thread because provider planning is synchronous. */
-    fun startUserTask(userInstruction: String, untrustedPageContext: String? = null): BrowserAgentTask {
+    fun startUserTask(
+        userInstruction: String,
+        untrustedPageContext: String? = null,
+        cancellation: AiRequestCancellation = AiRequestCancellation()
+    ): BrowserAgentTask {
         val context = currentContext()
         check(context.isActiveTab && context.isSameEngine) {
             "The selected browser tab or engine is no longer active."
         }
-        return coordinator.startUserTask(userInstruction, context, untrustedPageContext)
+        cancellation.throwIfCancelled()
+        return coordinator.startUserTask(userInstruction, context, untrustedPageContext, cancellation)
     }
 
     fun prepareNextStep(
@@ -76,7 +83,8 @@ object BrowserAgentRuntimeFactory {
         mode: TabMode,
         engine: BrowserEngine,
         isCurrentTarget: () -> Boolean,
-        searchUrlForQuery: (String) -> String? = { null }
+        searchUrlForQuery: (String) -> String? = { null },
+        isNavigationAllowed: (String) -> Boolean = { true }
     ): BrowserAgentRuntime {
         require(tabId.isNotBlank()) { "A browser agent runtime needs a tab ID." }
         val targetProvider = BrowserAgentBrowserTargetProvider { requested ->
@@ -85,7 +93,11 @@ object BrowserAgentRuntimeFactory {
                 runCatching(isCurrentTarget).getOrDefault(false)
             ) BrowserAgentBrowserTarget(tabId, mode, engine) else null
         }
-        val controlApi = EngineBrowserAgentControlApi(targetProvider, searchUrlForQuery)
+        val controlApi = EngineBrowserAgentControlApi(
+            targets = targetProvider,
+            searchUrlForQuery = searchUrlForQuery,
+            isNavigationAllowed = isNavigationAllowed
+        )
         val coordinator = BrowserAgentTaskCoordinator(AiBrowserAgentPlanner(context), controlApi)
         return BrowserAgentRuntime(tabId, mode, engine, isCurrentTarget, coordinator)
     }
