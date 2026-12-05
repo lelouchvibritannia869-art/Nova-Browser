@@ -30,8 +30,10 @@ internal object BrowserPageActionScripts {
               const clickableSelector = 'a,button,[role="button"],[role="menuitem"],input[type="button"]';
               const nativeSubmit = el => {
                 const tag = el.tagName.toLowerCase(), type = String(el.type||'').toLowerCase();
-                return (tag === 'button' && String(el.type||'submit').toLowerCase() === 'submit') ||
-                  (tag === 'input' && ['submit','image'].includes(type));
+                return Boolean(el.form) && (
+                  (tag === 'button' && String(el.type||'submit').toLowerCase() === 'submit') ||
+                  (tag === 'input' && ['submit','image'].includes(type))
+                );
               };
               const unique = items => Array.from(new Set(items));
               try {

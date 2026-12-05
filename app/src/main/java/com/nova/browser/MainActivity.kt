@@ -1454,7 +1454,7 @@ class MainActivity : ComponentActivity() {
                                     text = formatAgentActionForConfirmation(action, tab.url)
                                     textSize = 14f
                                     setPadding(dp(20), dp(12), dp(20), dp(12))
-                                }, android.widget.ScrollView.LayoutParams(
+                                }, ViewGroup.LayoutParams(
                                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                                 ))
                                 layoutParams = ViewGroup.LayoutParams(

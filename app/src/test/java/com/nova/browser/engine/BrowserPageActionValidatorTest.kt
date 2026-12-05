@@ -31,6 +31,14 @@ class BrowserPageActionValidatorTest {
         assertNull(BrowserPageActionValidator.validate(action))
     }
 
+    @Test fun nativeSubmitGuardRequiresFormAssociation() {
+        val script = BrowserPageActionScripts.build(
+            BrowserPageAction(BrowserPageActionType.CLICK, targetText = "Menu")
+        )
+        assertTrue(script.contains("Boolean(el.form)"))
+        assertTrue(script.contains("Form submission requires the separately approved SUBMIT_FORM action."))
+    }
+
     @Test fun parseResultAcceptsCefriumJsonStringLiteral() {
         val raw = JSONObject.quote("""{"succeeded":true,"message":"Clicked","details":{}}""")
         val result = BrowserPageActionScripts.parseResult(raw)
