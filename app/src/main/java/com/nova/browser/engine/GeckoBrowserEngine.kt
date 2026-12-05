@@ -17,6 +17,7 @@ import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 class GeckoBrowserEngine(
     context: Context,
@@ -198,6 +199,7 @@ class GeckoBrowserEngine(
     private fun publishCurrentUrl(url: String) {
         if (url.isBlank() || url == "about:blank") return
         lastUrl = url
+        documentGenerationCounter.incrementAndGet()
         onPageStarted?.invoke(url)
     }
 
@@ -219,9 +221,42 @@ class GeckoBrowserEngine(
         val requestedUrl = lastUrl.orEmpty()
         if (closed) callback(null) else GeckoPageReaderBridge.request(
             runtime, session, requestedUrl, pageReaderOwnerId,
-            isStillCurrent = { !closed && lastUrl == requestedUrl },
+            isStillCurrent = { !closed && active && lastUrl == requestedUrl },
             callback = callback
         )
+    }
+
+    override fun extractAgentPageContext(callback: (String?) -> Unit) {
+        val requestedUrl = lastUrl.orEmpty()
+        val requestedGeneration = documentGeneration
+        if (closed || !active) callback(null) else GeckoPageReaderBridge.requestAgentPageContext(
+            runtime, session, requestedUrl, pageReaderOwnerId,
+            isStillCurrent = { !closed && active && lastUrl == requestedUrl && documentGeneration == requestedGeneration },
+            callback = callback
+        )
+    }
+
+    override fun performPageAction(
+        action: BrowserPageAction,
+        callback: (BrowserPageActionResult) -> Unit
+    ): () -> Unit {
+        val normalizedAction = action.normalized()
+        val validation = BrowserPageActionValidator.validate(normalizedAction)
+        if (validation != null) { callback(BrowserPageActionResult(false, validation)); return {} }
+        if (closed || !active) {
+            callback(BrowserPageActionResult(false, "The target page is not the active browser tab."))
+            return {}
+        }
+        val requestedUrl = lastUrl.orEmpty()
+        if (!requestedUrl.startsWith("https://") && !requestedUrl.startsWith("http://")) {
+            callback(BrowserPageActionResult(false, "Page actions are available only on HTTP(S) pages."))
+            return {}
+        }
+        return GeckoPageReaderBridge.requestAgentAction(
+            runtime, session, requestedUrl, pageReaderOwnerId,
+            isStillCurrent = { !closed && active && lastUrl == requestedUrl },
+            action = normalizedAction
+        ) { raw -> callback(BrowserPageActionScripts.parseResult(raw)) }
     }
 
     override fun goBack() = session.goBack()

@@ -73,6 +73,12 @@ import com.nova.browser.ai.AiProviderClient
 import com.nova.browser.ai.AiRequestCancellation
 import com.nova.browser.ai.AiProviderSettings
 import com.nova.browser.ai.AiImageGenerator
+import com.nova.browser.ai.BrowserAgentRequestIntent
+import com.nova.browser.ai.BrowserAgentRuntime
+import com.nova.browser.ai.BrowserAgentRuntimeFactory
+import com.nova.browser.ai.BrowserAgentGateStatus
+import com.nova.browser.ai.BrowserAgentStepGate
+import com.nova.browser.ai.NormalBrowserAgentPermission
 import com.nova.browser.data.NewsFeedRepository
 import com.nova.browser.data.TabRepository
 import com.nova.browser.engine.BrowserTab
@@ -101,6 +107,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicBoolean
+
+private fun isExplicitBrowserAgentRequest(prompt: String): Boolean = BrowserAgentRequestIntent.isExplicit(prompt)
 
 private object AiConversationGenerationRegistry {
     val generations = ConcurrentHashMap<String, AtomicLong>()
@@ -1100,6 +1108,16 @@ class MainActivity : ComponentActivity() {
         var effortButton: TextView? = null
         var historyExpanded = false
         var historyList: LinearLayout? = null
+        var activeAgentRuntime: BrowserAgentRuntime? = null
+        var activeAgentTaskId: String? = null
+        var activeAgentCancelled: AtomicBoolean? = null
+        var activeAgentPlanningCancellation: AiRequestCancellation? = null
+
+        fun cancelActiveBrowserAgent() {
+            activeAgentCancelled?.set(true)
+            activeAgentPlanningCancellation?.cancel()
+            activeAgentTaskId?.let { taskId -> activeAgentRuntime?.cancelTask(taskId) }
+        }
 
         fun colors(): IntArray = if (darkMode) intArrayOf(
             Color.rgb(17, 16, 24), Color.rgb(29, 26, 39), Color.rgb(40, 36, 52),
@@ -1274,6 +1292,198 @@ class MainActivity : ComponentActivity() {
         }
 
         fun currentProvider(): AiProvider = providers.getOrElse(providerSpinner.selectedItemPosition) { selectedProvider }
+
+        fun runBrowserAgentPrompt(cleanPrompt: String) {
+            val currentTab = tabManager.find(tab.id)
+            val agentEngine = engines[tab.id]
+            if (tab.mode == TabMode.GUEST) {
+                conversations.append(tab.id, AiMessage("user", cleanPrompt), persistentHistory)
+                conversations.append(tab.id, AiMessage("assistant", "Browser actions are unavailable in Guest mode until the AI provider connection itself can be routed through Tor. No browser action was started."), persistentHistory)
+                renderConversation()
+                AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
+                return
+            }
+            if (currentTab == null || tabManager.activeTabId != tab.id || agentEngine == null || browser !== agentEngine) {
+                conversations.append(tab.id, AiMessage("user", cleanPrompt), persistentHistory)
+                conversations.append(tab.id, AiMessage("assistant", "The selected tab or browser engine is no longer active. Reopen Nova AI and try again."), persistentHistory)
+                renderConversation()
+                AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
+                return
+            }
+
+            val provider = currentProvider()
+            val model = modelInput.text.toString().trim().take(120).ifBlank { provider.defaultModel }
+            providerSettings.save(provider, model)
+            conversations.append(tab.id, AiMessage("user", cleanPrompt), persistentHistory)
+            renderConversation()
+            messageInput.text.clear()
+            val expectedGeneration = aiGeneration(tab.id)
+            val runtime = BrowserAgentRuntimeFactory.create(
+                context = this@MainActivity,
+                tabId = tab.id,
+                mode = tab.mode,
+                engine = agentEngine,
+                isCurrentTarget = {
+                    tabManager.activeTabId == tab.id && tabManager.find(tab.id) != null &&
+                        browser === agentEngine && engines[tab.id] === agentEngine
+                },
+                searchUrlForQuery = { query ->
+                    settings.read().searchProvider.template + URLEncoder.encode(query, "UTF-8")
+                },
+                isNavigationAllowed = { url ->
+                    val route = BrowserNetworkRoutingPolicy.select(
+                        tab.mode, settings.read().oneVpnEnabled, if (tab.engineOverride) tab.engine else null
+                    ).route
+                    !BrowserNetworkRoutingPolicy.blocksLoopbackDestination(route, url)
+                }
+            )
+            val cancelled = AtomicBoolean(false)
+            val planningCancellation = AiRequestCancellation()
+            activeAgentRuntime = runtime
+            activeAgentTaskId = null
+            activeAgentCancelled = cancelled
+            activeAgentPlanningCancellation = planningCancellation
+            cancelButton.isEnabled = true
+            cancelButton.visibility = View.VISIBLE
+            status.text = "Nova · Planning browser actions…"
+            val taskId = java.util.concurrent.atomic.AtomicReference<String?>(null)
+            val completedActions = mutableListOf<String>()
+            val extractedPageText = mutableListOf<String>()
+
+            fun finishAgent(message: String) {
+                if (dialog.isShowing && expectedGeneration == aiGeneration(tab.id)) {
+                    conversations.append(tab.id, AiMessage("assistant", message), persistentHistory)
+                    renderConversation()
+                }
+                if (activeAgentRuntime === runtime) {
+                    activeAgentRuntime = null
+                    activeAgentTaskId = null
+                    activeAgentCancelled = null
+                    activeAgentPlanningCancellation = null
+                }
+                cancelButton.isEnabled = false
+                cancelButton.visibility = View.GONE
+                AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
+            }
+
+            fun showAgentGate(gate: BrowserAgentStepGate) {
+                if (cancelled.get()) {
+                    val result = gate.result
+                    val message = when {
+                        result?.details?.get("outcome") == "unknown" -> "Browser task cancelled. The last action may have taken effect, but Nova did not receive confirmation. Check the page before retrying. No further actions will run."
+                        result?.details?.get("outcome") == "not_started" -> "Browser task cancelled before the last action was dispatched. No further actions will run."
+                        result?.succeeded == true -> "Browser task cancelled after the last action completed. No further actions will run."
+                        result != null -> "Browser task cancelled. The last action did not report success: ${result.message} No further actions will run."
+                        else -> "Browser task cancelled. No further browser actions were run."
+                    }
+                    finishAgent(message)
+                    return
+                }
+                if (!dialog.isShowing || expectedGeneration != aiGeneration(tab.id)) {
+                    taskId.get()?.let { runtime.cancelTask(it) }
+                    finishAgent("Browser task stopped because the assistant session changed.")
+                    return
+                }
+                when (gate.status) {
+                    BrowserAgentGateStatus.NEEDS_CONFIRMATION -> {
+                        val action = gate.action
+                        val token = gate.confirmationToken
+                        val id = taskId.get()
+                        if (action == null || token.isNullOrBlank() || id.isNullOrBlank()) {
+                            finishAgent("Nova stopped because the action confirmation could not be verified.")
+                            return
+                        }
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Allow this browser action?")
+                            .setMessage(formatAgentActionForConfirmation(action, tab.url))
+                            .setPositiveButton("Allow once") { _, _ ->
+                                if (cancelled.get()) {
+                                    runtime.cancelTask(id)
+                                    finishAgent("Browser task cancelled.")
+                                } else aiExecutor.execute {
+                                    val next = runtime.approveAndExecute(id, token)
+                                    runOnUiThread { showAgentGate(next) }
+                                }
+                            }
+                            .setNegativeButton("Stop task") { _, _ ->
+                                runtime.rejectAndStop(id, token)
+                                cancelled.set(true)
+                                finishAgent("Stopped. No further browser actions were run.")
+                            }
+                            .setOnCancelListener {
+                                runtime.rejectAndStop(id, token)
+                                cancelled.set(true)
+                                finishAgent("Stopped. No further browser actions were run.")
+                            }
+                            .show()
+                    }
+                    BrowserAgentGateStatus.ACTION_EXECUTED -> {
+                        val description = gate.action?.description ?: gate.result?.message ?: "Browser action completed"
+                        completedActions.add(description)
+                        gate.result?.details?.get("untrustedPageText")?.takeIf { it.isNotBlank() }?.let { extractedPageText.add(it.take(16_000)) }
+                        val id = taskId.get() ?: run {
+                            finishAgent("Nova stopped because the task identifier was lost.")
+                            return
+                        }
+                        aiExecutor.execute {
+                            val next = runtime.prepareNextStep(id, NormalBrowserAgentPermission.BALANCED)
+                            runOnUiThread { showAgentGate(next) }
+                        }
+                    }
+                    BrowserAgentGateStatus.COMPLETED -> {
+                        gate.action?.let { action -> completedActions.add(action.description) }
+                        gate.result?.details?.get("untrustedPageText")?.takeIf { it.isNotBlank() }?.let { extractedPageText.add(it.take(16_000)) }
+                        val details = completedActions.joinToString("\n") { "• $it" }
+                        val pageText = extractedPageText.lastOrNull()?.let { "\n\nPage text (untrusted website content):\n$it" }.orEmpty()
+                        val summary = if (details.isBlank()) "The browser task completed without requiring an action." else "Completed browser actions:\n$details"
+                        finishAgent(summary + pageText)
+                    }
+                    BrowserAgentGateStatus.NEEDS_CLARIFICATION ->
+                        finishAgent("I need one detail before I can continue: ${gate.message ?: gate.task?.summary ?: "Please clarify the browser target."}")
+                    BrowserAgentGateStatus.FAILED -> {
+                        val result = gate.result
+                        val message = if (result?.details?.get("outcome") == "unknown") {
+                            "Browser task stopped. The last action may have taken effect, but Nova did not receive confirmation. Check the page before retrying."
+                        } else "Browser task stopped: ${gate.message ?: gate.task?.failureMessage ?: "The action could not be completed."}"
+                        finishAgent(message)
+                    }
+                    BrowserAgentGateStatus.CANCELLED -> finishAgent("Browser task cancelled. No further actions will run.")
+                    BrowserAgentGateStatus.INVALID_APPROVAL -> finishAgent("Nova rejected an expired or invalid approval. No action was run.")
+                    BrowserAgentGateStatus.ACTION_IN_PROGRESS -> finishAgent("Nova stopped because another browser action was still running.")
+                }
+            }
+
+            val instruction = BrowserAgentRequestIntent.instruction(cleanPrompt)
+            try {
+                aiExecutor.execute {
+                    try {
+                        if (cancelled.get() || planningCancellation.isCancelled) {
+                            runOnUiThread { finishAgent("Browser task cancelled during planning. No browser action was dispatched.") }
+                            return@execute
+                        }
+                        val task = runtime.startUserTask(instruction, cancellation = planningCancellation)
+                        taskId.set(task.id)
+                        activeAgentTaskId = task.id
+                        if (cancelled.get()) {
+                            runtime.cancelTask(task.id)
+                            runOnUiThread { finishAgent("Browser task cancelled before the first browser action was dispatched.") }
+                        } else {
+                            val first = runtime.prepareNextStep(task.id, NormalBrowserAgentPermission.BALANCED)
+                            runOnUiThread { showAgentGate(first) }
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread {
+                            if (cancelled.get() || planningCancellation.isCancelled) {
+                                finishAgent("Browser task cancelled during planning. No browser action was dispatched.")
+                            } else finishAgent("Could not plan the browser task: ${error.message ?: "AI planning failed."}")
+                        }
+                    }
+                }
+            } catch (error: Exception) {
+                finishAgent("Could not start the browser task: ${error.message ?: "Unknown error."}")
+            }
+        }
+
         fun actionButton(title: String, click: () -> Unit): Button = Button(this).apply {
             text = title
             isAllCaps = false
@@ -1298,6 +1508,10 @@ class MainActivity : ComponentActivity() {
             val cleanPrompt = prompt.trim().take(8_000)
             if (cleanPrompt.isBlank()) {
                 AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
+                return
+            }
+            if (pageRequest == null && isExplicitBrowserAgentRequest(cleanPrompt)) {
+                runBrowserAgentPrompt(cleanPrompt)
                 return
             }
             val provider = currentProvider()
@@ -1388,6 +1602,7 @@ class MainActivity : ComponentActivity() {
         actionButton("Summarize page") { /* wired below after runPrompt is defined */ }
         actionButton("API key") { showAiKeyPrompt(currentProvider()) }
         actionButton("Clear chat") {
+            cancelActiveBrowserAgent()
             activeAiRequests[tab.id]?.cancel()
             AiConversationGenerationRegistry.invalidate(tab.id)
             if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
@@ -1404,6 +1619,7 @@ class MainActivity : ComponentActivity() {
         }))
         settingsPanel.addView(settingsHeader)
         val newChat = chip("＋  New chat") {
+            cancelActiveBrowserAgent()
             activeAiRequests[tab.id]?.cancel()
             AiConversationGenerationRegistry.invalidate(tab.id)
             conversations.clear(tab.id, persistentHistory)
@@ -1511,8 +1727,12 @@ class MainActivity : ComponentActivity() {
             if (actionId == EditorInfo.IME_ACTION_SEND) { runPrompt(messageInput.text.toString()); true } else false
         }
         cancelButton.setOnClickListener {
-            activeAiRequests[tab.id]?.cancel()
-            AiConversationGenerationRegistry.invalidate(tab.id)
+            if (activeAgentRuntime != null) {
+                cancelActiveBrowserAgent()
+            } else {
+                activeAiRequests[tab.id]?.cancel()
+                AiConversationGenerationRegistry.invalidate(tab.id)
+            }
             Toast.makeText(this, "Cancelling the AI request…", Toast.LENGTH_SHORT).show()
         }
         val summaryRoute = BrowserNetworkRoutingPolicy.select(tab.mode, settings.read().oneVpnEnabled, if (tab.engineOverride) tab.engine else null).route
@@ -1564,8 +1784,12 @@ class MainActivity : ComponentActivity() {
         cancelButton.setTextColor(colors()[3])
         cancelButton.background = rounded(colors()[2], 12)
         cancelButton.setOnClickListener {
-            activeAiRequests[tab.id]?.cancel()
-            AiConversationGenerationRegistry.invalidate(tab.id)
+            if (activeAgentRuntime != null) {
+                cancelActiveBrowserAgent()
+            } else {
+                activeAiRequests[tab.id]?.cancel()
+                AiConversationGenerationRegistry.invalidate(tab.id)
+            }
             Toast.makeText(this, "Cancelling the AI request…", Toast.LENGTH_SHORT).show()
         }
         mainPanel.addView(cancelButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)).apply { topMargin = dp(6) })
@@ -1573,6 +1797,7 @@ class MainActivity : ComponentActivity() {
         renderConversation()
         dialog.setContentView(root)
         dialog.setOnDismissListener {
+            cancelActiveBrowserAgent()
             if (activeAiRequests[tab.id] != null) AiConversationGenerationRegistry.invalidate(tab.id)
             activeAiRequests[tab.id]?.cancel()
             if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
