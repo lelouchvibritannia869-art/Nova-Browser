@@ -86,7 +86,7 @@ class CefriumBrowserEngine(
     private val currentPageBytes = AtomicLong(0L)
     private val documentGenerationCounter = AtomicLong(0L)
     private val currentPageBlockedRequests = AtomicInteger(0)
-    private val dataSaverStats = DataSaverStatsRepository(context)
+    private val dataSaverStats = DataSaverStatsRepository(browserContext)
     private val resourceOwners = ConcurrentHashMap<String, String>()
     @Volatile private var captureState: CaptureState? = null
     var onPageDataUsageChanged: ((Long, Int) -> Unit)? = null
