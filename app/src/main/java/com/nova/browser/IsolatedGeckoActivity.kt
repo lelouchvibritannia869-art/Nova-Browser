@@ -620,7 +620,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     }
                 }
                 if (!pageText.isNullOrBlank()) {
-                    val content = TextView(this).apply { text = pageText; textIsSelectable = true; setPadding(24, 16, 24, 16) }
+                    val content = TextView(this).apply { text = pageText; setTextIsSelectable(true); setPadding(24, 16, 24, 16) }
                     AlertDialog.Builder(this).setTitle("Page text · Untrusted website content")
                         .setView(ScrollView(this).apply { addView(content) })
                         .setPositiveButton("Continue") { _, _ -> advance() }
