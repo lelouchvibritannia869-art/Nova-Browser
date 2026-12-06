@@ -35,7 +35,7 @@ jobs:
         run: cargo install cargo-ndk --locked
       - name: Build shared Rust core for Android ABIs
         run: cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 build --release -p nova-core
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "9.7.1"
       - name: Run Android unit tests
