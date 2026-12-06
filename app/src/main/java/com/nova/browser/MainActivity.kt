@@ -48,6 +48,8 @@ import androidx.core.content.ContextCompat
 import androidx.appcompat.widget.PopupMenu
 import com.nova.browser.data.Bookmark
 import com.nova.browser.data.BookmarkRepository
+import com.nova.browser.data.ReadingListEntry
+import com.nova.browser.data.ReadingListRepository
 import com.nova.browser.data.BrowserSettingsRepository
 import com.nova.browser.data.DownloadRecord
 import com.nova.browser.data.DownloadRepository
@@ -147,6 +149,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var browser: BrowserEngine
     private lateinit var history: NavigationHistoryRepository
     private lateinit var bookmarks: BookmarkRepository
+    private lateinit var readingList: ReadingListRepository
     private lateinit var settings: BrowserSettingsRepository
     private lateinit var downloads: DownloadRepository
     private lateinit var passwordVault: PasswordVaultRepository
@@ -201,6 +204,7 @@ class MainActivity : ComponentActivity() {
         }
         history = NavigationHistoryRepository(this)
         bookmarks = BookmarkRepository(this)
+        readingList = ReadingListRepository(this)
         settings = BrowserSettingsRepository(this)
         downloads = DownloadRepository(this)
         passwordVault = PasswordVaultRepository(this)
@@ -935,6 +939,7 @@ class MainActivity : ComponentActivity() {
         }
         addLink("Downloads") { showDownloads() }
         addLink("Bookmarks") { showBookmarks() }
+        if (tabManager.active()?.mode == TabMode.NORMAL) addLink("Reading list") { showReadingList() }
         addLink("History") { showHistory() }
         addLink("All settings") { showSettings() }
         popup.showAtLocation(window.decorView, Gravity.TOP or Gravity.END, dp(12), dp(66))
@@ -947,6 +952,10 @@ class MainActivity : ComponentActivity() {
             menu.add("New guest tab").setOnMenuItemClickListener { createTab(TabMode.GUEST); true }
             menu.add("All tabs / groups").setOnMenuItemClickListener { showTabs(); true }
             menu.add("Bookmarks").setOnMenuItemClickListener { showBookmarks(); true }
+            if (tabManager.active()?.mode == TabMode.NORMAL) {
+                menu.add("Reading list").setOnMenuItemClickListener { showReadingList(); true }
+                menu.add("Save to Reading List").setOnMenuItemClickListener { addCurrentToReadingList(); true }
+            }
             menu.add("History").setOnMenuItemClickListener { showHistory(); true }
             menu.add("Downloads").setOnMenuItemClickListener { showDownloads(); true }
             menu.add("Password vault").setOnMenuItemClickListener { openPasswordVault(); true }
@@ -2754,6 +2763,80 @@ class MainActivity : ComponentActivity() {
         runCatching(action).onFailure {
             Toast.makeText(this, "Bookmark edit wasn't saved. Please try again.", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun addCurrentToReadingList() {
+        if (tabManager.active()?.mode != TabMode.NORMAL) {
+            Toast.makeText(this, "Reading List saves pages only from Normal tabs", Toast.LENGTH_LONG).show()
+            return
+        }
+        val title = tabManager.active()?.title?.takeIf { it.isNotBlank() } ?: currentUrl
+        val message = runCatching { readingList.add(currentUrl, title) }.fold(
+            onSuccess = { entry -> if (entry == null) "Only HTTP(S) pages can be saved" else "Saved to Reading List" },
+            onFailure = { "Reading List couldn't be saved. Please try again." }
+        )
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showReadingList() {
+        if (tabManager.active()?.mode != TabMode.NORMAL) {
+            Toast.makeText(this, "Reading List is unavailable in Private and Guest tabs", Toast.LENGTH_LONG).show()
+            return
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(4))
+        }
+        val search = EditText(this).apply { hint = "Search Reading List" }
+        val unread = CheckBox(this).apply { text = "Unread only" }
+        val list = ListView(this)
+        val empty = TextView(this).apply {
+            text = "No saved pages. Use the menu to save an HTTP(S) page for later."
+            setPadding(dp(16), dp(20), dp(16), dp(20))
+            gravity = Gravity.CENTER
+        }
+        box.addView(search)
+        box.addView(unread)
+        box.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(360)))
+        box.addView(empty)
+        list.emptyView = empty
+        var rows = emptyList<ReadingListEntry>()
+        fun refresh() {
+            rows = readingList.search(search.text.toString(), unread.isChecked)
+            list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_2, android.R.id.text1,
+                rows.map { entry -> "${if (entry.isRead) "Read" else "Unread"} · ${entry.title}\n${entry.url}" })
+        }
+        search.addTextChangedListener(simpleWatcher { refresh() })
+        unread.setOnCheckedChangeListener { _, _ -> refresh() }
+        list.setOnItemClickListener { _, _, position, _ -> navigate(rows[position].url) }
+        list.setOnItemLongClickListener { _, _, position, _ ->
+            showReadingListActions(rows[position]) { refresh() }
+            true
+        }
+        AlertDialog.Builder(this).setTitle("Reading List").setView(box)
+            .setPositiveButton("Done", null)
+            .setNeutralButton("Save current") { _, _ -> addCurrentToReadingList() }
+            .show()
+        refresh()
+    }
+
+    private fun showReadingListActions(entry: ReadingListEntry, onChanged: () -> Unit) {
+        val toggleAction = if (entry.isRead) "Mark unread" else "Mark read"
+        AlertDialog.Builder(this).setTitle(entry.title)
+            .setItems(arrayOf("Open", toggleAction, "Remove from Reading List")) { _, which ->
+                when (which) {
+                    0 -> navigate(entry.url)
+                    1 -> runCatching { readingList.setRead(entry.id, !entry.isRead) }
+                        .onSuccess { onChanged() }
+                        .onFailure { Toast.makeText(this, "Reading List couldn't be updated.", Toast.LENGTH_LONG).show() }
+                    2 -> AlertDialog.Builder(this).setMessage("Remove this saved page?")
+                        .setPositiveButton("Remove") { _, _ ->
+                            runCatching { readingList.remove(entry.id) }
+                                .onSuccess { onChanged() }
+                                .onFailure { Toast.makeText(this, "Reading List couldn't be updated.", Toast.LENGTH_LONG).show() }
+                        }.setNegativeButton("Cancel", null).show()
+                }
+            }.show()
     }
 
     private fun showHistory() {

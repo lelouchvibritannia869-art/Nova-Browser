@@ -28,7 +28,7 @@ See [Phase status](PHASE_STATUS.md), [Phase 2 feature audit](PHASE2_OPERA_FEATUR
 
 ## Priority 2 — browser experience and data accounting
 
-- Add a reading list only with durable local storage, remove/archive behavior and offline availability claims that match capture quality.
+- Verify Reading List persistence, search, read/unread state and removal on device. It is local to Normal mode and does not claim offline availability; offline snapshots remain a separate Cefrium-only feature.
 - Add split view only with a tested lifecycle and a memory budget suitable for 4 GB devices.
 - Add a unified site-permission and revocation surface only after both engines can report and revoke equivalent permissions.
 - Extend Data Saver only with engine-specific accounting that distinguishes received bytes from measured avoided transfer; add session/cumulative totals before claiming them.
