@@ -9,6 +9,7 @@ import android.os.IBinder
 import android.os.Process
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.*
