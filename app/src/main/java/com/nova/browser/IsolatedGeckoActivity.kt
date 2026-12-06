@@ -123,6 +123,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         }
         var generation = 0
         var pendingSearch: Runnable? = null
+        var lastSubmittedQuery = ""
         var searchNeedsRestart = false
         var dialog: AlertDialog? = null
         fun updateCount(value: String) {
@@ -133,10 +134,12 @@ class IsolatedGeckoActivity : ComponentActivity() {
             val text = query.text.toString().trim()
             if (text.isEmpty()) {
                 generation++
+                lastSubmittedQuery = ""
                 updateCount("Enter text to search")
                 activeSession.finder.clear()
                 return
             }
+            lastSubmittedQuery = text
             val request = ++generation
             val pageGeneration = loadedPageGeneration
             val beginNewSearch = isNewSearch || searchNeedsRestart
@@ -168,6 +171,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         val pageInvalidation: () -> Unit = {
             generation++
             pendingSearch?.let(query::removeCallbacks)
+            lastSubmittedQuery = ""
             searchNeedsRestart = query.text.isNotBlank()
             activeSession.finder.clear()
             updateCount("Page changed · search again")
@@ -199,11 +203,11 @@ class IsolatedGeckoActivity : ComponentActivity() {
         created.setOnShowListener {
             created.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
                 pendingSearch?.let(query::removeCallbacks)
-                search(false, false)
+                search(false, query.text.toString().trim() != lastSubmittedQuery)
             }
             created.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                 pendingSearch?.let(query::removeCallbacks)
-                search(true, false)
+                search(true, query.text.toString().trim() != lastSubmittedQuery)
             }
             query.setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_GO) {

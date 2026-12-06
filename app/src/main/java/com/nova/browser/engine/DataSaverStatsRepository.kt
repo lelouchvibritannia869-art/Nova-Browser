@@ -57,21 +57,15 @@ class DataSaverStatsRepository(context: Context) {
 
     fun recordReceived(bytes: Long): DataSaverStats {
         if (bytes <= 0L) return snapshot()
-        val updated = synchronized(LOCK) {
+        return synchronized(LOCK) {
             ensureInitialized()
-            accumulator!!.recordReceived(bytes)
+            accumulator!!.recordReceived(bytes).also(::persistTotals)
         }
-        persistTotals(updated)
-        return updated
     }
 
-    fun recordBlocked(): DataSaverStats {
-        val updated = synchronized(LOCK) {
-            ensureInitialized()
-            accumulator!!.recordBlocked()
-        }
-        persistTotals(updated)
-        return updated
+    fun recordBlocked(): DataSaverStats = synchronized(LOCK) {
+        ensureInitialized()
+        accumulator!!.recordBlocked().also(::persistTotals)
     }
 
     fun snapshot(): DataSaverStats = synchronized(LOCK) {
@@ -80,12 +74,11 @@ class DataSaverStatsRepository(context: Context) {
     }
 
     fun reset() {
-        val cleared = synchronized(LOCK) {
+        synchronized(LOCK) {
             ensureInitialized()
             accumulator!!.reset()
+            prefs.edit().putLong(KEY_TOTAL_BYTES, 0L).putLong(KEY_TOTAL_BLOCKED, 0L).commit()
         }
-        prefs.edit().putLong(KEY_TOTAL_BYTES, 0L).putLong(KEY_TOTAL_BLOCKED, 0L).apply()
-        check(cleared.totalReceivedBytes == 0L && cleared.totalBlockedRequests == 0L)
     }
 
     private fun ensureInitialized() {

@@ -225,10 +225,12 @@ class CefriumBrowserEngine(
             override fun onResourceLoadComplete(url: String, statusCode: Int, receivedBytes: Long) {
                 val normalizedUrl = url.substringBefore('#')
                 val owner = resourceOwners.remove(normalizedUrl)
+                val safeBytes = receivedBytes.coerceAtLeast(0L)
+                if (dataSaverEnabled && offlineSnapshotId == null && safeBytes > 0L) {
+                    dataSaverStats.recordReceived(safeBytes)
+                }
                 if (owner == currentPageUrl) {
-                    val safeBytes = receivedBytes.coerceAtLeast(0L)
                     currentPageBytes.addAndGet(safeBytes)
-                    if (dataSaverEnabled && safeBytes > 0L) dataSaverStats.recordReceived(safeBytes)
                     handler.post { onPageDataUsageChanged?.invoke(currentPageBytes.get(), currentPageBlockedRequests.get()) }
                 }
                 val state = captureState ?: return
