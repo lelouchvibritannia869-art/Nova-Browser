@@ -1,6 +1,6 @@
 # Nova Browser product decisions
 
-Last audited: 2026-12-06 against Find in Page PR #105 at `48f1be0`, based on `main` at `174f920`.
+Last audited: 2026-12-06 against Find in Page PR #105 at `d469409`, based on `main` at `d0ba5e7`.
 
 This record describes decisions reflected in the current Android source. A feature is not considered release-verified merely because its UI or source code exists.
 
