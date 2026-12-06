@@ -750,6 +750,7 @@ class MainActivity : ComponentActivity() {
                     }
                     val created = tabManager.create(TabMode.NORMAL, settings.read().homePage)
                     tabManager.setWorkspace(created.id, activeWorkspace)
+                    tabManager.select(primary.id)
                     persistTabs(); updateTabCount()
                     enterSplitView(created.id)
                 }
