@@ -1023,7 +1023,7 @@ class MainActivity : ComponentActivity() {
         }
         val queryInput = EditText(this).apply {
             hint = "Find on this page"
-            singleLine = true
+            isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             inputType = android.text.InputType.TYPE_CLASS_TEXT
             setSelectAllOnFocus(false)
