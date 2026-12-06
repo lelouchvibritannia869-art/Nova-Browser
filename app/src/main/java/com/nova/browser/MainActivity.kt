@@ -93,6 +93,7 @@ import com.nova.browser.engine.BrowserNetworkRoute
 import com.nova.browser.engine.BrowserNetworkRoutingPolicy
 import com.nova.browser.engine.BrowserEngineEvictionPolicy
 import com.nova.browser.engine.EngineSelectionPolicy
+import com.nova.browser.engine.SplitViewPolicy
 import com.nova.browser.engine.EngineType
 import com.nova.browser.engine.EphemeralContextRegistry
 import com.nova.browser.engine.GeckoBrowserEngine
