@@ -69,4 +69,9 @@ class BrowserAgentPlanParserTest {
         )
         assertEquals(emptyMap<String, String>(), plan.steps.single().arguments)
     }
+
+    @Test fun tabSelectionAndDownloadsMustBeTerminalActions() {
+        val invalid = """{"summary":"Switch then continue","steps":[{"action":"SELECT_TAB","description":"Select tab","arguments":{"url":"https://example.com"}},{"action":"RELOAD","description":"Reload","arguments":{}}]}"""
+        assertThrows(IllegalArgumentException::class.java) { BrowserAgentPlanParser.parse(invalid) }
+    }
 }
