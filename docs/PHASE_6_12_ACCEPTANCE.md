@@ -2,23 +2,25 @@
 
 This checklist separates implemented source from external configuration and real-device acceptance. Passing CI does not certify every browser behavior.
 
+Last audited: 2026-12-06 against `main` at `8224b32`.
+
 ## Phase 6 — account and encrypted sync
 
 - Supabase email OTP and client-side encrypted sync are implemented.
 - Manual sync can include bookmarks, history, normal tabs, settings and the unlocked password vault. The recovery passphrase is user-held and is never uploaded.
 - Opt-in background sync runs approximately every six hours when Android WorkManager has network/battery opportunity. It updates browser ciphertext only and preserves the encrypted password-vault payload; password-vault changes still require manual sync.
 - Private/Guest browsing state, downloads and offline archives are not uploaded.
-- The connected `Nova Browser` Supabase project already has the required RLS-protected tables, authenticated grants and `nova_upload_sync_bundle` RPC. The repository migration provides a baseline for a fresh project; do not blindly reapply it to the already-provisioned database.
+- The repository migration and client expect owner-scoped access and `nova_upload_sync_bundle`; the live project's schema, policies, grants, RPC and SMTP delivery have not been independently verified in this audit. Treat backend readiness as blocked until checked with the authorized project and real OTP delivery.
 - Email OTP delivery must be verified with a real SMTP provider in Supabase Dashboard. Do not put SMTP credentials in app source or Git.
 
 ## Phase 7 — Nova Shield
 
 - GeckoView uses native tracking protection; Nova exposes GPC/fingerprinting preferences and secure DNS. Cefrium protections are best-effort and not engine-equivalent.
-- 1VPN is a browser-scoped HTTPS proxy for regular Cefrium tabs, not Android-wide VPNService. Guest mode routes through Orbot SOCKS5 with a TLS-validated Tor exit check; Private Gecko sessions remain direct. This does not guarantee system-wide DNS/WebRTC or complete per-site privacy parity. Secure DNS is a separate feature.
+- 1VPN is a browser-scoped HTTPS proxy for regular Cefrium tabs, not Android-wide VPNService. Guest mode uses the embedded TorService SOCKS route after a TLS-validated Tor exit check; Private Gecko sessions remain direct. This does not guarantee system-wide DNS/WebRTC or complete per-site privacy parity. Secure DNS is a separate feature.
 
 ## Phase 8 — engine handling
 
-- Normal tabs use Cefrium. Private tabs use isolated GeckoView sessions. Guest tabs use a Cefrium incognito/in-memory profile with Orbot Tor routing; Guest downloads are blocked while Tor routing is active.
+- Normal tabs use Cefrium by default. Private and Guest sessions use GeckoView in a dedicated process with separate ephemeral profiles. Private is direct; Guest requires the embedded Tor route and never falls back to direct networking. Downloads from the isolated browser UI are disabled.
 - Cefrium-to-Gecko fallback is limited to validated HTTP(S) GET navigation and rolls back if Gecko cannot start. POST bodies and form state are not transferred.
 - Reverse Gecko-to-Cefrium handoff is not implemented.
 
@@ -31,7 +33,7 @@ This checklist separates implemented source from external configuration and real
 
 ## Phase 10 — media and PiP
 
-- GeckoView media-session events and Cefrium page media detection feed the shared PiP lifecycle.
+- GeckoView media-session events and Cefrium page media detection feed the shared PiP lifecycle. PiP entry is restricted to Normal mode; Private and Guest are disabled.
 - Validate real video surfaces, rotation, background playback, PiP entry/exit, return-to-tab and renderer recovery on physical devices. Cefrium can miss media inside inaccessible cross-origin frames.
 
 ## Phase 11 — desktop and iOS
@@ -43,7 +45,7 @@ This checklist separates implemented source from external configuration and real
 
 - Android CI runs unit tests, selected instrumentation tests, ABI-split debug/release packaging and a 250 MiB per-APK size gate.
 - CodeQL and shared Rust/web/structure checks run on PRs; desktop/iOS CI runs separately.
-- BrowserStack launch/address-bar smoke is manually dispatched and requires `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY` repository secrets.
+- BrowserStack launch/address-bar smoke is manually dispatched and requires `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY` repository secrets. It was not verified in this audit.
 - Signed Android release requires `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_PASSWORD`. Without them, release artifacts are unsigned.
 
 ## Batch C — AI assistant and memory

@@ -1,21 +1,21 @@
 # Nova Browser — verified phase status
 
-Last audited: 2026-12-01. This document separates source implementation, automated validation and physical-device acceptance. A green build is not a substitute for testing on the target phone.
+Last audited: 2026-12-06 against `main` at `8224b32`. This document separates source implementation, automated validation and physical-device acceptance. A green build is not a substitute for testing on the target phone.
 
 | Phase | Implemented in source | Remaining verification / work |
 |---|---|---|
 | 1 — Build and architecture | Android/Kotlin shell, Rust core, JNI/CMake bridge and ABI-split Android builds. | Install/launch and performance-test on Android 10+ and the 4 GB target device. |
 | 2 — Core browsing | Local Nova start page, search provider selector, local history/bookmark suggestions, navigation, downloads, sharing and failure feedback. | Physical navigation, file chooser, upload/download and accessibility regression tests. |
-| 3 — Tabs and sessions | Normal, Private and Guest modes; Private uses an isolated GeckoView context; Guest uses a Cefrium incognito/in-memory profile with Orbot Tor routing; persisted normal tabs; engine eviction and cleanup retries. | Verify storage isolation, session restore, cleanup/retry and memory behavior on device. |
+| 3 — Tabs and sessions | Normal tabs use Cefrium by default. Private and Guest open in a dedicated GeckoView process with separate ephemeral profiles; Private is direct and Guest uses the embedded Tor service with no direct fallback. Normal tabs persist and are restored; engine eviction and cleanup retries are implemented. | Verify storage isolation, session restore, cleanup/retry and memory behavior on device. GeckoView's cleanup API has no completion callback, so disk erasure is not independently verified. |
 | 4 — Bookmarks, history and downloads | Local repositories and UI; shared cross-engine history; normal-tab browser state participates in encrypted sync. Downloaded files are not cloud-synced. | Large-history, interrupted-download and Android storage tests. |
 | 5 — Password vault and security | Android Keystore AES-GCM vault, device-credential unlock, manual save/generator, HTTPS origin validation and Android Autofill datasets/SaveInfo callback. | Test Autofill with real login forms and Android Autofill framework on device. |
 | 6 — Account and cloud sync | Supabase email OTP client, encrypted recovery-passphrase bundle, optimistic concurrency, conflict choice and opt-in WorkManager browser-only sync about every six hours. Automatic sync now keeps a per-account SHA-256 deletion baseline so deleted bookmarks/history/tabs are not resurrected; browser and vault restore uses rollback on failure. Auto-sync credentials are saved only after a successful upload/restore. | Verify SMTP delivery and restore/conflict behavior on two physical devices. WorkManager timing is best-effort. Downloads/offline archives are excluded. Existing installs need a successful manual sync to seed the new deletion baseline. |
-| 7 — Nova Shield | GeckoView native tracking protection, GPC/fingerprinting preferences and secure DNS; Cefrium best-effort filtering, GPC signals and DoH modes; browser-scoped 1VPN HTTPS proxy for regular Cefrium tabs; Orbot Tor routing for Guest only. | Validate each route on device. 1VPN is not Android-wide VPNService; Private Gecko sessions are direct, and Guest Tor requires Orbot. Full DNS/WebRTC/per-site privacy parity is not claimed. |
-| 8 — Multiple engines | Cefrium for Normal and Guest tabs (Guest uses an incognito/in-memory profile plus Orbot); GeckoView for Private tabs; safe GET-only Cefrium-to-Gecko fallback with activation-result checking and rollback; shared history and lifecycle. Protected routes fail closed on proxy errors and block loopback destinations; proxy errors are dispatched by failing browser identity. Gecko page-reader session registrations are rolled back on failed setup/replacement. | Physical validation. Reverse Gecko-to-Cefrium handoff is not implemented; Cefrium remains pre-1.0. |
+| 7 — Nova Shield | GeckoView tracking protection, GPC/fingerprinting preferences and secure DNS; Cefrium best-effort filtering, GPC signals and DoH modes; browser-scoped 1VPN HTTPS proxy for Normal Cefrium tabs; embedded Tor routing for Guest only. | Validate each route on device. 1VPN is not Android-wide VPNService; Private Gecko sessions are direct. Full DNS/WebRTC/per-site privacy parity is not claimed. Nova does not claim Tor Browser equivalence or complete ad blocking. |
+| 8 — Multiple engines | Cefrium for Normal tabs by default; GeckoView for Private and Guest sessions; safe GET-only Cefrium-to-Gecko fallback with activation-result checking and rollback; shared history without sharing website storage. Protected routes fail closed on proxy errors and block loopback destinations; proxy errors are dispatched by failing browser identity. Gecko page-reader session registrations are rolled back on failed setup/replacement. | Physical validation. Reverse Gecko-to-Cefrium handoff is not implemented; Cefrium remains pre-1.0. |
 | 9 — Offline pages and Data Saver | Cefrium GET resource archives, SHA-256 integrity, offline-only replay, partial-response exclusion, body-free HEAD replay and measured received bytes. Offline capture now triggers a bounded lazy-resource scroll before finalizing. | Lazy/dynamic resources may still be missed; service workers, authenticated POST pages and GeckoView pages are not archived. Capture can be partial; verify on device. Data Saver remains Cefrium Normal-tab only. |
-| 10 — Video and PiP | GeckoView media-session events and Cefrium page media detection feed shared PiP lifecycle. | Verify real playback, rotation, backgrounding, PiP entry/exit and recovery on device. |
+| 10 — Video and PiP | GeckoView media-session events and Cefrium page media detection feed the shared PiP lifecycle. PiP entry is currently restricted to Normal mode; Private and Guest are disabled. | Verify real playback, rotation, backgrounding, PiP entry/exit and recovery on device. |
 | 11 — Desktop and iOS | Qt WebEngine desktop packaging and SwiftUI/WKWebView iOS starter with resolver tests and platform CI. | Cross-platform CI and physical platform acceptance; iOS archive is unsigned and not App Store ready. Feature parity is not claimed. |
-| 12 — Release quality | Android unit/instrumentation tests, ABI-split debug/release, 250 MiB per-APK gate, CodeQL, shared-core CI, platform CI and manual BrowserStack smoke workflow. | Latest full CI, BrowserStack, signing and physical-device acceptance. Signed Android release requires keystore secrets. |
+| 12 — Release quality | The current `main` commit passes Android CI (unit tests and ABI-split debug APK packaging), shared Rust/web/structure CI, CodeQL and desktop/iOS CI. Release workflow supports ABI-split APKs and a 250 MiB per-APK gate. | BrowserStack and physical-device acceptance have not been verified in this audit. Signed Android release requires keystore secrets. The current workspace has no Java, Gradle or Android SDK tools, so local Android builds could not be run. |
 
 ## Batch C — AI and memory
 
@@ -27,7 +27,7 @@ Last audited: 2026-12-01. This document separates source implementation, automat
 
 ## Supabase verification
 
-The connected `Nova Browser` Supabase project is active and already has `public.nova_sync_state`, `public.nova_encrypted_vault`, owner-scoped RLS policies, authenticated table grants and the `nova_upload_sync_bundle` RPC. The RPC uses the expected bundle format and optimistic-concurrency timestamp. Supabase security and performance advisors returned no lints. The repository migration is retained as a reproducible baseline for fresh projects; it was not reapplied to the already-provisioned project.
+The repository contains an email-OTP client, encrypted sync payload handling, and a migration for a fresh Supabase project. Live project configuration, SMTP delivery, deployed schema, RLS policies and RPC behavior were not independently verified in this audit. Do not treat source implementation as proof that the backend is provisioned or reachable. Never put SMTP or service-role credentials in the app or repository.
 
 ## Remaining release gates
 
@@ -40,7 +40,7 @@ The connected `Nova Browser` Supabase project is active and already has `public.
 
 `main` remains protected. Changes must pass required PR checks before merge.
 
-## Batch A/B code changes in the current release-candidate PR
+## Previously merged release work
 
 - Automatic sync now persists per-account deletion fingerprints for bookmarks, history and normal tabs, applies those markers before cloud upload, and acknowledges only the snapshot confirmed in the cloud. The journal stores hashes rather than URLs/titles.
 - Browser snapshot application and combined browser/password-vault restore attempt rollback if any repository write fails.
@@ -49,4 +49,4 @@ The connected `Nova Browser` Supabase project is active and already has `public.
 - Protected Cefrium routes fail closed after proxy errors and reject localhost/loopback destinations. Tab engine creation/activation failures roll back without silently switching to a direct route.
 - Deferred cloud-tab refresh no longer writes stale in-memory tabs back to storage; UI tab-save failures are reported without crashing.
 - Offline capture makes a bounded attempt to trigger lazy-loaded images/frames. This improves coverage but does not make archives complete for every dynamic site or engine.
-- These are source changes pending the current PR's CI/review results; they do not replace BrowserStack, physical-device, Supabase SMTP or release-signing acceptance.
+- These behaviors are present on the audited `main` commit. They do not replace BrowserStack, physical-device, Supabase SMTP or release-signing acceptance.
