@@ -1342,6 +1342,13 @@ class MainActivity : ComponentActivity() {
         fun currentProvider(): AiProvider = providers.getOrElse(providerSpinner.selectedItemPosition) { selectedProvider }
 
         fun runBrowserAgentPrompt(cleanPrompt: String) {
+            // A new agent exchange supersedes any failed ordinary-chat turn. Keeping
+            // its retry available could append an older answer after this exchange.
+            lastFailedPrompt = null
+            lastFailedProvider = null
+            lastFailedModel = null
+            lastFailedHistory = null
+            retryAction?.visibility = View.GONE
             val currentTab = tabManager.find(tab.id)
             val agentEngine = engines[tab.id]
             if (tab.mode == TabMode.GUEST) {
