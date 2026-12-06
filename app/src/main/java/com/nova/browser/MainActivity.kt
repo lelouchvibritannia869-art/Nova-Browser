@@ -1409,15 +1409,11 @@ class MainActivity : ComponentActivity() {
                         Thread.currentThread().interrupt()
                         false
                     }
-                    if (!completed) {
-                        synchronized(dispatchLock) {
-                            if (latch.count > 0L) {
-                                abandoned = true
-                                return@downloadFile com.nova.browser.ai.BrowserAgentActionResult(false,
-                                    "The download could not be dispatched in time. Check Downloads before retrying.", mapOf("outcome" to "unknown"))
-                            }
-                        }
-                    }
+                    val timedOut = if (!completed) synchronized(dispatchLock) {
+                        if (latch.count > 0L) { abandoned = true; true } else false
+                    } else false
+                    if (timedOut) result.set(com.nova.browser.ai.BrowserAgentActionResult(false,
+                        "The download could not be dispatched in time. Check Downloads before retrying.", mapOf("outcome" to "unknown")))
                     result.get() ?: com.nova.browser.ai.BrowserAgentActionResult(false, "Nova received no download result.", mapOf("outcome" to "unknown"))
                 },
                 appControl = com.nova.browser.ai.BrowserAgentAppControlApi { action, actionContext ->
