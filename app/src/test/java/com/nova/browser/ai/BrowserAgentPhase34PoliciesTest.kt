@@ -18,7 +18,7 @@ class BrowserAgentPhase34PoliciesTest {
         assertTrue(clean.contains("[redacted]"))
     }
 
-    @Test fun downloadsRequireNormalModeAndNoBrowserProxy() {
+    @Test fun downloadManagerIsNormalModeOnlyAndIsolatedModesUseTheirEngineRoute() {
         assertNotNull(BrowserAgentDownloadPolicy.rejectionReason(TabMode.PRIVATE, false, "https://example.com/a.pdf"))
         assertNotNull(BrowserAgentDownloadPolicy.rejectionReason(TabMode.GUEST, false, "https://example.com/a.pdf"))
         assertNotNull(BrowserAgentDownloadPolicy.rejectionReason(TabMode.NORMAL, true, "https://example.com/a.pdf"))
@@ -62,5 +62,20 @@ class BrowserAgentPhase34PoliciesTest {
         assertTrue(BrowserAgentRecoveryPolicy.canRetry(BrowserAgentActionResult(false, "Not sent", mapOf("outcome" to "not_started")), 0))
         assertFalse(BrowserAgentRecoveryPolicy.canRetry(BrowserAgentActionResult(false, "Unknown", mapOf("outcome" to "unknown")), 0))
         assertFalse(BrowserAgentRecoveryPolicy.canRetry(BrowserAgentActionResult(false, "Not sent", mapOf("outcome" to "not_started")), 1))
+    }
+
+    @Test fun isolatedGeckoDownloadsStillRejectPrivateNetworkDestinations() {
+        assertNull(BrowserAgentDownloadUrlPolicy.rejectionReason("https://example.com/file.pdf"))
+        assertNotNull(BrowserAgentDownloadUrlPolicy.rejectionReason("http://127.0.0.1/file"))
+        assertNotNull(BrowserAgentDownloadUrlPolicy.rejectionReason("http://192.168.1.2/file"))
+        assertNotNull(BrowserAgentDownloadUrlPolicy.rejectionReason("https://user:pass@example.com/file"))
+    }
+
+    @Test fun appControlActionsHaveExpectedConfirmationRequirements() {
+        assertTrue(BrowserAgentActionType.CLOSE_TAB.requiresConfirmationInNormalMode)
+        assertTrue(BrowserAgentActionType.SET_BROWSER_SETTING.requiresConfirmationInNormalMode)
+        assertFalse(BrowserAgentActionType.OPEN_TAB.requiresConfirmationInNormalMode)
+        assertFalse(BrowserAgentActionType.SELECT_TAB.requiresConfirmationInNormalMode)
+        assertFalse(BrowserAgentActionType.ADD_BOOKMARK.requiresConfirmationInNormalMode)
     }
 }

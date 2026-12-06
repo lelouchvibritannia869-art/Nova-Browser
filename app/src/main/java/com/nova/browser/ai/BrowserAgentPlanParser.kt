@@ -53,6 +53,9 @@ internal object BrowserAgentPlanParser {
         require(steps.isNotEmpty() || clarification != null) {
             "The AI planner returned no actions and no clarification request."
         }
+        require(steps.dropLast(1).none { it.type == BrowserAgentActionType.SELECT_TAB || it.type == BrowserAgentActionType.DOWNLOAD_FILE }) {
+            "Tab selection and downloads must be the final task action."
+        }
         require(clarification == null || steps.isEmpty()) {
             "A clarification request cannot be mixed with executable actions."
         }

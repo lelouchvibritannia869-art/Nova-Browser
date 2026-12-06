@@ -29,10 +29,8 @@ internal object BrowserAgentRecoveryPolicy {
 }
 
 /** Android DownloadManager uses a direct network request, not Nova's browser proxy. */
-internal object BrowserAgentDownloadPolicy {
-    fun rejectionReason(mode: TabMode, oneVpnEnabled: Boolean, value: String): String? {
-        if (mode != TabMode.NORMAL) return "Agent downloads are available only in normal tabs; Private and Guest downloads stay disabled."
-        if (oneVpnEnabled) return "Downloads are paused while 1VPN is enabled because Android DownloadManager does not inherit Nova's browser proxy."
+internal object BrowserAgentDownloadUrlPolicy {
+    fun rejectionReason(value: String): String? {
         val uri = runCatching { URI(value.trim()) }.getOrNull()
             ?: return "The download address is invalid."
         if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrBlank() || uri.rawUserInfo != null) {
@@ -43,9 +41,17 @@ internal object BrowserAgentDownloadPolicy {
             host == "::1" || host == "0.0.0.0" || host.startsWith("127.") ||
             host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("169.254.") ||
             host.startsWith("100.64.") || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:") ||
-            Regex("""^172\.(1[6-9]|2[0-9]|3[01])\.""").containsMatchIn(host)
+            Regex("^172\\.(1[6-9]|2[0-9]|3[01])\\.").containsMatchIn(host)
         if (privateHost) return "Downloads from local or private network addresses are blocked."
         return null
+    }
+}
+
+internal object BrowserAgentDownloadPolicy {
+    fun rejectionReason(mode: TabMode, oneVpnEnabled: Boolean, value: String): String? {
+        if (mode != TabMode.NORMAL) return "Android Download Manager downloads are available only in Normal tabs. Isolated tabs must use their Gecko network route."
+        if (oneVpnEnabled) return "Downloads are paused while 1VPN is enabled because Android Download Manager does not inherit Nova's browser proxy."
+        return BrowserAgentDownloadUrlPolicy.rejectionReason(value)
     }
 }
 

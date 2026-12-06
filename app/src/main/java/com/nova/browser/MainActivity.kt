@@ -1357,7 +1357,7 @@ class MainActivity : ComponentActivity() {
                     ).route
                     !BrowserNetworkRoutingPolicy.blocksLoopbackDestination(route, url)
                 },
-                downloadFile = { url, title, actionContext ->
+                downloadFile = { url, title, actionContext, _ ->
                     val reason = com.nova.browser.ai.BrowserAgentDownloadPolicy.rejectionReason(
                         actionContext.mode, settings.read().oneVpnEnabled, url
                     )
@@ -1376,6 +1376,81 @@ class MainActivity : ComponentActivity() {
                                 mapOf("outcome" to "unknown")
                             )
                         }
+                    }
+                },
+                appControl = com.nova.browser.ai.BrowserAgentAppControlApi { action, actionContext ->
+                    if (actionContext.mode != TabMode.NORMAL || actionContext.tabId.isNullOrBlank()) {
+                        com.nova.browser.ai.BrowserAgentActionResult(false, "Tab, settings and bookmark controls are available only in Normal mode.")
+                    } else when (action.type) {
+                        com.nova.browser.ai.BrowserAgentActionType.OPEN_TAB -> {
+                            val targetUrl = action.arguments["url"].orEmpty().trim()
+                            val validUrl = runCatching { java.net.URI(targetUrl).let {
+                                it.scheme?.lowercase() in setOf("http", "https") && !it.host.isNullOrBlank() && it.rawUserInfo == null
+                            } }.getOrDefault(false)
+                            if (!validUrl) com.nova.browser.ai.BrowserAgentActionResult(false, "A new tab requires a valid HTTP(S) address without credentials.")
+                            else if (!tabManager.canCreate(TabMode.NORMAL)) com.nova.browser.ai.BrowserAgentActionResult(false, "The normal-tab limit has been reached.")
+                            else runCatching {
+                                val previousActive = tabManager.activeTabId
+                                val created = tabManager.create(TabMode.NORMAL, targetUrl, action.arguments["title"].orEmpty().ifBlank { "New tab" })
+                                previousActive?.let { tabManager.select(it) }
+                                tabManager.setWorkspace(created.id, activeWorkspace)
+                                persistTabs(); updateTabCount()
+                                com.nova.browser.ai.BrowserAgentActionResult(true, "Opened a background tab: ${created.title}", mapOf("tabUrl" to created.url))
+                            }.getOrElse { com.nova.browser.ai.BrowserAgentActionResult(false, it.message ?: "Could not open a new tab.") }
+                        }
+                        com.nova.browser.ai.BrowserAgentActionType.CLOSE_TAB,
+                        com.nova.browser.ai.BrowserAgentActionType.SELECT_TAB -> {
+                            val url = action.arguments["url"]?.trim().orEmpty()
+                            val title = action.arguments["title"]?.trim().orEmpty()
+                            if ((url.isBlank()) == (title.isBlank())) {
+                                com.nova.browser.ai.BrowserAgentActionResult(false, "Specify exactly one tab URL or title.")
+                            } else {
+                                val matches = tabManager.normalTabs().filter { tab ->
+                                    tab.id != actionContext.tabId && if (url.isNotBlank()) tab.url.equals(url, true) else tab.title.equals(title, true)
+                                }
+                                if (matches.size != 1) com.nova.browser.ai.BrowserAgentActionResult(false, if (matches.isEmpty()) "No matching inactive Normal tab was found." else "More than one tab matches. Use its exact URL.")
+                                else if (action.type == com.nova.browser.ai.BrowserAgentActionType.CLOSE_TAB) {
+                                    closeTab(matches.single().id)
+                                    com.nova.browser.ai.BrowserAgentActionResult(true, "Closed the matching background tab.")
+                                } else if (selectTab(matches.single().id)) {
+                                    com.nova.browser.ai.BrowserAgentActionResult(true, "Selected the matching tab. The browser task is now complete.")
+                                } else com.nova.browser.ai.BrowserAgentActionResult(false, "Nova could not safely select that tab.")
+                            }
+                        }
+                        com.nova.browser.ai.BrowserAgentActionType.SET_BROWSER_SETTING -> {
+                            val name = action.arguments["name"].orEmpty().trim()
+                            val value = action.arguments["value"].orEmpty().trim()
+                            when (name) {
+                                "searchProvider" -> {
+                                    val provider = com.nova.browser.data.SearchProvider.entries.firstOrNull { it.name.equals(value, true) }
+                                    if (provider == null) com.nova.browser.ai.BrowserAgentActionResult(false, "Unsupported search provider.")
+                                    else runCatching { settings.update { it.copy(searchProvider = provider) } }
+                                        .fold(
+                                            { com.nova.browser.ai.BrowserAgentActionResult(true, "Updated the search provider. Future searches will use it.") },
+                                            { com.nova.browser.ai.BrowserAgentActionResult(false, it.message ?: "Could not save the search provider.") }
+                                        )
+                                }
+                                "homePage" -> {
+                                    val safe = value == "nova://home" || runCatching { java.net.URI(value).let {
+                                        it.scheme?.lowercase() in setOf("http", "https") && !it.host.isNullOrBlank() && it.rawUserInfo == null
+                                    } }.getOrDefault(false)
+                                    if (!safe) com.nova.browser.ai.BrowserAgentActionResult(false, "The home page must be nova://home or a valid HTTP(S) URL.")
+                                    else runCatching { settings.update { it.copy(homePage = value) } }
+                                        .fold(
+                                            { com.nova.browser.ai.BrowserAgentActionResult(true, "Updated the home page for future tabs.") },
+                                            { com.nova.browser.ai.BrowserAgentActionResult(false, it.message ?: "Could not save the home page.") }
+                                        )
+                                }
+                                else -> com.nova.browser.ai.BrowserAgentActionResult(false, "Only the search provider and home page can be changed by the agent.")
+                            }
+                        }
+                        com.nova.browser.ai.BrowserAgentActionType.ADD_BOOKMARK -> {
+                            val current = tabManager.find(actionContext.tabId)
+                            val saved = current?.let { bookmarks.add(it.url, it.title) }
+                            if (saved != null) com.nova.browser.ai.BrowserAgentActionResult(true, "Bookmarked ${saved.title}.")
+                            else com.nova.browser.ai.BrowserAgentActionResult(false, "The current page cannot be bookmarked because it is not a valid HTTP(S) page.")
+                        }
+                        else -> com.nova.browser.ai.BrowserAgentActionResult(false, "Unsupported app-level browser action.")
                     }
                 }
             )
