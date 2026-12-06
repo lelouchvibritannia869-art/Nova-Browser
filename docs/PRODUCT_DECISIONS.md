@@ -1,6 +1,6 @@
 # Nova Browser product decisions
 
-Last audited: 2026-12-06 against Find in Page PR #105 at `d469409`, based on `main` at `d0ba5e7`.
+Last audited: 2026-12-06 against Reading List PR #108 at `580a564`, based on `main` at `1c46e69`.
 
 This record describes decisions reflected in the current Android source. A feature is not considered release-verified merely because its UI or source code exists.
 
@@ -37,7 +37,7 @@ Closing Private or Guest requests cleanup of its ephemeral Gecko context. GeckoV
 
 ## Data and account handling
 
-- Bookmarks, history, settings and Normal tab descriptors are local browser data. Private and Guest browsing state is excluded from Normal persistence and cloud sync.
+- Bookmarks, history, the Reading List, settings and Normal tab descriptors are local browser data. Reading List entries are Normal-mode-only and are excluded from Private/Guest sessions and cloud sync. Private and Guest browsing state is excluded from Normal persistence and cloud sync.
 - The password vault is encrypted using Android Keystore-backed encryption. Manual vault sync requires a user-held recovery passphrase; the passphrase is not uploaded.
 - Automatic sync is opt-in, best-effort browser-data sync. Downloads, offline archives and Private/Guest state are excluded. WorkManager scheduling is not exact.
 - Email OTP and sync client code exist, but live Supabase configuration, RLS, deployed RPC behavior and SMTP delivery must be verified in the target project before account sync is treated as production-ready. Service-role and SMTP secrets must never be included in the app.
@@ -45,7 +45,7 @@ Closing Private or Guest requests cleanup of its ephemeral Gecko context. GeckoV
 
 ## Deliberately unavailable or incomplete
 
-- No reading-list feature or split-view browser is present on the audited `main` source.
+- No split-view browser is present on the audited `main` source.
 - There is no unified site-permission manager or complete permission-revocation surface across engines.
 - Arbitrary user wallpaper is not supported; the start page exposes built-in appearance choices.
 - GeckoView offline capture and reverse engine handoff are not implemented.

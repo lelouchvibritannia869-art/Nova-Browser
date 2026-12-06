@@ -1,10 +1,10 @@
 # Nova Browser roadmap
 
-Last audited: 2026-12-06 against Find in Page PR #105 at `d469409`, based on `main` at `d0ba5e7`. Status reflects source and CI, not physical-device acceptance.
+Last audited: 2026-12-06 against Reading List PR #108 at `580a564`, based on `main` at `1c46e69`. Status reflects source and CI, not physical-device acceptance.
 
 ## Current source baseline
 
-The Android source includes the dual-engine browser shell, Normal-tab Cefrium default, isolated GeckoView Private and Guest modes, verified embedded Guest Tor routing, local bookmarks/history/downloads, a Cefrium-only offline archive and Data Saver, password vault/Autofill, AI providers and user-started browser-agent phases 1–4. The app also includes on-demand RSS/news, Nova Flow sharing, and engine-native Find in Page for Cefrium and GeckoView. The initial implementation passed Android debug build and unit tests, CodeQL, shared-core checks, and desktop/iOS CI. Navigation invalidation and accessibility fixes are under fresh CI validation; physical-device find behavior remains unverified.
+The Android source includes the dual-engine browser shell, Normal-tab Cefrium default, isolated GeckoView Private and Guest modes, verified embedded Guest Tor routing, local bookmarks/history/Reading List/downloads, a Cefrium-only offline archive and Data Saver, password vault/Autofill, AI providers and user-started browser-agent phases 1–4. The app also includes on-demand RSS/news, Nova Flow sharing, and engine-native Find in Page for Cefrium and GeckoView. Find in Page passed Android unit tests, debug/release APK builds, CodeQL, shared-core checks, and desktop/iOS CI; physical-device behavior remains unverified. The Reading List implementation is under PR CI validation.
 
 See [Phase status](PHASE_STATUS.md), [Phase 2 feature audit](PHASE2_OPERA_FEATURES.md), and [product decisions](PRODUCT_DECISIONS.md) for feature boundaries. An implementation in source is not production acceptance.
 
@@ -28,7 +28,7 @@ See [Phase status](PHASE_STATUS.md), [Phase 2 feature audit](PHASE2_OPERA_FEATUR
 
 ## Priority 2 — browser experience and data accounting
 
-- Add a reading list only with durable local storage, remove/archive behavior and offline availability claims that match capture quality.
+- Verify Reading List persistence, search, read/unread state and removal on device. It is local to Normal mode and does not claim offline availability; offline snapshots remain a separate Cefrium-only feature.
 - Add split view only with a tested lifecycle and a memory budget suitable for 4 GB devices.
 - Add a unified site-permission and revocation surface only after both engines can report and revoke equivalent permissions.
 - Extend Data Saver only with engine-specific accounting that distinguishes received bytes from measured avoided transfer; add session/cumulative totals before claiming them.
