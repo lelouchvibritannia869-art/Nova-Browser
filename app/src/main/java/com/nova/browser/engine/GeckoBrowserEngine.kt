@@ -270,6 +270,31 @@ class GeckoBrowserEngine(
     override fun goForward() = session.goForward()
     override fun reload() = session.reload()
 
+    override fun findInPage(query: String?, forward: Boolean, isNewSearch: Boolean, callback: (FindInPageResult?) -> Unit) {
+        if (closed) {
+            callback(null)
+            return
+        }
+        val text = query?.trim().orEmpty()
+        if (isNewSearch && text.isEmpty()) {
+            callback(null)
+            return
+        }
+        val finder = session.finder
+        finder.displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL
+        val flags = if (forward) GeckoSession.FINDER_FIND_FORWARD else GeckoSession.FINDER_FIND_BACKWARDS
+        runCatching {
+            finder.find(if (isNewSearch) text else null, flags).accept(
+                { result -> callback(result?.let { FindInPageResult(it.current, it.total) }) },
+                { callback(null) }
+            )
+        }.onFailure { callback(null) }
+    }
+
+    override fun clearFindInPage() {
+        if (!closed) runCatching { session.finder.clear() }
+    }
+
     private fun applyDesktopMode(target: GeckoSession) {
         target.settings.setUserAgentMode(
             if (desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP

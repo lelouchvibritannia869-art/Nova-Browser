@@ -1,16 +1,16 @@
 # Nova Browser roadmap
 
-Last audited: 2026-12-06 against `main` at `8224b32`. Status reflects source and current CI, not physical-device acceptance.
+Last audited: 2026-12-06 against Find in Page PR #105 at `d469409`, based on `main` at `d0ba5e7`. Status reflects source and CI, not physical-device acceptance.
 
 ## Current source baseline
 
-The Android source includes the dual-engine browser shell, Normal-tab Cefrium default, isolated GeckoView Private and Guest modes, verified embedded Guest Tor routing, local bookmarks/history/downloads, a Cefrium-only offline archive and Data Saver, password vault/Autofill, AI providers and user-started browser-agent phases 1–4. The app also includes on-demand RSS/news and Nova Flow sharing. Android CI, shared Rust/web/structure checks, CodeQL, and desktop/iOS CI pass on the audited `main` commit.
+The Android source includes the dual-engine browser shell, Normal-tab Cefrium default, isolated GeckoView Private and Guest modes, verified embedded Guest Tor routing, local bookmarks/history/downloads, a Cefrium-only offline archive and Data Saver, password vault/Autofill, AI providers and user-started browser-agent phases 1–4. The app also includes on-demand RSS/news, Nova Flow sharing, and engine-native Find in Page for Cefrium and GeckoView. The initial implementation passed Android debug build and unit tests, CodeQL, shared-core checks, and desktop/iOS CI. Navigation invalidation and accessibility fixes are under fresh CI validation; physical-device find behavior remains unverified.
 
 See [Phase status](PHASE_STATUS.md), [Phase 2 feature audit](PHASE2_OPERA_FEATURES.md), and [product decisions](PRODUCT_DECISIONS.md) for feature boundaries. An implementation in source is not production acceptance.
 
 ## Priority 0 — physical and release acceptance
 
-- Verify install, cold start, navigation, search, tab/session restore, file chooser, downloads, Autofill, Private/Guest storage isolation, Guest Tor startup/disconnect, offline replay, Data Saver, media and PiP on Android 10+ devices, including the 4 GB target.
+- Verify install, cold start, navigation, search, tab/session restore, file chooser, downloads, Autofill, Private/Guest storage isolation, Guest Tor startup/disconnect, offline replay, Data Saver, Find in Page, media and PiP on Android 10+ devices, including the 4 GB target.
 - Exercise accessibility, keyboard/IME behavior, system bars, permissions and error recovery on the target devices.
 - Test email OTP with a configured SMTP provider, and test encrypted sync/restore/conflicts on two devices. Live Supabase schema, RLS, RPC and SMTP configuration were not verified in this audit.
 - Run the configured BrowserStack smoke workflow when its credentials and app artifact are available.

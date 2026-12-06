@@ -1,6 +1,6 @@
 # Nova Browser product decisions
 
-Last audited: 2026-12-06 against `main` at `8224b32`.
+Last audited: 2026-12-06 against Find in Page PR #105 at `d469409`, based on `main` at `d0ba5e7`.
 
 This record describes decisions reflected in the current Android source. A feature is not considered release-verified merely because its UI or source code exists.
 
@@ -20,6 +20,8 @@ This record describes decisions reflected in the current Android source. A featu
 | Guest | GeckoView in the isolated Gecko process | Embedded Tor service; startup is verified and there is no direct fallback | Separate ephemeral profile/context from Private and Normal |
 
 Engine changes do not transfer cookies, credentials, web storage, POST bodies, or form state. The supported Cefrium-to-Gecko handoff is limited to eligible top-level HTTP(S) GET navigation. Reverse Gecko-to-Cefrium handoff is unavailable. Shared navigation history is Nova browser metadata and does not imply shared website storage.
+
+Find in Page runs locally through each engine’s native find facility on HTTP(S) pages. The panel provides previous/next navigation, active/total match counts, and clears highlights when dismissed. Physical-device behavior remains a release acceptance check.
 
 Closing Private or Guest requests cleanup of its ephemeral Gecko context. GeckoView does not provide a completion callback for context cleanup, so Nova does not claim independently verified secure erasure. Normal tabs may be restored from Nova's local session metadata; Private and Guest tab descriptors are not persisted.
 
