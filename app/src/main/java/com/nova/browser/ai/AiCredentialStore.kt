@@ -47,7 +47,7 @@ class AiCredentialStore(context: Context) {
     }
 
     fun getKey(provider: AiProvider): CharArray? {
-        val value = withStoreLock { readEntries()[provider.name] } ?: return null
+        val value = runCatching { withStoreLock { readEntries()[provider.name] } }.getOrNull() ?: return null
         return runCatching {
             val envelope = Base64.decode(value, Base64.NO_WRAP)
             require(envelope.size > 13 && (envelope[0].toInt() and 0xff) == 12)
@@ -68,12 +68,13 @@ class AiCredentialStore(context: Context) {
         withStoreLock { readEntries().containsKey(provider.name) }
     }.getOrDefault(false)
 
-    fun removeKey(provider: AiProvider) {
+    fun removeKey(provider: AiProvider): Boolean = runCatching {
         withStoreLock {
             val entries = readEntries()
             if (entries.remove(provider.name) != null) writeEntries(entries)
         }
-    }
+        true
+    }.getOrDefault(false)
 
     /** A JVM lock plus an OS file lock serializes instances in one process and across Android processes. */
     private fun <T> withStoreLock(block: () -> T): T = synchronized(PROCESS_LOCK) {
@@ -85,16 +86,14 @@ class AiCredentialStore(context: Context) {
 
     private fun readEntries(): MutableMap<String, String> {
         if (storageFile.isFile) {
-            return runCatching {
-                val json = JSONObject(storageFile.readText(Charsets.UTF_8))
-                val entries = linkedMapOf<String, String>()
-                val keys = json.keys()
-                while (keys.hasNext()) {
-                    val name = keys.next()
-                    json.optString(name, null)?.takeIf { it.isNotBlank() }?.let { entries[name] = it }
-                }
-                entries
-            }.getOrDefault(linkedMapOf())
+            val json = JSONObject(storageFile.readText(Charsets.UTF_8))
+            val entries = linkedMapOf<String, String>()
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val name = keys.next()
+                json.optString(name, null)?.takeIf { it.isNotBlank() }?.let { entries[name] = it }
+            }
+            return entries
         }
 
         // Migrate the earlier encrypted SharedPreferences file once, under the same cross-process lock.

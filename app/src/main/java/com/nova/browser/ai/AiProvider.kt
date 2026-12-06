@@ -64,16 +64,14 @@ class AiProviderSettings(context: Context) {
 
     private fun readEntries(): MutableMap<String, String> {
         if (storageFile.isFile) {
-            return runCatching {
-                val json = JSONObject(storageFile.readText(Charsets.UTF_8))
-                val entries = linkedMapOf<String, String>()
-                val keys = json.keys()
-                while (keys.hasNext()) {
-                    val key = keys.next()
-                    json.optString(key, null)?.let { entries[key] = it }
-                }
-                entries
-            }.getOrDefault(linkedMapOf())
+            val json = JSONObject(storageFile.readText(Charsets.UTF_8))
+            val entries = linkedMapOf<String, String>()
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                json.optString(key, null)?.let { entries[key] = it }
+            }
+            return entries
         }
         val migrated = linkedMapOf<String, String>()
         legacyPrefs.all.forEach { (key, value) -> if (value is String) migrated[key] = value }

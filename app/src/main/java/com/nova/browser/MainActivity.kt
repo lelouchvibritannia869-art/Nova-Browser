@@ -180,6 +180,7 @@ class MainActivity : ComponentActivity() {
     private var pendingFilePrompt: FilePrompt? = null
     private var pendingFileResult: GeckoResult<PromptResponse>? = null
     private val downloadExecutor = Executors.newSingleThreadExecutor()
+    private val agentDownloadExecutor = Executors.newSingleThreadExecutor()
     private val accountExecutor = Executors.newSingleThreadExecutor()
     private val aiExecutor = Executors.newSingleThreadExecutor()
     private val aiImageExecutor = Executors.newSingleThreadExecutor()
@@ -1578,7 +1579,7 @@ class MainActivity : ComponentActivity() {
                         } else {
                             val downloadTitle = title.ifBlank { Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() } ?: "Nova download" }
                             try {
-                                downloadExecutor.execute {
+                                agentDownloadExecutor.execute {
                                     if (cancellation.isCancelled() || !dispatchState.compareAndSet(1, 2)) {
                                         result.set(com.nova.browser.ai.BrowserAgentActionResult(false,
                                             "The download was cancelled before Android Downloads accepted it.", mapOf("outcome" to "not_started")))
@@ -4538,6 +4539,7 @@ class MainActivity : ComponentActivity() {
         aiImageExecutor.shutdownNow()
         newsExecutor.shutdownNow()
         downloadExecutor.shutdown()
+        agentDownloadExecutor.shutdown()
         accountExecutor.shutdown()
         aiExecutor.shutdown()
         super.onDestroy()
