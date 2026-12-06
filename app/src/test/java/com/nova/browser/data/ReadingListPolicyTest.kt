@@ -14,6 +14,7 @@ class ReadingListPolicyTest {
         assertTrue(ReadingListPolicy.normalizedUrl("http://example.com/story") != null)
         assertNull(ReadingListPolicy.normalizedUrl("javascript:alert(1)"))
         assertNull(ReadingListPolicy.normalizedUrl("file:///private/data"))
+        assertNull(ReadingListPolicy.normalizedUrl("https://example.com/${"a".repeat(8_200)}"))
     }
 
     @Test fun searchMatchesTitleAndUrlAndSupportsUnreadFilter() {

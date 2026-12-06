@@ -90,11 +90,17 @@ class ReadingListRepository(context: Context) {
 }
 
 internal object ReadingListPolicy {
-    fun normalizedUrl(value: String): String? = NavigationHistoryPolicy.normalizeUrl(value)
+    fun normalizedUrl(value: String): String? {
+        val clean = value.trim()
+        if (clean.length > MAX_URL_LENGTH) return null
+        return NavigationHistoryPolicy.normalizeUrl(clean)
+    }
 
     fun matches(entry: ReadingListEntry, query: String, unreadOnly: Boolean): Boolean {
         val needle = query.trim()
         return (!unreadOnly || !entry.isRead) &&
             (needle.isEmpty() || entry.title.contains(needle, ignoreCase = true) || entry.url.contains(needle, ignoreCase = true))
     }
+
+    private const val MAX_URL_LENGTH = 8_192
 }
