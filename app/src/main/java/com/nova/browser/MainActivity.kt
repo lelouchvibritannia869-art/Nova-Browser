@@ -159,6 +159,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var tabRepository: TabRepository
     private lateinit var tabManager: BrowserTabManager
     private val engines = linkedMapOf<String, BrowserEngine>()
+    private val pageGenerations = mutableMapOf<String, Long>()
+    private var findDialogPageInvalidation: (() -> Unit)? = null
     private val activeAiRequests = java.util.concurrent.ConcurrentHashMap<String, AiRequestCancellation>()
     private val aiTemporaryChatTabs = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private lateinit var browserContainer: FrameLayout
@@ -479,6 +481,8 @@ class MainActivity : ComponentActivity() {
             }
         } }
         engine.onPageStarted = { url -> runOnUiThread {
+            pageGenerations[tab.id] = (pageGenerations[tab.id] ?: 0L) + 1L
+            if (tabManager.activeTabId == tab.id) findDialogPageInvalidation?.invoke()
             if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
             val tabState = tabManager.find(tab.id) ?: return@runOnUiThread
             val isNovaHome = url.startsWith("data:text/html;base64,")
@@ -1035,7 +1039,8 @@ class MainActivity : ComponentActivity() {
             text = "Enter text to find"
             textSize = 12f
             setPadding(dp(6), 0, dp(6), 0)
-            contentDescription = "Find result count"
+            contentDescription = text
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         fun findButton(label: String, description: String, click: () -> Unit) = Button(this).apply {
             text = label
@@ -1063,29 +1068,44 @@ class MainActivity : ComponentActivity() {
         var requestVersion = 0
         var pendingSearch: Runnable? = null
         var lastSubmittedQuery = ""
+        fun updateMatchCount(value: String) {
+            matchCount.text = value
+            matchCount.contentDescription = value
+        }
         fun issueFind(query: String, forward: Boolean, newSearch: Boolean) {
             val normalized = query.trim()
             if (normalized.isEmpty()) {
                 requestVersion++
-                matchCount.text = "Enter text to find"
+                lastSubmittedQuery = ""
+                updateMatchCount("Enter text to find")
                 engine.clearFindInPage()
                 return
             }
             lastSubmittedQuery = normalized
             val thisRequest = ++requestVersion
-            matchCount.text = "Searching…"
+            val thisPageGeneration = pageGenerations[tabId] ?: 0L
+            updateMatchCount("Searching…")
             engine.findInPage(normalized, forward, newSearch) { result ->
                 runOnUiThread {
-                    if (thisRequest != requestVersion || !dialog.isShowing || browser !== engine || tabManager.activeTabId != tabId) return@runOnUiThread
-                    matchCount.text = when {
+                    if (thisRequest != requestVersion || thisPageGeneration != (pageGenerations[tabId] ?: 0L) ||
+                        !dialog.isShowing || browser !== engine || tabManager.activeTabId != tabId) return@runOnUiThread
+                    updateMatchCount(when {
                         result == null -> "Search unavailable"
                         result.totalMatches == 0 || result.activeMatch == 0 -> "No matches"
-                        result.totalMatches < 0 -> "Match ${result.activeMatch} · counting…"
+                        result.totalMatches < 0 -> "Match ${result.activeMatch} · total unavailable"
                         else -> "${result.activeMatch}/${result.totalMatches}"
-                    }
+                    })
                 }
             }
         }
+        val pageInvalidation: () -> Unit = {
+            requestVersion++
+            pendingSearch?.let(queryInput::removeCallbacks)
+            lastSubmittedQuery = ""
+            engine.clearFindInPage()
+            updateMatchCount("Page changed · search again")
+        }
+        findDialogPageInvalidation = pageInvalidation
         val watcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -1094,7 +1114,8 @@ class MainActivity : ComponentActivity() {
                 val query = s?.toString().orEmpty()
                 requestVersion++
                 if (query.isBlank()) {
-                    matchCount.text = "Enter text to find"
+                    lastSubmittedQuery = ""
+                    updateMatchCount("Enter text to find")
                     engine.clearFindInPage()
                     return
                 }
@@ -1113,18 +1134,19 @@ class MainActivity : ComponentActivity() {
         }
         previousButton.setOnClickListener {
             pendingSearch?.let(queryInput::removeCallbacks)
-            val query = queryInput.text.toString().ifBlank { lastSubmittedQuery }
+            val query = queryInput.text.toString()
             issueFind(query, false, query.trim() != lastSubmittedQuery)
         }
         nextButton.setOnClickListener {
             pendingSearch?.let(queryInput::removeCallbacks)
-            val query = queryInput.text.toString().ifBlank { lastSubmittedQuery }
+            val query = queryInput.text.toString()
             issueFind(query, true, query.trim() != lastSubmittedQuery)
         }
         dialog.setOnDismissListener {
             pendingSearch?.let(queryInput::removeCallbacks)
             queryInput.removeTextChangedListener(watcher)
             engine.clearFindInPage()
+            if (findDialogPageInvalidation === pageInvalidation) findDialogPageInvalidation = null
         }
         dialog.setOnShowListener {
             queryInput.requestFocus()

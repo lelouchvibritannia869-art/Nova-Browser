@@ -55,6 +55,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private var runtimeStarted = false
     @Volatile private var loadedPageUrl = ""
     @Volatile private var loadedPageGeneration = 0L
+    private var findDialogPageInvalidation: (() -> Unit)? = null
     @Volatile private var activityResumed = false
     private val guest get() = mode == TabMode.GUEST
     private val route get() = if (guest) BrowserNetworkRoute.TOR else BrowserNetworkRoute.DIRECT
@@ -108,46 +109,66 @@ class IsolatedGeckoActivity : ComponentActivity() {
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT
         }
-        val count = TextView(this).apply { text = "Enter text to search" }
+        val count = TextView(this).apply {
+            text = "Enter text to search"
+            contentDescription = text
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(query)
             addView(count)
         }
         var generation = 0
+        var searchNeedsRestart = false
         var dialog: AlertDialog? = null
+        fun updateCount(value: String) {
+            count.text = value
+            count.contentDescription = value
+        }
         fun search(forward: Boolean, isNewSearch: Boolean) {
             val text = query.text.toString().trim()
             if (text.isEmpty()) {
                 generation++
-                count.text = "Enter text to search"
+                updateCount("Enter text to search")
                 activeSession.finder.clear()
                 return
             }
             val request = ++generation
+            val pageGeneration = loadedPageGeneration
+            val beginNewSearch = isNewSearch || searchNeedsRestart
+            searchNeedsRestart = false
             val flags = if (forward) GeckoSession.FINDER_FIND_FORWARD else GeckoSession.FINDER_FIND_BACKWARDS
             activeSession.finder.displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL
             runCatching {
-                activeSession.finder.find(if (isNewSearch) text else null, flags).accept(
+                activeSession.finder.find(if (beginNewSearch) text else null, flags).accept(
                     { result ->
                         runOnUiThread {
-                            if (request != generation || dialog?.isShowing != true || session !== activeSession || query.text.toString().trim() != text) return@runOnUiThread
-                            count.text = when {
+                            if (request != generation || pageGeneration != loadedPageGeneration || dialog?.isShowing != true ||
+                                session !== activeSession || query.text.toString().trim() != text) return@runOnUiThread
+                            updateCount(when {
                                 result == null -> "Search unavailable"
-                                result.total < 0 -> if (result.current == 0) "No matches" else "Match ${result.current} · counting…"
+                                result.total < 0 -> if (result.current == 0) "No matches" else "Match ${result.current} · total unavailable"
                                 result.total == 0 -> "No matches"
                                 else -> "${result.current.coerceAtLeast(1)} of ${result.total}"
-                            }
+                            })
                         }
                     },
                     {
                         runOnUiThread {
-                            if (request == generation && dialog?.isShowing == true) count.text = "Search unavailable"
+                            if (request == generation && pageGeneration == loadedPageGeneration && dialog?.isShowing == true) updateCount("Search unavailable")
                         }
                     }
                 )
-            }.onFailure { count.text = "Search unavailable" }
+            }.onFailure { updateCount("Search unavailable") }
         }
+        val pageInvalidation: () -> Unit = {
+            generation++
+            searchNeedsRestart = query.text.isNotBlank()
+            activeSession.finder.clear()
+            updateCount("Page changed · search again")
+        }
+        findDialogPageInvalidation = pageInvalidation
         val created = AlertDialog.Builder(this)
             .setTitle("Find in page")
             .setView(content)
@@ -166,7 +187,11 @@ class IsolatedGeckoActivity : ComponentActivity() {
             })
             query.requestFocus()
         }
-        created.setOnDismissListener { generation++; activeSession.finder.clear() }
+        created.setOnDismissListener {
+            generation++
+            activeSession.finder.clear()
+            if (findDialogPageInvalidation === pageInvalidation) findDialogPageInvalidation = null
+        }
         created.show()
     }
 
@@ -258,7 +283,11 @@ class IsolatedGeckoActivity : ComponentActivity() {
                 override fun onPageStart(session: GeckoSession, url: String) {
                     loadedPageUrl = url
                     loadedPageGeneration += 1L
-                    runOnUiThread { address.setText(url); status.text = if (guest) "Guest · Tor" else "Private · Direct" }
+                    runOnUiThread {
+                        findDialogPageInvalidation?.invoke()
+                        address.setText(url)
+                        status.text = if (guest) "Guest · Tor" else "Private · Direct"
+                    }
                 }
             }
             next.contentDelegate = object : GeckoSession.ContentDelegate {
