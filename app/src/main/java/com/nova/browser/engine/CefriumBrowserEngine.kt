@@ -109,6 +109,7 @@ class CefriumBrowserEngine(
     @Volatile private var mediaPlaying = false
     @Volatile private var safeGetNavigation = true
     private val completedDownloadIds = ConcurrentHashMap.newKeySet<Int>()
+    @Volatile private var findResultCallback: ((FindInPageResult?) -> Unit)? = null
 
     private val mediaPoll = object : Runnable {
         override fun run() {
@@ -354,6 +355,11 @@ class CefriumBrowserEngine(
         browser.setOnTitleChangedListener { title ->
             if (!title.isNullOrBlank()) onTitleChanged?.invoke(title)
         }
+        browser.setOnFindResultListener(object : CefriumBrowser.OnFindResultListener {
+            override fun onFindResult(activeMatch: Int, totalMatches: Int) {
+                findResultCallback?.invoke(FindInPageResult(activeMatch, totalMatches))
+            }
+        })
 
         browser.setDownloadClient(object : CefriumDownloadClient {
             override fun onBeforeDownload(
@@ -650,6 +656,21 @@ class CefriumBrowserEngine(
     override fun goForward() { safeGetNavigation = false; if (browser.canGoForward()) browser.goForward() }
     override fun reload() { safeGetNavigation = false; browser.reload() }
 
+    override fun findInPage(query: String?, forward: Boolean, isNewSearch: Boolean, callback: (FindInPageResult?) -> Unit) {
+        val text = query?.trim().orEmpty()
+        if (text.isEmpty() || closed || browser.isClosed()) {
+            callback(null)
+            return
+        }
+        findResultCallback = callback
+        browser.find(text, forward, false, !isNewSearch)
+    }
+
+    override fun clearFindInPage() {
+        findResultCallback = null
+        if (!closed && !browser.isClosed()) browser.stopFinding(true)
+    }
+
     override fun canSafelyHandoffCurrentPage(): Boolean {
         if (!safeGetNavigation || browser.isClosed()) return false
         return runCatching {
@@ -711,6 +732,7 @@ class CefriumBrowserEngine(
         handler.removeCallbacks(finishCaptureRunnable)
         captureState = null
         resourceOwners.clear()
+        findResultCallback = null
         if (closed) return
         handler.removeCallbacksAndMessages(null)
         mediaPlaying = false
