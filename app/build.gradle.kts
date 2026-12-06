@@ -47,7 +47,7 @@ android {
 }
 dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
-    implementation("androidx.appcompat:appcompat:1.7.1")
+    implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("com.google.android.material:material:1.13.0")
     implementation("org.mozilla.geckoview:geckoview:149.0.20260330092855")
     implementation("info.guardianproject:tor-android:0.4.9.17.1")
