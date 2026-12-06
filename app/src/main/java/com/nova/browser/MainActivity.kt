@@ -1957,7 +1957,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showOfflinePages() {
-        val engine = browser as? CefriumBrowserEngine ?: return
+        val engine = browser as? CefriumBrowserEngine ?: run {
+            Toast.makeText(this, "Offline pages are available only in Cefrium tabs.", Toast.LENGTH_LONG).show()
+            return
+        }
         val records = engine.offlinePageList()
         if (records.isEmpty()) {
             Toast.makeText(this, "No offline pages saved on this device", Toast.LENGTH_SHORT).show()
@@ -3312,6 +3315,78 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showSettings() {
+        NovaSettingsHub(this) { action ->
+            when (action) {
+                "home" -> navigate(settings.read().homePage)
+                "default_browser" -> openDefaultBrowserSettings()
+                "appearance" -> showAppearanceSettings()
+                "search" -> chooseSearchProvider()
+                "protection" -> showProtectionSettings()
+                "site_privacy" -> showSitePrivacySettings()
+                "vault" -> openPasswordVault()
+                "tabs" -> showTabs()
+                "downloads" -> showDownloads()
+                "ai" -> showAiAssistant()
+                "api_keys" -> showAiKeyManager()
+                "account" -> showNovaAccount()
+                "history" -> showHistory()
+                "bookmarks" -> showBookmarks()
+                "offline" -> showOfflinePages()
+                "about" -> showAboutNova()
+            }
+        }.show()
+    }
+
+    private fun showAppearanceSettings() {
+        val themes = listOf(
+            com.nova.browser.data.HomePageTheme.KALI_DRAGON,
+            com.nova.browser.data.HomePageTheme.LIGHT
+        )
+        val current = settings.read()
+        val selector = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                themes.map { it.label }
+            )
+            setSelection(themes.indexOf(current.homePageTheme).coerceAtLeast(0))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("New tab appearance")
+            .setMessage("Choose the appearance used by Nova's start page.")
+            .setView(selector)
+            .setPositiveButton("Save") { _, _ ->
+                val selected = themes.getOrElse(selector.selectedItemPosition) { current.homePageTheme }
+                runCatching { settings.update { it.copy(homePageTheme = selected) } }
+                    .onSuccess {
+                        if (currentUrl == NOVA_HOME_URL) navigate(NOVA_HOME_URL)
+                        Toast.makeText(this, "New tab appearance saved", Toast.LENGTH_SHORT).show()
+                    }
+                    .onFailure {
+                        Toast.makeText(this, "Appearance could not be saved", Toast.LENGTH_LONG).show()
+                    }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun openDefaultBrowserSettings() {
+        runCatching {
+            startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+        }.onFailure {
+            Toast.makeText(this, "Default-app settings are unavailable on this device", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun showAboutNova() {
+        AlertDialog.Builder(this)
+            .setTitle("About Nova")
+            .setMessage("Nova Browser\nVersion ${BuildConfig.VERSION_NAME}\n\nA privacy-focused browser with separate Normal, Private and Guest browsing modes.")
+            .setPositiveButton("Done", null)
+            .show()
+    }
+
+    private fun showProtectionSettings() {
         val current = settings.read()
         val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_NO
         val page = if (night) Color.rgb(16, 17, 24) else Color.rgb(247, 248, 252)
@@ -3332,14 +3407,14 @@ class MainActivity : ComponentActivity() {
             addView(root)
         }
         root.addView(TextView(this).apply {
-            text = "Make Nova yours"
+            text = "Protection and connection"
             textSize = 22f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setTextColor(primaryText)
             setPadding(dp(2), dp(2), dp(2), dp(3))
         })
         root.addView(TextView(this).apply {
-            text = "Your browser, your rules. Changes are saved on this device."
+            text = "Control browser privacy, DNS, data use and proxy routing."
             textSize = 13f
             setTextColor(secondaryText)
             setPadding(dp(2), 0, dp(2), dp(16))
@@ -3554,7 +3629,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val dialogTitle = TextView(this).apply {
-            text = "Nova settings"
+            text = "Privacy & protection"
             textSize = 20f
             includeFontPadding = false
             gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
