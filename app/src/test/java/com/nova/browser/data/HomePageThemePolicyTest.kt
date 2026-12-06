@@ -9,7 +9,12 @@ class HomePageThemePolicyTest {
         assertEquals(HomePageTheme.KALI_DRAGON, HomePageTheme.from("unknown"))
     }
 
-    @Test fun knownThemesAreRestoredByName() {
-        HomePageTheme.values().forEach { theme -> assertEquals(theme, HomePageTheme.from(theme.name)) }
+    @Test fun implementedThemesAreRestoredByName() {
+        assertEquals(HomePageTheme.KALI_DRAGON, HomePageTheme.from(HomePageTheme.KALI_DRAGON.name))
+        assertEquals(HomePageTheme.LIGHT, HomePageTheme.from(HomePageTheme.LIGHT.name))
+    }
+
+    @Test fun legacyMidnightThemeNormalizesToTheImplementedDarkTheme() {
+        assertEquals(HomePageTheme.KALI_DRAGON, HomePageTheme.from("MIDNIGHT"))
     }
 }

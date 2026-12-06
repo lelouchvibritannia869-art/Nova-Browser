@@ -64,7 +64,9 @@ class AiCredentialStore(context: Context) {
         }.getOrElse { null }
     }
 
-    fun hasKey(provider: AiProvider): Boolean = withStoreLock { readEntries().containsKey(provider.name) }
+    fun hasKey(provider: AiProvider): Boolean = runCatching {
+        withStoreLock { readEntries().containsKey(provider.name) }
+    }.getOrDefault(false)
 
     fun removeKey(provider: AiProvider) {
         withStoreLock {
@@ -83,14 +85,16 @@ class AiCredentialStore(context: Context) {
 
     private fun readEntries(): MutableMap<String, String> {
         if (storageFile.isFile) {
-            val json = JSONObject(storageFile.readText(Charsets.UTF_8))
-            val entries = linkedMapOf<String, String>()
-            val keys = json.keys()
-            while (keys.hasNext()) {
-                val name = keys.next()
-                json.optString(name, null)?.takeIf { it.isNotBlank() }?.let { entries[name] = it }
-            }
-            return entries
+            return runCatching {
+                val json = JSONObject(storageFile.readText(Charsets.UTF_8))
+                val entries = linkedMapOf<String, String>()
+                val keys = json.keys()
+                while (keys.hasNext()) {
+                    val name = keys.next()
+                    json.optString(name, null)?.takeIf { it.isNotBlank() }?.let { entries[name] = it }
+                }
+                entries
+            }.getOrDefault(linkedMapOf())
         }
 
         // Migrate the earlier encrypted SharedPreferences file once, under the same cross-process lock.

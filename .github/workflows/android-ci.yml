@@ -35,13 +35,34 @@ jobs:
         run: cargo install cargo-ndk --locked
       - name: Build shared Rust core for Android ABIs
         run: cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 build --release -p nova-core
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "9.7.1"
       - name: Run Android unit tests
-        run: gradle --no-daemon :app:testDebugUnitTest
+        run: ./gradlew --no-daemon :app:testDebugUnitTest
       - name: Build ABI-split debug APKs
-        run: gradle --no-daemon :app:assembleDebug
+        run: ./gradlew --no-daemon :app:assembleDebug
+      - name: Build optimized release APKs
+        run: ./gradlew --no-daemon :app:assembleRelease
+      - name: Enforce 250 MiB release APK budget
+        shell: bash
+        run: |
+          set -euo pipefail
+          max_bytes=$((250 * 1024 * 1024))
+          mapfile -t release_apks < <(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print | sort)
+          if (( ${#release_apks[@]} == 0 )); then
+            echo '::error::No release APKs were produced.'
+            exit 1
+          fi
+          for apk in "${release_apks[@]}"; do
+            size_bytes=$(stat -c '%s' "$apk")
+            size_mib=$(awk -v bytes="$size_bytes" 'BEGIN { printf "%.2f", bytes / 1048576 }')
+            echo "$apk: $size_mib MiB"
+            if (( size_bytes > max_bytes )); then
+              echo "::error::$apk exceeds the 250 MiB APK budget."
+              exit 1
+            fi
+          done
       - name: Report arm64 APK size
         run: du -h app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
       - uses: actions/upload-artifact@v4

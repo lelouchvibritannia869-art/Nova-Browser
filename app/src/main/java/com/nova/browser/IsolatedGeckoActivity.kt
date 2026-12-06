@@ -9,6 +9,7 @@ import android.os.IBinder
 import android.os.Process
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.*
@@ -116,6 +117,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         val waiter: PendingAgentDownload?, val onComplete: (Boolean) -> Unit
     )
     @Volatile private var loadedPageGeneration = 0L
+    private var findDialogPageInvalidation: (() -> Unit)? = null
     @Volatile private var activityResumed = false
     private val guest get() = mode == TabMode.GUEST
     private val route get() = if (guest) BrowserNetworkRoute.TOR else BrowserNetworkRoute.DIRECT
@@ -151,6 +153,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         }
         bar.addView(button("‹") { session?.goBack() })
         bar.addView(button("↻") { session?.reload() })
+        bar.addView(button("Find") { showFindInPage() })
         address = EditText(this).apply {
             hint = "Search or enter address"; setSingleLine(true)
             setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
@@ -167,6 +170,99 @@ class IsolatedGeckoActivity : ComponentActivity() {
         web = GeckoView(this)
         root.addView(bar); root.addView(status); root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
+    }
+
+    private fun showFindInPage() {
+        val activeSession = session ?: return
+        val query = EditText(this).apply {
+            hint = "Find on this page"
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT
+        }
+        val count = TextView(this).apply {
+            text = "Enter text to search"
+            contentDescription = text
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(query)
+            addView(count)
+        }
+        var generation = 0
+        var searchNeedsRestart = false
+        var dialog: AlertDialog? = null
+        fun updateCount(value: String) {
+            count.text = value
+            count.contentDescription = value
+        }
+        fun search(forward: Boolean, isNewSearch: Boolean) {
+            val text = query.text.toString().trim()
+            if (text.isEmpty()) {
+                generation++
+                updateCount("Enter text to search")
+                activeSession.finder.clear()
+                return
+            }
+            val request = ++generation
+            val pageGeneration = loadedPageGeneration
+            val beginNewSearch = isNewSearch || searchNeedsRestart
+            searchNeedsRestart = false
+            val flags = if (forward) GeckoSession.FINDER_FIND_FORWARD else GeckoSession.FINDER_FIND_BACKWARDS
+            activeSession.finder.displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL
+            runCatching {
+                activeSession.finder.find(if (beginNewSearch) text else null, flags).accept(
+                    { result ->
+                        runOnUiThread {
+                            if (request != generation || pageGeneration != loadedPageGeneration || dialog?.isShowing != true ||
+                                session !== activeSession || query.text.toString().trim() != text) return@runOnUiThread
+                            updateCount(when {
+                                result == null -> "Search unavailable"
+                                result.total < 0 -> if (result.current == 0) "No matches" else "Match ${result.current} · total unavailable"
+                                result.total == 0 -> "No matches"
+                                else -> "${result.current.coerceAtLeast(1)} of ${result.total}"
+                            })
+                        }
+                    },
+                    {
+                        runOnUiThread {
+                            if (request == generation && pageGeneration == loadedPageGeneration && dialog?.isShowing == true) updateCount("Search unavailable")
+                        }
+                    }
+                )
+            }.onFailure { updateCount("Search unavailable") }
+        }
+        val pageInvalidation: () -> Unit = {
+            generation++
+            searchNeedsRestart = query.text.isNotBlank()
+            activeSession.finder.clear()
+            updateCount("Page changed · search again")
+        }
+        findDialogPageInvalidation = pageInvalidation
+        val created = AlertDialog.Builder(this)
+            .setTitle("Find in page")
+            .setView(content)
+            .setNegativeButton("Previous", null)
+            .setNeutralButton("Next", null)
+            .setPositiveButton("Done", null)
+            .create()
+        dialog = created
+        created.setOnShowListener {
+            created.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { search(false, false) }
+            created.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { search(true, false) }
+            query.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: android.text.Editable?) { search(true, true) }
+            })
+            query.requestFocus()
+        }
+        created.setOnDismissListener {
+            generation++
+            activeSession.finder.clear()
+            if (findDialogPageInvalidation === pageInvalidation) findDialogPageInvalidation = null
+        }
+        created.show()
     }
 
     private fun startTor() {
@@ -258,7 +354,11 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     pageLoading = true
                     loadedPageUrl = url
                     loadedPageGeneration += 1L
-                    runOnUiThread { address.setText(url); status.text = if (guest) "Guest · Tor" else "Private · Direct" }
+                    runOnUiThread {
+                        findDialogPageInvalidation?.invoke()
+                        address.setText(url)
+                        status.text = if (guest) "Guest · Tor" else "Private · Direct"
+                    }
                 }
                 override fun onPageStop(session: GeckoSession, success: Boolean) {
                     pageLoading = false
@@ -461,7 +561,10 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     return@setPositiveButton
                 }
                 val provider = providers.getOrElse(providerSpinner.selectedItemPosition) { providerSettings.provider() }
-                providerSettings.save(provider, modelInput.text.toString())
+                if (!providerSettings.save(provider, modelInput.text.toString())) {
+                    Toast.makeText(this, "Could not save AI provider settings.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
                 val credentials = AiCredentialStore(this)
                 if (credentials.hasKey(provider)) startAgentTask(prompt)
                 else requestProviderKey(provider, prompt)
@@ -582,7 +685,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     buildString {
                         append(pending.type.name.replace('_', ' '))
                         pending.arguments.toSortedMap().forEach { (name, value) ->
-                            append("\n").append(name).append(": ").append(value.take(240))
+                            append("\n").append(name).append(": ").append(value)
                         }
                         pending.description?.takeIf { it.isNotBlank() }?.let { append("\n\nReason: ").append(it.take(400)) }
                     }

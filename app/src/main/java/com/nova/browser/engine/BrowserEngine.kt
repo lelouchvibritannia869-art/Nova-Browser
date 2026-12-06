@@ -20,6 +20,8 @@ data class NavigationRecord(
     val visitedAt: Long = System.currentTimeMillis()
 )
 
+data class FindInPageResult(val activeMatch: Int, val totalMatches: Int)
+
 object EngineSelectionPolicy {
     fun preferredEngine(mode: TabMode): EngineType =
         if (mode == TabMode.NORMAL) EngineType.CEFRIUM else EngineType.GECKO
@@ -43,6 +45,11 @@ interface BrowserEngine {
     fun goBack()
     fun goForward() {}
     fun reload()
+    /** Searches the active document. A null query with [isNewSearch] false repeats the previous query where supported. */
+    fun findInPage(query: String?, forward: Boolean, isNewSearch: Boolean, callback: (FindInPageResult?) -> Unit) {
+        callback(null)
+    }
+    fun clearFindInPage() {}
     /** Returns visible page text only after an explicit user request. */
     fun extractPageText(callback: (String?) -> Unit) { callback(null) }
     /** Agent-only page context may include safe field labels; normal summaries must not receive that metadata. */

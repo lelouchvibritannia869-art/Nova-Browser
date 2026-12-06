@@ -33,23 +33,28 @@ class AiProviderSettings(context: Context) {
     private val lockFile = File(appContext.noBackupFilesDir, "nova-ai-provider-settings.lock")
     private val legacyPrefs = appContext.getSharedPreferences("nova_ai_settings", Context.MODE_PRIVATE)
 
-    fun provider(): AiProvider = withStoreLock {
-        val name = readEntries()["provider"] ?: AiProvider.PERPLEXITY.name
-        runCatching { AiProvider.valueOf(name) }.getOrDefault(AiProvider.PERPLEXITY)
-    }
+    fun provider(): AiProvider = runCatching {
+        withStoreLock {
+            val name = readEntries()["provider"] ?: AiProvider.PERPLEXITY.name
+            runCatching { AiProvider.valueOf(name) }.getOrDefault(AiProvider.PERPLEXITY)
+        }
+    }.getOrDefault(AiProvider.PERPLEXITY)
 
-    fun model(provider: AiProvider): String = withStoreLock {
-        readEntries()["model_${provider.name}"]?.takeIf { it.isNotBlank() } ?: provider.defaultModel
-    }
+    fun model(provider: AiProvider): String = runCatching {
+        withStoreLock {
+            readEntries()["model_${provider.name}"]?.takeIf { it.isNotBlank() } ?: provider.defaultModel
+        }
+    }.getOrDefault(provider.defaultModel)
 
-    fun save(provider: AiProvider, model: String) {
+    fun save(provider: AiProvider, model: String): Boolean = runCatching {
         withStoreLock {
             val entries = readEntries()
             entries["provider"] = provider.name
             entries["model_${provider.name}"] = model.trim().take(120).ifBlank { provider.defaultModel }
             writeEntries(entries)
         }
-    }
+        true
+    }.getOrDefault(false)
 
     /** A JVM lock plus an OS file lock serializes instances in one process and across Android processes. */
     private fun <T> withStoreLock(block: () -> T): T = synchronized(PROCESS_LOCK) {
@@ -59,14 +64,16 @@ class AiProviderSettings(context: Context) {
 
     private fun readEntries(): MutableMap<String, String> {
         if (storageFile.isFile) {
-            val json = JSONObject(storageFile.readText(Charsets.UTF_8))
-            val entries = linkedMapOf<String, String>()
-            val keys = json.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                json.optString(key, null)?.let { entries[key] = it }
-            }
-            return entries
+            return runCatching {
+                val json = JSONObject(storageFile.readText(Charsets.UTF_8))
+                val entries = linkedMapOf<String, String>()
+                val keys = json.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    json.optString(key, null)?.let { entries[key] = it }
+                }
+                entries
+            }.getOrDefault(linkedMapOf())
         }
         val migrated = linkedMapOf<String, String>()
         legacyPrefs.all.forEach { (key, value) -> if (value is String) migrated[key] = value }

@@ -1,49 +1,61 @@
 # Nova Browser roadmap
 
-Status changes only after source implementation and automated checks. Physical-device acceptance is tracked separately.
+Last audited: 2026-12-06 against Reading List PR #108 at `580a564`, based on `main` at `1c46e69`. Status reflects source and CI, not physical-device acceptance.
 
-## Priority 0 — finish the current feature stack
+## Current source baseline
 
-- Complete and merge Batch A, B and C plus the Phase 6–12 acceptance integration through a small number of reviewed PRs.
-- Keep `main` protected; do not bypass required checks or branch rules.
-- Re-run Android unit/instrumentation, ABI release-size, CodeQL, shared-core and desktop/iOS CI on the final head.
+The Android source includes the dual-engine browser shell, Normal-tab Cefrium default, isolated GeckoView Private and Guest modes, verified embedded Guest Tor routing, local bookmarks/history/Reading List/downloads, a Cefrium-only offline archive and Data Saver, password vault/Autofill, AI providers and user-started browser-agent phases 1–4. The app also includes on-demand RSS/news, Nova Flow sharing, and engine-native Find in Page for Cefrium and GeckoView. Find in Page passed Android unit tests, debug/release APK builds, CodeQL, shared-core checks, and desktop/iOS CI; physical-device behavior remains unverified. The Reading List implementation is under PR CI validation.
 
-## Priority 1 — release acceptance
+See [Phase status](PHASE_STATUS.md), [Phase 2 feature audit](PHASE2_OPERA_FEATURES.md), and [product decisions](PRODUCT_DECISIONS.md) for feature boundaries. An implementation in source is not production acceptance.
 
-- Test install, cold start, search, tabs, file chooser, downloads, Autofill, Private/Guest isolation, offline pages, Data Saver, media and PiP on the 4 GB Android target.
-- Verify email OTP delivery with a real SMTP provider.
-- Run BrowserStack launch/address-bar smoke and a real two-device sync/restore/conflict test.
-- Configure Android signing secrets and verify a signed release artifact.
-- Validate desktop packages and the iOS Simulator build; configure Apple signing before device distribution.
+## Priority 0 — physical and release acceptance
 
-## Priority 2 — privacy and engine gaps
+- Verify install, cold start, navigation, search, tab/session restore, file chooser, downloads, Autofill, Private/Guest storage isolation, Guest Tor startup/disconnect, offline replay, Data Saver, Find in Page, media and PiP on Android 10+ devices, including the 4 GB target.
+- Exercise accessibility, keyboard/IME behavior, system bars, permissions and error recovery on the target devices.
+- Test email OTP with a configured SMTP provider, and test encrypted sync/restore/conflicts on two devices. Live Supabase schema, RLS, RPC and SMTP configuration were not verified in this audit.
+- Run the configured BrowserStack smoke workflow when its credentials and app artifact are available.
+- Configure Android signing secrets and verify signed release APKs. Release builds without them are unsigned and are not store-ready.
+- Validate desktop packages and the iOS Simulator archive; configure Apple signing before device distribution.
 
-- Extend browser-scoped 1VPN to Android VPNService only after provider/server integration, credential handling and DNS/WebRTC leak validation; do not label secure DNS as a VPN.
-- Improve Cefrium/Gecko per-site cookie, JavaScript, tracker and GPC parity; verify `Sec-GPC` behavior on every request.
-- Add GeckoView offline capture or clearly keep offline save limited to Cefrium until a resource-complete path exists.
+## Priority 1 — privacy and engine gaps
+
+- Keep Private and Guest on GeckoView with distinct ephemeral profiles; keep Guest Tor fail-closed and verify actual DNS/WebRTC behavior on device.
+- Improve Cefrium/Gecko per-site cookie, JavaScript, tracker and GPC parity only where each engine exposes reliable controls. Do not imply a unified site-permission manager exists.
+- Keep offline save explicitly limited to Cefrium Normal tabs until GeckoView and dynamic-resource capture can be made safe and verifiable.
 - Add reverse GeckoView-to-Cefrium handoff only when request-method safety can be proven.
 - Expand offline coverage for lazy/dynamic resources and service-worker content without replaying unsafe requests.
+- Keep 1VPN browser-scoped. Android-wide VPNService would require provider/server integration, credential handling and DNS/WebRTC leak validation.
 
-## Priority 3 — AI and browser experience
+## Priority 2 — browser experience and data accounting
 
-- Keep model names editable and update defaults only after provider API verification.
-- Add request cancellation, provider error recovery, usage display where provider APIs expose reliable usage, and API-key rotation UX.
-- Keep page text extraction on-demand, treat it as untrusted content, and never persist Private/Guest conversations.
+- Verify Reading List persistence, search, read/unread state and removal on device. It is local to Normal mode and does not claim offline availability; offline snapshots remain a separate Cefrium-only feature.
+- Add split view only with a tested lifecycle and a memory budget suitable for 4 GB devices.
+- Add a unified site-permission and revocation surface only after both engines can report and revoke equivalent permissions.
+- Extend Data Saver only with engine-specific accounting that distinguishes received bytes from measured avoided transfer; add session/cumulative totals before claiming them.
+- Continue improving media and PiP recovery per engine without claiming identical playback or DRM support.
+
+## Priority 3 — AI and account quality
+
+- Keep provider and model support grounded in live API contracts; model names remain editable and provider-specific failures must be visible.
+- Preserve cancellation, key rotation and usage reporting only where the provider exposes reliable usage data.
+- Keep page extraction on-demand, treat page text as untrusted, and never persist Private/Guest conversations.
+- Keep Private/Guest AI actions unavailable where their provider traffic cannot follow the selected route.
 - Preserve local-only search suggestions by default; any online suggestions must be opt-in with clear query-sharing disclosure.
 
-## Priority 4 — platform quality
+## Priority 4 — performance and maintainability
 
-- Expand desktop/iOS shells only with tests and platform-specific UX; do not claim Android feature parity.
-- Continue memory profiling on 4 GB devices and keep the native-engine cap conservative under memory pressure.
+- Profile startup, tab switching, engine teardown and memory pressure on 4 GB Android devices. Keep the live native-engine cap conservative without sacrificing recovery.
+- Keep Gradle, NDK, Rust and SDK versions aligned with CI, and make local build instructions reproducible.
+- Expand desktop/iOS only with platform-specific UX and tests; do not claim Android feature parity.
 - Add real-device regression automation only when the target device and credentials are configured.
 
 ## Explicit non-claims
 
-Nova provides 1VPN only as a browser-scoped HTTPS proxy for regular Cefrium tabs and Guest-only Tor routing through Orbot; it does not provide Android-wide VPNService or guarantee complete DNS/WebRTC/per-site privacy parity. It also does not provide complete offline copies for every engine, reverse engine handoff, or production-verified media behavior on every Android device.
-
+1VPN is a browser-scoped proxy, not Android-wide VPNService. Guest Tor is not Tor Browser equivalence and has not passed an anonymity audit. Nova does not claim complete ad blocking, complete DNS/WebRTC protection, full per-site privacy parity, complete offline copies for every engine, reverse engine handoff, or production-verified media behavior on every Android device.
 
 ## Batch E — optional browser experience features (2026-12-01)
-- Added on-demand AI image generation using the user's locally stored ChatGPT/OpenAI API key and `gpt-image-1`; generated images are saved to Pictures/Nova. Prompts are sent directly to OpenAI, are not stored in Nova chat history, and provider charges may apply. Requests are disabled on Guest/Tor and 1VPN routes because the provider connection does not inherit those routes.
-- Added an explicit-on-demand Google News RSS reader for India, World, Sports and Cricket. Feed requests are not scheduled or backgrounded; Guest/Tor and 1VPN routes are blocked because RSS uses a direct app connection. Headlines are external and may vary by region/source availability.
-- Expanded Share page into Nova Flow: a user-triggered Android Sharesheet action for sending a page title, web link and optional note to another app/device (including Quick Share where available). Nova does not retain a Flow history or claim automatic cross-device Nova sync. Guest mode warns that the link leaves the Tor route.
-- Added unit tests for feed URL policy and safe Flow share payload construction. Physical device acceptance and live OpenAI/RSS network tests remain part of release validation.
+
+- Added on-demand AI image generation using the locally stored user API key; generated images are saved to Pictures/Nova. Prompts go to the selected provider and are not stored in Nova chat history. Requests are disabled on Guest/Tor and 1VPN routes because the provider connection does not inherit those routes.
+- Added an explicit-on-demand Google News RSS reader for India, World, Sports and Cricket. Feed requests are not scheduled or backgrounded; Guest/Tor and 1VPN routes are blocked because RSS uses a direct app connection.
+- Expanded Share page into Nova Flow: a user-triggered Android Sharesheet action for sending a page title, web link and optional note to another app/device. Nova does not retain a Flow history or claim automatic cross-device Nova sync. Guest mode warns that the link leaves the Tor route.
+- Unit tests cover feed URL policy and safe Flow share payload construction. Physical device acceptance and live provider/RSS network tests remain part of release validation.
