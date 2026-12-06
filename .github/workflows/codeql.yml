@@ -35,17 +35,17 @@ jobs:
           set -o pipefail
       - name: Install Android SDK, NDK and CMake
         run: sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
-      - name: Set up Gradle 9.7.1
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
+      - name: Set up Gradle from Wrapper
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '9.7.1'
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
         with:
           languages: java-kotlin
           build-mode: manual
       - name: Build Kotlin sources for CodeQL extraction
-        run: gradle --no-daemon :app:compileDebugKotlin
+        run: ./gradlew --no-daemon :app:compileDebugKotlin
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@v4
         with:
