@@ -64,11 +64,23 @@ class BrowserAgentPhase34PoliciesTest {
         assertFalse(BrowserAgentRecoveryPolicy.canRetry(BrowserAgentActionResult(false, "Not sent", mapOf("outcome" to "not_started")), 1))
     }
 
-    @Test fun isolatedGeckoDownloadsStillRejectPrivateNetworkDestinations() {
+    @Test fun isolatedAgentDownloadsRejectPrivateReservedAndCredentialedDestinations() {
         assertNull(BrowserAgentDownloadUrlPolicy.rejectionReason("https://example.com/file.pdf"))
-        assertNotNull(BrowserAgentDownloadUrlPolicy.rejectionReason("http://127.0.0.1/file"))
-        assertNotNull(BrowserAgentDownloadUrlPolicy.rejectionReason("http://192.168.1.2/file"))
-        assertNotNull(BrowserAgentDownloadUrlPolicy.rejectionReason("https://user:pass@example.com/file"))
+        assertNull(BrowserAgentDownloadUrlPolicy.rejectionReason("https://1.1.1.1/file.pdf"))
+        listOf(
+            "http://127.0.0.1/file", "http://192.168.1.2/file", "http://172.16.0.1/file",
+            "http://100.64.0.1/file", "http://198.18.0.1/file", "http://203.0.113.1/file",
+            "http://[fc00::1]/file", "http://[::ffff:127.0.0.1]/file", "https://user:pass@example.com/file"
+        ).forEach { assertNotNull(BrowserAgentDownloadUrlPolicy.rejectionReason(it)) }
+    }
+
+    @Test fun privateDnsResultsAreRejectedButPublicAddressesRemainAllowed() {
+        assertTrue(BrowserAgentDownloadUrlPolicy.isNonPublicAddress(java.net.InetAddress.getByName("10.0.0.1")))
+        assertTrue(BrowserAgentDownloadUrlPolicy.isNonPublicAddress(java.net.InetAddress.getByName("169.254.1.1")))
+        assertTrue(BrowserAgentDownloadUrlPolicy.isNonPublicAddress(java.net.InetAddress.getByName("198.18.0.1")))
+        assertTrue(BrowserAgentDownloadUrlPolicy.isNonPublicAddress(java.net.InetAddress.getByName("fc00::1")))
+        assertTrue(BrowserAgentDownloadUrlPolicy.isNonPublicAddress(java.net.InetAddress.getByName("2001:db8::1")))
+        assertFalse(BrowserAgentDownloadUrlPolicy.isNonPublicAddress(java.net.InetAddress.getByName("1.1.1.1")))
     }
 
     @Test fun appControlActionsHaveExpectedConfirmationRequirements() {

@@ -2,6 +2,9 @@ package com.nova.browser.ai
 
 import com.nova.browser.engine.TabMode
 import java.net.URI
+import java.net.InetAddress
+import java.net.Inet4Address
+import java.net.Inet6Address
 import org.json.JSONObject
 
 /** Redacts common credentials before page text is sent to an AI provider or shown in results. */
@@ -43,7 +46,34 @@ internal object BrowserAgentDownloadUrlPolicy {
             host.startsWith("100.64.") || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:") ||
             Regex("^172\\.(1[6-9]|2[0-9]|3[01])\\.").containsMatchIn(host)
         if (privateHost) return "Downloads from local or private network addresses are blocked."
+        if (host.contains(':') || host.matches(Regex("[0-9.]+"))) {
+            val address = runCatching { InetAddress.getByName(host) }.getOrNull()
+                ?: return "The download address contains an invalid IP literal."
+            if (isNonPublicAddress(address)) return "Downloads from local, private or reserved network addresses are blocked."
+        }
         return null
+    }
+
+    fun isNonPublicAddress(address: InetAddress): Boolean {
+        if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress ||
+            address.isSiteLocalAddress || address.isMulticastAddress) return true
+        val bytes = address.address.map { it.toInt() and 0xff }
+        if (address is Inet4Address) {
+            val a = bytes[0]; val b = bytes[1]; val c = bytes[2]
+            return a == 0 || (a == 100 && b in 64..127) ||
+                (a == 192 && ((b == 0 && (c == 0 || c == 2)) || (b == 88 && c == 99))) ||
+                (a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100))) ||
+                (a == 203 && b == 0 && c == 113) || a >= 224
+        }
+        if (address is Inet6Address) {
+            if ((bytes[0] and 0xfe) == 0xfc || (bytes[0] == 0xfe && (bytes[1] and 0xc0) == 0x80) || bytes[0] == 0xff) return true
+            if (bytes.take(10).all { it == 0 } && bytes[10] == 0xff && bytes[11] == 0xff) {
+                return isNonPublicAddress(InetAddress.getByAddress(address.address.copyOfRange(12, 16)))
+            }
+            if (bytes.take(12).all { it == 0 }) return true
+            if (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0d && bytes[3] == 0xb8) return true
+        }
+        return false
     }
 }
 

@@ -1365,55 +1365,85 @@ class MainActivity : ComponentActivity() {
                 downloadFile = { url, title, actionContext, cancellation ->
                     val result = java.util.concurrent.atomic.AtomicReference<com.nova.browser.ai.BrowserAgentActionResult?>(null)
                     val latch = java.util.concurrent.CountDownLatch(1)
-                    val dispatchLock = Any()
-                    var abandoned = false
-                    runOnUiThread {
-                        synchronized(dispatchLock) {
-                            if (abandoned) {
-                                result.set(com.nova.browser.ai.BrowserAgentActionResult(false, "The download dispatch was cancelled before it started.", mapOf("outcome" to "not_started")))
-                                latch.countDown()
-                                return@runOnUiThread
-                            }
-                        }
-                        val targetStillCurrent = !cancellation.isCancelled() && actionContext.mode == TabMode.NORMAL &&
+                    // 0=waiting for UI validation, 1=queued, 2=revalidating, 3=enqueue authorized, 4=finished, 5=abandoned.
+                    val dispatchState = java.util.concurrent.atomic.AtomicInteger(0)
+                    fun currentTargetReason(): String? {
+                        val targetStillCurrent = !isFinishing && !isDestroyed && !cancellation.isCancelled() && actionContext.mode == TabMode.NORMAL &&
                             actionContext.tabId == tab.id && actionContext.engineIdentity === agentEngine &&
                             agentEngine.documentGeneration == actionContext.documentGeneration &&
                             tabManager.activeTabId == tab.id && tabManager.find(tab.id) != null &&
                             browser === agentEngine && engines[tab.id] === agentEngine
-                        if (!targetStillCurrent) {
-                            result.set(com.nova.browser.ai.BrowserAgentActionResult(false,
-                                "The active tab or engine changed before the download started.", mapOf("outcome" to "not_started")))
+                        return if (targetStillCurrent) com.nova.browser.ai.BrowserAgentDownloadPolicy.rejectionReason(
+                            actionContext.mode, settings.read().oneVpnEnabled, url
+                        ) else "The active tab, engine or document changed before the download started."
+                    }
+                    runOnUiThread {
+                        val reason = currentTargetReason()
+                        if (reason != null) {
+                            result.set(com.nova.browser.ai.BrowserAgentActionResult(false, reason, mapOf("outcome" to "not_started")))
+                            dispatchState.set(4)
+                            latch.countDown()
+                        } else if (!dispatchState.compareAndSet(0, 1)) {
+                            result.set(com.nova.browser.ai.BrowserAgentActionResult(false, "The download dispatch was cancelled before it started.", mapOf("outcome" to "not_started")))
+                            dispatchState.set(4)
+                            latch.countDown()
                         } else {
-                            synchronized(dispatchLock) {
-                                if (abandoned) result.set(com.nova.browser.ai.BrowserAgentActionResult(false, "The download dispatch was cancelled before it started.", mapOf("outcome" to "not_started")))
-                                else {
-                                    val reason = com.nova.browser.ai.BrowserAgentDownloadPolicy.rejectionReason(
-                                        actionContext.mode, settings.read().oneVpnEnabled, url
-                                    )
-                                    if (reason != null) result.set(com.nova.browser.ai.BrowserAgentActionResult(false, reason))
-                                    else {
-                                        val downloadTitle = title.ifBlank { Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() } ?: "Nova download" }
-                                        val downloadId = downloads.enqueue(url, downloadTitle)
-                                        result.set(if (downloadId != null)
-                                            com.nova.browser.ai.BrowserAgentActionResult(true, "The download was added to Android Downloads.", mapOf("downloadId" to downloadId.toString()))
-                                        else com.nova.browser.ai.BrowserAgentActionResult(false,
-                                            "Android Download Manager did not confirm the request. Check Downloads before retrying.", mapOf("outcome" to "unknown")))
+                            val downloadTitle = title.ifBlank { Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() } ?: "Nova download" }
+                            try {
+                                downloadExecutor.execute {
+                                    if (cancellation.isCancelled() || !dispatchState.compareAndSet(1, 2)) {
+                                        result.set(com.nova.browser.ai.BrowserAgentActionResult(false,
+                                            "The download was cancelled before Android Downloads accepted it.", mapOf("outcome" to "not_started")))
+                                        dispatchState.compareAndSet(1, 4)
+                                    } else {
+                                        val latestReason = java.util.concurrent.atomic.AtomicReference<String?>(null)
+                                        val validationLatch = java.util.concurrent.CountDownLatch(1)
+                                        runOnUiThread {
+                                            latestReason.set(currentTargetReason())
+                                            validationLatch.countDown()
+                                        }
+                                        val validated = try { validationLatch.await(5, java.util.concurrent.TimeUnit.SECONDS) } catch (_: InterruptedException) {
+                                            Thread.currentThread().interrupt()
+                                            false
+                                        }
+                                        if (!validated || latestReason.get() != null || cancellation.isCancelled() || !dispatchState.compareAndSet(2, 3)) {
+                                            result.set(com.nova.browser.ai.BrowserAgentActionResult(false,
+                                                latestReason.get() ?: "The download was cancelled or its target changed before dispatch.", mapOf("outcome" to "not_started")))
+                                            dispatchState.compareAndSet(2, 4)
+                                        } else if (cancellation.isCancelled() || dispatchState.get() != 3) {
+                                            result.set(com.nova.browser.ai.BrowserAgentActionResult(false,
+                                                "The download was cancelled before Android Downloads accepted it.", mapOf("outcome" to "not_started")))
+                                            dispatchState.compareAndSet(3, 4)
+                                        } else {
+                                            val downloadId = runCatching { downloads.enqueue(url, downloadTitle) }.getOrNull()
+                                            result.set(if (downloadId != null)
+                                                com.nova.browser.ai.BrowserAgentActionResult(true, "The download was added to Android Downloads.", mapOf("downloadId" to downloadId.toString()))
+                                            else com.nova.browser.ai.BrowserAgentActionResult(false,
+                                                "Android Download Manager did not confirm the request. Check Downloads before retrying.", mapOf("outcome" to "unknown")))
+                                            dispatchState.compareAndSet(3, 4)
+                                        }
                                     }
+                                    latch.countDown()
                                 }
+                            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                                dispatchState.set(4)
+                                result.set(com.nova.browser.ai.BrowserAgentActionResult(false, "Nova could not queue the download.", mapOf("outcome" to "not_started")))
+                                latch.countDown()
                             }
                         }
-                        latch.countDown()
                     }
                     val completed = try { latch.await(10, java.util.concurrent.TimeUnit.SECONDS) } catch (_: InterruptedException) {
-                        synchronized(dispatchLock) { if (latch.count > 0L) abandoned = true }
+                        val previous = dispatchState.getAndSet(5)
+                        result.set(com.nova.browser.ai.BrowserAgentActionResult(false,
+                            "The download dispatch was interrupted. Check Downloads before retrying.", mapOf("outcome" to if (previous >= 3) "unknown" else "not_started")))
                         Thread.currentThread().interrupt()
                         false
                     }
-                    val timedOut = if (!completed) synchronized(dispatchLock) {
-                        if (latch.count > 0L) { abandoned = true; true } else false
-                    } else false
-                    if (timedOut) result.set(com.nova.browser.ai.BrowserAgentActionResult(false,
-                        "The download could not be dispatched in time. Check Downloads before retrying.", mapOf("outcome" to "unknown")))
+                    if (!completed) {
+                        val previous = dispatchState.getAndSet(5)
+                        if (previous != 4) result.set(com.nova.browser.ai.BrowserAgentActionResult(false,
+                            "The download dispatch timed out. Check Downloads before retrying.", mapOf("outcome" to if (previous >= 3) "unknown" else "not_started")))
+                    }
                     result.get() ?: com.nova.browser.ai.BrowserAgentActionResult(false, "Nova received no download result.", mapOf("outcome" to "unknown"))
                 },
                 appControl = com.nova.browser.ai.BrowserAgentAppControlApi { action, actionContext ->
@@ -1449,8 +1479,7 @@ class MainActivity : ComponentActivity() {
                                 if (matches.size != 1) com.nova.browser.ai.BrowserAgentActionResult(false, if (matches.isEmpty()) "No matching inactive Normal tab was found." else "More than one tab matches. Use its exact URL.")
                                 else if (action.type == com.nova.browser.ai.BrowserAgentActionType.CLOSE_TAB) {
                                     val closingId = matches.single().id
-                                    closeTab(closingId)
-                                    if (tabManager.find(closingId) == null) com.nova.browser.ai.BrowserAgentActionResult(true, "Closed the matching background tab.")
+                                    if (closeTab(closingId)) com.nova.browser.ai.BrowserAgentActionResult(true, "Closed the matching background tab.")
                                     else com.nova.browser.ai.BrowserAgentActionResult(false, "Nova kept the tab because its engine could not close safely.")
                                 } else if (selectTab(matches.single().id)) {
                                     com.nova.browser.ai.BrowserAgentActionResult(true, "Selected the matching tab. The browser task is now complete.")
@@ -1466,7 +1495,11 @@ class MainActivity : ComponentActivity() {
                                     if (provider == null) com.nova.browser.ai.BrowserAgentActionResult(false, "Unsupported search provider.")
                                     else runCatching { settings.update { it.copy(searchProvider = provider) } }
                                         .fold(
-                                            { com.nova.browser.ai.BrowserAgentActionResult(true, "Updated the search provider. Future searches will use it.") },
+                                            {
+                                                providerButton.text = provider.label.take(3).uppercase()
+                                                if (currentUrl == NOVA_HOME_URL) navigate(NOVA_HOME_URL)
+                                                com.nova.browser.ai.BrowserAgentActionResult(true, "Updated the search provider. The Nova home search is ready to use it.")
+                                            },
                                             { com.nova.browser.ai.BrowserAgentActionResult(false, it.message ?: "Could not save the search provider.") }
                                         )
                                 }

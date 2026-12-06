@@ -30,11 +30,15 @@ import com.nova.browser.engine.*
 import org.mozilla.geckoview.*
 import org.torproject.jni.TorService
 import java.io.File
-import java.io.InputStream
+import java.io.FileOutputStream
 import java.net.Proxy
+import java.net.UnknownHostException
 import java.net.InetSocketAddress
 import java.net.URI
 import java.util.concurrent.CountDownLatch
+import okhttp3.Dns
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicBoolean
 import java.net.URLEncoder
@@ -48,6 +52,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         const val EXTRA_INITIAL_URL = "com.nova.browser.extra.ISOLATED_GECKO_URL"
         private const val REQUEST_SAVE_ISOLATED_DOWNLOAD = 8417
         private const val MAX_ISOLATED_DOWNLOAD_BYTES = 250L * 1024L * 1024L
+        private const val MAX_AGENT_DOWNLOAD_REDIRECTS = 5
     }
     private lateinit var mode: TabMode
     private lateinit var settings: BrowserSettingsRepository
@@ -88,18 +93,23 @@ class IsolatedGeckoActivity : ComponentActivity() {
         val url: String, val title: String, val cancellation: BrowserAgentCancellationSignal,
         val latch: CountDownLatch = CountDownLatch(1),
         val result: AtomicReference<BrowserAgentActionResult?> = AtomicReference(null),
-        val body: AtomicReference<InputStream?> = AtomicReference(null),
         val tempFile: AtomicReference<File?> = AtomicReference(null),
-        val active: AtomicBoolean = AtomicBoolean(true),
-        val responseReceived: AtomicBoolean = AtomicBoolean(false),
-        val navigationClaimed: AtomicBoolean = AtomicBoolean(false)
+        val copyTask: AtomicReference<java.util.concurrent.Future<*>?> = AtomicReference(null),
+        val networkCall: AtomicReference<okhttp3.Call?> = AtomicReference(null),
+        val exportTask: AtomicReference<java.util.concurrent.Future<*>?> = AtomicReference(null),
+        val exportOutput: AtomicReference<java.io.OutputStream?> = AtomicReference(null),
+        val active: AtomicBoolean = AtomicBoolean(true)
     ) {
         fun abandon() {
             active.set(false)
-            runCatching { body.getAndSet(null)?.close() }
+            networkCall.getAndSet(null)?.cancel()
+            copyTask.getAndSet(null)?.cancel(true)
+            exportTask.getAndSet(null)?.cancel(true)
+            runCatching { exportOutput.getAndSet(null)?.close() }
             runCatching { tempFile.getAndSet(null)?.delete() }
         }
     }
+    private data class AgentDownloadPayload(val file: File, val mimeType: String, val displayName: String)
     private data class PendingExport(
         val file: File, val mimeType: String, val displayName: String,
         val waiter: PendingAgentDownload?, val onComplete: (Boolean) -> Unit
@@ -251,31 +261,12 @@ class IsolatedGeckoActivity : ComponentActivity() {
                 }
                 override fun onPageStop(session: GeckoSession, success: Boolean) {
                     pageLoading = false
-                    val waiter = pendingAgentDownload
-                    if (success && waiter != null && waiter.active.get() && waiter.navigationClaimed.get() &&
-                        !waiter.responseReceived.get() && sameDownloadDestination(waiter.url, loadedPageUrl)) {
-                        completeAgentDownload(waiter, BrowserAgentActionResult(false,
-                            "Gecko rendered this URL as a page instead of returning a downloadable attachment. Inline page content cannot be exported by this agent action.",
-                            mapOf("outcome" to "not_started")))
-                    }
                 }
             }
             next.navigationDelegate = object : GeckoSession.NavigationDelegate {
                 override fun onLoadRequest(
                     session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest
-                ): GeckoResult<AllowOrDeny>? {
-                    val waiter = pendingAgentDownload
-                    if (waiter != null && waiter.active.get()) {
-                        if (sameDownloadDestination(waiter.url, request.uri) && waiter.navigationClaimed.compareAndSet(false, true))
-                            return GeckoResult.fromValue(AllowOrDeny.ALLOW)
-                        if (!sameDownloadDestination(waiter.url, request.uri)) {
-                            completeAgentDownload(waiter, BrowserAgentActionResult(false,
-                                "Nova blocked a download redirect before loading the new destination.", mapOf("outcome" to "unknown")))
-                        }
-                        return GeckoResult.fromValue(AllowOrDeny.DENY)
-                    }
-                    return GeckoResult.fromValue(AllowOrDeny.ALLOW)
-                }
+                ): GeckoResult<AllowOrDeny>? = GeckoResult.fromValue(AllowOrDeny.ALLOW)
             }
             next.contentDelegate = object : GeckoSession.ContentDelegate {
                 override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
@@ -400,7 +391,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
                 settings.read().searchProvider.template + URLEncoder.encode(query, "UTF-8")
             },
             isNavigationAllowed = { url -> !BrowserNetworkRoutingPolicy.blocksLoopbackDestination(route, url) },
-            downloadFile = { url, title, _, cancellation -> downloadThroughGecko(url, title, cancellation) },
+            downloadFile = { url, title, _, cancellation -> downloadThroughIsolatedRoute(url, title, cancellation) },
             providerProxy = {
                 if (!guest) null else {
                     val port = torService?.socksPort ?: 0
@@ -432,10 +423,16 @@ class IsolatedGeckoActivity : ComponentActivity() {
             setSingleLine(true)
             setText(providerSettings.model(providerSettings.provider()))
         }
+        var providerSelectionInitialized = false
         providerSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
-                modelInput.setText(providers.getOrElse(position) { AiProvider.PERPLEXITY }.defaultModel)
+                if (!providerSelectionInitialized) {
+                    providerSelectionInitialized = true
+                    return
+                }
+                val selected = providers.getOrElse(position) { AiProvider.PERPLEXITY }
+                modelInput.setText(providerSettings.model(selected))
             }
         }
         val promptInput = EditText(this).apply {
@@ -553,7 +550,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
             completeAgentDownload(waiter, BrowserAgentActionResult(false, "The download was cancelled.", mapOf("outcome" to "unknown")))
         }
         pendingExport?.takeIf { it.waiter != null }?.let { export ->
-            pendingExport = null; export.file.delete(); export.waiter?.abandon()
+            export.file.delete(); export.waiter?.abandon()
             if (export.waiter != null && pendingAgentDownload === export.waiter)
                 completeAgentDownload(export.waiter, BrowserAgentActionResult(false, "The download was cancelled before export.", mapOf("outcome" to "unknown")))
         }
@@ -580,7 +577,15 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     return
                 }
                 val completed = AtomicBoolean(false)
-                val action = gate.action?.description ?: "Run the next browser action"
+                val action = gate.action?.let { pending ->
+                    buildString {
+                        append(pending.type.name.replace('_', ' '))
+                        pending.arguments.toSortedMap().forEach { (name, value) ->
+                            append("\n").append(name).append(": ").append(value.take(240))
+                        }
+                        pending.description?.takeIf { it.isNotBlank() }?.let { append("\n\nReason: ").append(it.take(400)) }
+                    }
+                } ?: "Run the next browser action"
                 AlertDialog.Builder(this)
                     .setTitle("Approve browser action?")
                     .setMessage("$action\n\nThis action is limited to the current ${mode.name.lowercase()} session.")
@@ -627,7 +632,18 @@ class IsolatedGeckoActivity : ComponentActivity() {
                         .setOnCancelListener { finishAgent("The task was stopped while viewing page text.", runtime, generation) }.show()
                 } else advance()
             }
-            BrowserAgentGateStatus.COMPLETED -> finishAgent(gate.result?.message ?: "The requested browser task is complete.", runtime, generation)
+            BrowserAgentGateStatus.COMPLETED -> {
+                val message = gate.result?.message ?: "The requested browser task is complete."
+                val pageText = gate.result?.details?.get("untrustedPageText")?.take(8_000)
+                if (pageText.isNullOrBlank()) finishAgent(message, runtime, generation)
+                else {
+                    val content = TextView(this).apply { text = pageText; setTextIsSelectable(true); setPadding(24, 16, 24, 16) }
+                    AlertDialog.Builder(this).setTitle("Page text · Untrusted website content")
+                        .setView(ScrollView(this).apply { addView(content) })
+                        .setPositiveButton("Done") { _, _ -> finishAgent(message, runtime, generation) }
+                        .setOnCancelListener { finishAgent("The task was stopped while viewing page text.", runtime, generation) }.show()
+                }
+            }
             BrowserAgentGateStatus.FAILED -> {
                 val result = gate.result
                 if (result?.details?.get("outcome") == "not_started" && result.details["retryAllowed"] != "false") {
@@ -668,31 +684,69 @@ class IsolatedGeckoActivity : ComponentActivity() {
         }
     }
 
-    private fun downloadThroughGecko(
+    private fun downloadThroughIsolatedRoute(
         url: String,
         title: String,
         cancellation: BrowserAgentCancellationSignal
     ): BrowserAgentActionResult {
-        BrowserAgentDownloadUrlPolicy.rejectionReason(url)?.let { return BrowserAgentActionResult(false, it) }
+        validateAgentDownloadUrl(url)?.let { return BrowserAgentActionResult(false, it, mapOf("outcome" to "not_started")) }
         val waiter = PendingAgentDownload(url, title.ifBlank { "Nova download" }, cancellation)
+        val startLatch = CountDownLatch(1)
         runOnUiThread {
             val activeSession = session
-            if (activeSession == null || !isAgentSessionAvailable(activeSession)) {
-                waiter.result.set(BrowserAgentActionResult(false, "The isolated Gecko session or Tor route is unavailable."))
-                waiter.latch.countDown()
-            } else if (pageLoading) {
-                waiter.result.set(BrowserAgentActionResult(false, "The current page is still loading. Wait for it to finish before starting an isolated download.", mapOf("outcome" to "not_started")))
-                waiter.latch.countDown()
-            } else if (pendingAgentDownload != null) {
-                waiter.result.set(BrowserAgentActionResult(false, "Another isolated download is already waiting for export."))
-                waiter.latch.countDown()
-            } else {
-                pendingAgentDownload = waiter
-                web.isEnabled = false
-                runCatching { activeSession.loadUri(url) }.onFailure { error ->
-                    completeAgentDownload(waiter, BrowserAgentActionResult(false, error.message ?: "Gecko could not start the download.", mapOf("outcome" to "not_started")))
+            when {
+                activeSession == null || !isAgentSessionAvailable(activeSession) -> {
+                    waiter.result.set(BrowserAgentActionResult(false, "The isolated browser or its protected route is unavailable.", mapOf("outcome" to "not_started")))
+                    waiter.latch.countDown()
+                }
+                pendingAgentDownload != null -> {
+                    waiter.result.set(BrowserAgentActionResult(false, "Another isolated agent download is already active.", mapOf("outcome" to "not_started")))
+                    waiter.latch.countDown()
+                }
+                cancellation.isCancelled() || !waiter.active.get() -> {
+                    waiter.result.set(BrowserAgentActionResult(false, "The download was cancelled before it started.", mapOf("outcome" to "not_started")))
+                    waiter.latch.countDown()
+                }
+                else -> {
+                    pendingAgentDownload = waiter
+                    web.isEnabled = false
+                    try {
+                        val future = downloadExecutor.submit {
+                            try {
+                                val payload = fetchAgentDownload(waiter)
+                                runOnUiThread {
+                                    if (!waiter.active.get() || pendingAgentDownload !== waiter) {
+                                        payload.file.delete()
+                                    } else if (closing || isFinishing || isDestroyed) {
+                                        payload.file.delete()
+                                        completeAgentDownload(waiter, BrowserAgentActionResult(false, "The isolated session closed before export.", mapOf("outcome" to "unknown")))
+                                    } else {
+                                        promptExport(payload.file, payload.mimeType, payload.displayName, waiter) { saved ->
+                                            completeAgentDownload(waiter, if (saved && waiter.active.get())
+                                                BrowserAgentActionResult(true, "The file was exported through the isolated download route.")
+                                            else BrowserAgentActionResult(false, "The file export was cancelled or the task was stopped. The temporary copy was discarded.", mapOf("outcome" to "unknown")))
+                                        }
+                                    }
+                                }
+                            } catch (error: Exception) {
+                                runOnUiThread {
+                                    if (pendingAgentDownload === waiter) completeAgentDownload(waiter,
+                                        BrowserAgentActionResult(false, error.message ?: "The isolated download failed safely.", mapOf("outcome" to "unknown")))
+                                }
+                            }
+                        }
+                        waiter.copyTask.set(future)
+                        if (!waiter.active.get()) waiter.copyTask.getAndSet(null)?.cancel(true)
+                    } catch (_: java.util.concurrent.RejectedExecutionException) {
+                        completeAgentDownload(waiter, BrowserAgentActionResult(false, "Nova could not queue the isolated download.", mapOf("outcome" to "not_started")))
+                    }
                 }
             }
+            startLatch.countDown()
+        }
+        if (!startLatch.await(10, TimeUnit.SECONDS)) {
+            waiter.abandon()
+            return BrowserAgentActionResult(false, "The isolated download could not be started in time.", mapOf("outcome" to "unknown"))
         }
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(150)
         while (!waiter.latch.await(250, TimeUnit.MILLISECONDS)) {
@@ -700,94 +754,165 @@ class IsolatedGeckoActivity : ComponentActivity() {
                 waiter.abandon()
                 runOnUiThread {
                     if (pendingAgentDownload === waiter) {
-                        runCatching { session?.stop() }
-                        pendingExport?.takeIf { it.waiter === waiter }?.let { export ->
-                            pendingExport = null
-                            export.file.delete()
-                        }
                         pendingAgentDownload = null
                         web.isEnabled = true
                     }
+                    pendingExport?.takeIf { it.waiter === waiter }?.file?.delete()
                 }
-                return BrowserAgentActionResult(false, if (cancellation.isCancelled()) "The download was cancelled before export." else "The download did not finish before timeout. Check the page before retrying.", mapOf("outcome" to "unknown"))
+                return BrowserAgentActionResult(false,
+                    if (cancellation.isCancelled()) "The isolated download was cancelled. Any unfinished transfer was stopped."
+                    else "The isolated download timed out. Any unfinished transfer was stopped; check the selected destination before retrying.",
+                    mapOf("outcome" to "unknown"))
             }
         }
-        return waiter.result.get() ?: BrowserAgentActionResult(false, "Nova received no download result.", mapOf("outcome" to "unknown"))
+        return waiter.result.get() ?: BrowserAgentActionResult(false, "Nova received no isolated download result.", mapOf("outcome" to "unknown"))
     }
 
-    private fun sameDownloadDestination(expectedUrl: String, actualUrl: String): Boolean {
-        val expected = runCatching { URI(expectedUrl) }.getOrNull() ?: return false
-        val actual = runCatching { URI(actualUrl) }.getOrNull() ?: return false
-        fun effectivePort(uri: URI): Int = if (uri.port >= 0) uri.port else when (uri.scheme?.lowercase()) { "https" -> 443; "http" -> 80; else -> -1 }
-        return expected.rawUserInfo == null && actual.rawUserInfo == null &&
-            expected.scheme.equals(actual.scheme, true) && expected.host.equals(actual.host, true) &&
-            effectivePort(expected) == effectivePort(actual) && expected.rawPath == actual.rawPath &&
-            expected.rawQuery == actual.rawQuery
+    private fun fetchAgentDownload(waiter: PendingAgentDownload): AgentDownloadPayload {
+        val proxy = if (guest) {
+            val port = torService?.socksPort ?: 0
+            check(torReady && torBound && port in 1..65_535 && TorProxyAvailability.hasSocksHandshake(port, 1_000)) {
+                "Guest Tor is unavailable. The download was not sent directly."
+            }
+            Proxy(Proxy.Type.SOCKS, InetSocketAddress(TorProxyAvailability.SOCKS_HOST, port))
+        } else Proxy.NO_PROXY
+        val clientBuilder = OkHttpClient.Builder()
+            .proxy(proxy)
+            .retryOnConnectionFailure(false)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+        if (!guest) {
+            clientBuilder.dns(Dns { hostname ->
+                val addresses = Dns.SYSTEM.lookup(hostname)
+                if (addresses.isEmpty() || addresses.any { BrowserAgentDownloadUrlPolicy.isNonPublicAddress(it) }) {
+                    throw UnknownHostException("The download host resolved to a local or non-public address.")
+                }
+                addresses
+            })
+        }
+        val client = clientBuilder.build()
+        try {
+            var currentUrl = waiter.url
+            var redirects = 0
+            while (true) {
+                check(waiter.active.get() && !waiter.cancellation.isCancelled() && !Thread.currentThread().isInterrupted) {
+                    "The isolated download was cancelled."
+                }
+                validateAgentDownloadUrl(currentUrl)?.let { throw java.io.IOException(it) }
+                val call = client.newCall(Request.Builder().url(currentUrl).get().build())
+                waiter.networkCall.set(call)
+                if (!waiter.active.get() || waiter.cancellation.isCancelled()) {
+                    call.cancel()
+                    throw java.io.IOException("The isolated download was cancelled.")
+                }
+                val response = call.execute()
+                var redirectUrl: String? = null
+                var payload: AgentDownloadPayload? = null
+                try {
+                    response.use { received ->
+                    if (received.code in setOf(300, 301, 302, 303, 307, 308)) {
+                        if (redirects >= MAX_AGENT_DOWNLOAD_REDIRECTS) throw java.io.IOException("The download exceeded the redirect limit.")
+                        val location = received.header("Location")?.takeIf { it.isNotBlank() }
+                            ?: throw java.io.IOException("The download redirect did not include a destination.")
+                        val resolved = received.request.url.resolve(location)?.toString()
+                            ?: throw java.io.IOException("The download redirect destination is invalid.")
+                        validateAgentDownloadUrl(resolved)?.let { throw java.io.IOException("Redirect blocked: $it") }
+                        val oldScheme = received.request.url.scheme
+                        val newScheme = runCatching { URI(resolved).scheme?.lowercase() }.getOrNull()
+                        if (oldScheme == "https" && newScheme != "https") throw java.io.IOException("Nova blocked an HTTPS-to-HTTP download downgrade.")
+                        redirects += 1
+                        redirectUrl = resolved
+                    } else {
+                        if (received.code == 206) throw java.io.IOException("Partial download responses are not supported.")
+                        if (!received.isSuccessful) throw java.io.IOException("The download server returned HTTP ${received.code}.")
+                        val body = received.body ?: throw java.io.IOException("The download response did not contain a file body.")
+                        val length = body.contentLength()
+                        if (length > MAX_ISOLATED_DOWNLOAD_BYTES) throw java.io.IOException("The file exceeds the isolated download limit (250 MB).")
+                        val fallbackName = received.request.url.encodedPath.substringAfterLast('/').takeIf { it.isNotBlank() } ?: "download"
+                        val dispositionName = received.header("Content-Disposition")?.substringAfter("filename=", "")
+                            ?.trim()?.trim('"')?.takeIf { it.isNotBlank() }
+                        val displayName = (waiter.title.takeIf { it.isNotBlank() && it != "Nova download" } ?: dispositionName ?: fallbackName)
+                            .replace(Regex("[^A-Za-z0-9._-]"), "_").take(120).ifBlank { "download" }
+                        val mimeType = body.contentType()?.toString()?.substringBefore(';')?.takeIf { it.contains('/') } ?: "application/octet-stream"
+                        val folder = File(isolatedProfileDir ?: cacheDir, "downloads").apply { mkdirs() }
+                        val temp = File(folder, "${UUID.randomUUID()}-$displayName")
+                        waiter.tempFile.set(temp)
+                        body.byteStream().use { input -> FileOutputStream(temp).use { output ->
+                            val buffer = ByteArray(8 * 1024)
+                            var total = 0L
+                            while (true) {
+                                check(waiter.active.get() && !waiter.cancellation.isCancelled() && !Thread.currentThread().isInterrupted) {
+                                    "The isolated download was cancelled."
+                                }
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                require(total <= MAX_ISOLATED_DOWNLOAD_BYTES) { "The file exceeds the isolated download limit (250 MB)." }
+                                output.write(buffer, 0, count)
+                            }
+                            output.fd.sync()
+                        } }
+                        payload = AgentDownloadPayload(temp, mimeType, displayName)
+                    }
+                }
+                } finally {
+                    waiter.networkCall.compareAndSet(call, null)
+                }
+                if (redirectUrl != null) {
+                    currentUrl = redirectUrl!!
+                    continue
+                }
+                return payload ?: throw java.io.IOException("The download response was empty.")
+            }
+        } finally {
+            waiter.networkCall.getAndSet(null)?.cancel()
+            client.connectionPool.evictAll()
+            client.dispatcher.executorService.shutdown()
+        }
     }
+
+    private fun validateAgentDownloadUrl(value: String): String? = BrowserAgentDownloadUrlPolicy.rejectionReason(value)
 
     private fun handleExternalResponse(response: WebResponse) {
-        val body = response.body ?: run {
-            val waiter = pendingAgentDownload
-            if (waiter != null && waiter.navigationClaimed.get() && sameDownloadDestination(waiter.url, response.uri.orEmpty()))
-                completeAgentDownload(waiter, BrowserAgentActionResult(false, "The downloaded response had no readable body.", mapOf("outcome" to "unknown")))
+        val body = response.body ?: return
+        if (pendingAgentDownload != null) {
+            body.close()
             return
         }
         val responseUrl = response.uri.orEmpty()
-        val mimeType = response.headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value
-            ?.substringBefore(';')?.trim()?.takeIf { it.contains('/') } ?: "application/octet-stream"
-        val waiter = pendingAgentDownload
-        if (waiter != null) {
-            if (!waiter.active.get() || pendingAgentDownload !== waiter || !waiter.navigationClaimed.get() ||
-                !sameDownloadDestination(waiter.url, responseUrl)) { body.close(); return }
-            waiter.responseReceived.set(true)
-            waiter.body.set(body)
-        }
         BrowserAgentDownloadUrlPolicy.rejectionReason(responseUrl)?.let { reason ->
             body.close()
-            waiter?.let { completeAgentDownload(it, BrowserAgentActionResult(false, reason, mapOf("outcome" to "unknown"))) }
-            if (waiter == null) runOnUiThread { Toast.makeText(this, reason, Toast.LENGTH_LONG).show() }
+            runOnUiThread { Toast.makeText(this, reason, Toast.LENGTH_LONG).show() }
             return
         }
+        val mimeType = response.headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value
+            ?.substringBefore(';')?.trim()?.takeIf { it.contains('/') } ?: "application/octet-stream"
         val fallbackName = runCatching { URI(responseUrl).path.substringAfterLast('/').takeIf { it.isNotBlank() } }.getOrNull() ?: "download"
-        val displayName = (waiter?.title?.takeIf { it.isNotBlank() } ?: fallbackName)
-            .replace(Regex("[^A-Za-z0-9._-]"), "_").take(120).ifBlank { "download" }
+        val displayName = fallbackName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120).ifBlank { "download" }
         val folder = File(isolatedProfileDir ?: cacheDir, "downloads").apply { mkdirs() }
         val temp = File(folder, "${UUID.randomUUID()}-$displayName")
-        waiter?.tempFile?.set(temp)
         downloadExecutor.execute {
             val copied = runCatching {
-                require(waiter?.active?.get() != false) { "The download was cancelled." }
-                body.use { input -> temp.outputStream().buffered().use { output ->
-                    val buffer = ByteArray(8 * 1024)
-                    var total = 0L
+                body.use { input -> FileOutputStream(temp).buffered().use { output ->
+                    val buffer = ByteArray(8 * 1024); var total = 0L
                     while (true) {
-                        require(waiter?.active?.get() != false) { "The download was cancelled." }
-                        val count = input.read(buffer)
-                        if (count < 0) break
+                        if (Thread.currentThread().isInterrupted) throw java.io.IOException("The download was interrupted.")
+                        val count = input.read(buffer); if (count < 0) break
                         total += count
-                        require(total <= MAX_ISOLATED_DOWNLOAD_BYTES) { "The file exceeds the isolated download limit." }
+                        require(total <= MAX_ISOLATED_DOWNLOAD_BYTES) { "The file exceeds the isolated download limit (250 MB)." }
                         output.write(buffer, 0, count)
                     }
                 } }
             }
             runOnUiThread {
-                if (waiter != null && (!waiter.active.get() || pendingAgentDownload !== waiter)) { temp.delete(); return@runOnUiThread }
-                if (closing || isFinishing || isDestroyed) {
+                if (closing || isFinishing || isDestroyed) { temp.delete(); return@runOnUiThread }
+                if (copied.isFailure) {
                     temp.delete()
-                    waiter?.let { completeAgentDownload(it, BrowserAgentActionResult(false, "The isolated session closed before the file could be exported.", mapOf("outcome" to "unknown"))) }
-                } else if (copied.isFailure) {
-                    temp.delete()
-                    val reason = copied.exceptionOrNull()?.message ?: "The file could not be saved temporarily."
-                    waiter?.let { completeAgentDownload(it, BrowserAgentActionResult(false, reason, mapOf("outcome" to "unknown"))) }
-                    Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
-                } else {
-                    if (waiter != null && (!waiter.active.get() || pendingAgentDownload !== waiter)) { temp.delete(); return@runOnUiThread }
-                    promptExport(temp, mimeType, displayName, waiter) { saved ->
-                        if (waiter != null) {
-                            completeAgentDownload(waiter, if (saved && waiter.active.get()) BrowserAgentActionResult(true, "The file was exported through the isolated Gecko session.")
-                                else BrowserAgentActionResult(false, "The file export was cancelled or the task was stopped. The temporary copy was discarded.", mapOf("outcome" to "unknown")))
-                        } else if (saved) Toast.makeText(this, "File saved from the isolated browser.", Toast.LENGTH_SHORT).show()
-                    }
+                    Toast.makeText(this, copied.exceptionOrNull()?.message ?: "The file could not be saved temporarily.", Toast.LENGTH_LONG).show()
+                } else promptExport(temp, mimeType, displayName) { saved ->
+                    if (saved) Toast.makeText(this, "File saved from the isolated browser.", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -835,24 +960,35 @@ class IsolatedGeckoActivity : ComponentActivity() {
             export.onComplete(false)
             return
         }
-        downloadExecutor.execute {
+        val transferFuture = downloadExecutor.submit {
             val saved = runCatching {
-                require(export.waiter?.active?.get() != false) { "The download was cancelled." }
-                contentResolver.openOutputStream(destination)?.use { output -> export.file.inputStream().buffered().use { input ->
-                    val buffer = ByteArray(8 * 1024); var total = 0L
-                    while (true) {
-                        require(export.waiter?.active?.get() != false) { "The download was cancelled." }
-                        val count = input.read(buffer); if (count < 0) break
-                        total += count; require(total <= MAX_ISOLATED_DOWNLOAD_BYTES) { "The file exceeds the isolated download limit." }
-                        output.write(buffer, 0, count)
-                    }
-                } }
+                require(export.waiter?.active?.get() != false && !Thread.currentThread().isInterrupted) { "The download was cancelled." }
+                val outputStream = contentResolver.openOutputStream(destination)
                     ?: throw IllegalStateException("The selected destination could not be opened.")
+                export.waiter?.exportOutput?.set(outputStream)
+                if (export.waiter?.active?.get() == false || Thread.currentThread().isInterrupted) {
+                    export.waiter?.exportOutput?.compareAndSet(outputStream, null)
+                    outputStream.close()
+                    throw IllegalStateException("The download was cancelled.")
+                }
+                try {
+                    outputStream.use { output -> export.file.inputStream().buffered().use { input ->
+                        val buffer = ByteArray(8 * 1024); var total = 0L
+                        while (true) {
+                            require(export.waiter?.active?.get() != false && !Thread.currentThread().isInterrupted) { "The download was cancelled." }
+                            val count = input.read(buffer); if (count < 0) break
+                            total += count; require(total <= MAX_ISOLATED_DOWNLOAD_BYTES) { "The file exceeds the isolated download limit." }
+                            output.write(buffer, 0, count)
+                        }
+                    } }
+                } finally { export.waiter?.exportOutput?.compareAndSet(outputStream, null) }
             }.isSuccess
             export.file.delete()
             if (!saved) runCatching { contentResolver.delete(destination, null, null) }
-            runOnUiThread { export.onComplete(saved) }
+            runOnUiThread { export.onComplete(saved && export.waiter?.active?.get() != false) }
         }
+        export.waiter?.exportTask?.set(transferFuture)
+        if (export.waiter?.active?.get() == false) export.waiter.exportTask.getAndSet(null)?.cancel(true)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
