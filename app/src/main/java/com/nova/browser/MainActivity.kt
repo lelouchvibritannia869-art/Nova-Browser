@@ -738,7 +738,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun closeTab(id: String) {
+    private fun closeTab(id: String): Boolean {
+        if (tabManager.find(id) == null) return false
+        val closedActive = tabManager.activeTabId == id
         val closingMode = tabManager.find(id)?.mode ?: TabMode.NORMAL
         val engine = engines[id]
         if (engine != null) {
@@ -747,7 +749,7 @@ class MainActivity : ComponentActivity() {
             if (runCatching { engine.close() }.isFailure) {
                 runCatching { engine.setActive(wasActive) }
                 Toast.makeText(this, "The browser engine could not close safely. The tab was kept; try closing it again.", Toast.LENGTH_LONG).show()
-                return
+                return false
             }
             engines.remove(id, engine)
         }
@@ -760,13 +762,16 @@ class MainActivity : ComponentActivity() {
         EphemeralContextRegistry.unregisterTab(this, closingMode)
         if (pendingBrowserSyncRefresh) {
             refreshTabsAfterBrowserSync()
-            return
+            return true
         }
-        if (next == null) {
-            val fresh = tabManager.create(TabMode.NORMAL, settings.read().homePage)
-            selectTab(fresh.id)
-        } else selectTab(next.id)
+        if (closedActive) {
+            if (next == null) {
+                val fresh = tabManager.create(TabMode.NORMAL, settings.read().homePage)
+                selectTab(fresh.id)
+            } else selectTab(next.id)
+        }
         persistTabs(if (closingMode == TabMode.NORMAL) setOf(id) else emptySet()); updateTabCount()
+        return tabManager.find(id) == null
     }
 
     private fun updateTabCount() { if (::tabButton.isInitialized && ::tabManager.isInitialized) tabButton.text = "${tabManager.count()} tabs" }
@@ -1357,26 +1362,37 @@ class MainActivity : ComponentActivity() {
                     ).route
                     !BrowserNetworkRoutingPolicy.blocksLoopbackDestination(route, url)
                 },
-                downloadFile = { url, title, actionContext, _ ->
-                    val reason = com.nova.browser.ai.BrowserAgentDownloadPolicy.rejectionReason(
-                        actionContext.mode, settings.read().oneVpnEnabled, url
-                    )
-                    if (reason != null) {
-                        com.nova.browser.ai.BrowserAgentActionResult(false, reason)
-                    } else {
-                        val downloadTitle = title.ifBlank { Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() } ?: "Nova download" }
-                        val downloadId = downloads.enqueue(url, downloadTitle)
-                        if (downloadId != null) {
-                            com.nova.browser.ai.BrowserAgentActionResult(
-                                true, "The download was added to Android Downloads.", mapOf("downloadId" to downloadId.toString())
-                            )
+                downloadFile = { url, title, actionContext, cancellation ->
+                    val result = java.util.concurrent.atomic.AtomicReference<com.nova.browser.ai.BrowserAgentActionResult?>(null)
+                    val latch = java.util.concurrent.CountDownLatch(1)
+                    runOnUiThread {
+                        val targetStillCurrent = !cancellation.isCancelled() && actionContext.mode == TabMode.NORMAL &&
+                            actionContext.tabId == tab.id && actionContext.engineIdentity === agentEngine &&
+                            agentEngine.documentGeneration == actionContext.documentGeneration &&
+                            tabManager.activeTabId == tab.id && tabManager.find(tab.id) != null &&
+                            browser === agentEngine && engines[tab.id] === agentEngine
+                        if (!targetStillCurrent) {
+                            result.set(com.nova.browser.ai.BrowserAgentActionResult(false,
+                                "The active tab or engine changed before the download started.", mapOf("outcome" to "not_started")))
                         } else {
-                            com.nova.browser.ai.BrowserAgentActionResult(
-                                false, "Android Download Manager did not confirm the request. Check Downloads before retrying.",
-                                mapOf("outcome" to "unknown")
+                            val reason = com.nova.browser.ai.BrowserAgentDownloadPolicy.rejectionReason(
+                                actionContext.mode, settings.read().oneVpnEnabled, url
                             )
+                            if (reason != null) result.set(com.nova.browser.ai.BrowserAgentActionResult(false, reason))
+                            else {
+                                val downloadTitle = title.ifBlank { Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() } ?: "Nova download" }
+                                val downloadId = downloads.enqueue(url, downloadTitle)
+                                result.set(if (downloadId != null)
+                                    com.nova.browser.ai.BrowserAgentActionResult(true, "The download was added to Android Downloads.", mapOf("downloadId" to downloadId.toString()))
+                                else com.nova.browser.ai.BrowserAgentActionResult(false,
+                                    "Android Download Manager did not confirm the request. Check Downloads before retrying.", mapOf("outcome" to "unknown")))
+                            }
                         }
+                        latch.countDown()
                     }
+                    if (!latch.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                        com.nova.browser.ai.BrowserAgentActionResult(false, "The download could not be dispatched in time. Check Downloads before retrying.", mapOf("outcome" to "unknown"))
+                    else result.get() ?: com.nova.browser.ai.BrowserAgentActionResult(false, "Nova received no download result.", mapOf("outcome" to "unknown"))
                 },
                 appControl = com.nova.browser.ai.BrowserAgentAppControlApi { action, actionContext ->
                     if (actionContext.mode != TabMode.NORMAL || actionContext.tabId.isNullOrBlank()) {
@@ -1406,12 +1422,14 @@ class MainActivity : ComponentActivity() {
                                 com.nova.browser.ai.BrowserAgentActionResult(false, "Specify exactly one tab URL or title.")
                             } else {
                                 val matches = tabManager.normalTabs().filter { tab ->
-                                    tab.id != actionContext.tabId && if (url.isNotBlank()) tab.url.equals(url, true) else tab.title.equals(title, true)
+                                    tab.id != actionContext.tabId && if (url.isNotBlank()) tab.url == url else tab.title.equals(title, true)
                                 }
                                 if (matches.size != 1) com.nova.browser.ai.BrowserAgentActionResult(false, if (matches.isEmpty()) "No matching inactive Normal tab was found." else "More than one tab matches. Use its exact URL.")
                                 else if (action.type == com.nova.browser.ai.BrowserAgentActionType.CLOSE_TAB) {
-                                    closeTab(matches.single().id)
-                                    com.nova.browser.ai.BrowserAgentActionResult(true, "Closed the matching background tab.")
+                                    val closingId = matches.single().id
+                                    closeTab(closingId)
+                                    if (tabManager.find(closingId) == null) com.nova.browser.ai.BrowserAgentActionResult(true, "Closed the matching background tab.")
+                                    else com.nova.browser.ai.BrowserAgentActionResult(false, "Nova kept the tab because its engine could not close safely.")
                                 } else if (selectTab(matches.single().id)) {
                                     com.nova.browser.ai.BrowserAgentActionResult(true, "Selected the matching tab. The browser task is now complete.")
                                 } else com.nova.browser.ai.BrowserAgentActionResult(false, "Nova could not safely select that tab.")

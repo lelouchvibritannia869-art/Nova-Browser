@@ -19,7 +19,7 @@
 - Password, verification, payment and other sensitive form fields remain blocked from automated typing. Form submission always requires a separate explicit confirmation.
 - Agent tasks and their intermediate research text remain in memory. Private and Guest conversations are not written to persistent conversation storage. Guest provider planning uses an explicit OkHttp SOCKS5 transport bound to the verified Guardian Project TorService port; the SOCKS5 request carries the provider hostname for proxy-side DNS, redirects and automatic retries are disabled, and if the route or SOCKS handshake is unavailable, planning fails without trying a direct connection. Private provider traffic remains direct.
 - Normal-mode agent downloads use Android DownloadManager GET requests only and are blocked while 1VPN is enabled because DownloadManager does not inherit Nova's browser proxy. Private/Guest downloads instead use the active GeckoSession network route, including Guest Tor. Files are staged inside the isolated profile (250 MB limit), then exported only through the Android save picker; temporary copies are deleted when the isolated session closes.
-- Agent downloads reject embedded URL credentials, non-HTTP(S) URLs and common local/private network address ranges. In isolated mode, a redirected agent download is rejected unless scheme, host and path still match the requested destination.
+- Agent downloads reject embedded URL credentials, non-HTTP(S) URLs and common local/private network address ranges. In isolated mode, Gecko blocks a redirected agent navigation before loading it unless scheme, host, effective port, path and query still match the requested destination.
 
 ## Limits retained
 
@@ -28,5 +28,5 @@
 - No automatic retry when an action's outcome is unknown.
 - Tab creation, closing and switching are available only for Normal tabs. Opening creates a background tab; closing is limited to a uniquely matched inactive tab; switching is a terminal action. Private/Guest remain single-session isolated activities.
 - Agent-controlled settings are limited to the search provider and home page.
-- Android DownloadManager cannot inherit 1VPN, so agent downloads remain blocked while 1VPN is enabled.
+- Android DownloadManager cannot inherit 1VPN, so Normal-mode agent downloads remain blocked while 1VPN is enabled.
 - Physical-device acceptance remains separate from automated CI.
