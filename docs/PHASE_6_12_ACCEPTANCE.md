@@ -2,7 +2,7 @@
 
 This checklist separates implemented source from external configuration and real-device acceptance. Passing CI does not certify every browser behavior.
 
-Last audited: 2026-12-06 against Find in Page PR #105 at `d469409`, based on `main` at `d0ba5e7`.
+Last audited: 2026-12-06 against Reading List PR #108 at `580a564`, based on `main` at `1c46e69`.
 
 ## Phase 6 — account and encrypted sync
 
