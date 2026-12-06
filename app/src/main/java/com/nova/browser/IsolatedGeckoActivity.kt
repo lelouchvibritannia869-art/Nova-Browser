@@ -32,6 +32,7 @@ import org.torproject.jni.TorService
 import java.io.File
 import java.io.FileOutputStream
 import java.net.Proxy
+import java.net.InetAddress
 import java.net.UnknownHostException
 import java.net.InetSocketAddress
 import java.net.URI
@@ -784,12 +785,14 @@ class IsolatedGeckoActivity : ComponentActivity() {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
         if (!guest) {
-            clientBuilder.dns(Dns { hostname ->
-                val addresses = Dns.SYSTEM.lookup(hostname)
-                if (addresses.isEmpty() || addresses.any { BrowserAgentDownloadUrlPolicy.isNonPublicAddress(it) }) {
-                    throw UnknownHostException("The download host resolved to a local or non-public address.")
+            clientBuilder.dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    val addresses = Dns.SYSTEM.lookup(hostname)
+                    if (addresses.isEmpty() || addresses.any { BrowserAgentDownloadUrlPolicy.isNonPublicAddress(it) }) {
+                        throw UnknownHostException("The download host resolved to a local or non-public address.")
+                    }
+                    return addresses
                 }
-                addresses
             })
         }
         val client = clientBuilder.build()

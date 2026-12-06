@@ -9,7 +9,7 @@
 - Form assistance can fill only visible, non-sensitive text fields using values explicitly supplied by the user. Form submission remains a separate action requiring confirmation.
 - A failed action may be retried once only when the engine explicitly reports `outcome=not_started`. Unknown or potentially completed actions are never retried automatically. Private/Guest retries receive a new approval token.
 - In Normal mode, the agent can open background tabs, close one uniquely matched inactive tab, select one uniquely matched inactive tab (as the final action), change the search provider or home page, and bookmark the current page. Tab/settings changes are allow-listed; no arbitrary preference writes are exposed. These persistent app-level operations are deliberately unavailable in Private/Guest; those activities remain single-session and isolated.
-- Private and Guest have an AI task entry point in the isolated Gecko activity. Provider selection and encrypted API-key storage are shared settings, but task transcripts and page data are not persisted as conversations.
+- Private and Guest have an AI task entry point in the isolated Gecko activity. Provider selection and encrypted API-key storage are shared settings, but task transcripts and page data are not persisted as conversations. Provider/model preferences are stored in a private process-safe file so Normal and isolated Android processes observe updates without depending on cached SharedPreferences.
 
 ## Phase 4 — Privacy, security and permissions
 

@@ -1,6 +1,13 @@
 package com.nova.browser.ai
 
 import android.content.Context
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.UUID
 
 enum class AiProvider(
     val label: String,
@@ -19,13 +26,76 @@ enum class AiProvider(
     enum class Protocol { OPENAI_COMPATIBLE, ANTHROPIC, GEMINI }
 }
 
+/** Provider/model preferences are non-secret, but must be consistent across the Normal and Gecko processes. */
 class AiProviderSettings(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("nova_ai_settings", Context.MODE_PRIVATE)
-    fun provider(): AiProvider = runCatching { AiProvider.valueOf(prefs.getString("provider", AiProvider.PERPLEXITY.name)!!) }
-        .getOrDefault(AiProvider.PERPLEXITY)
-    fun model(provider: AiProvider): String = prefs.getString("model_${provider.name}", null)?.takeIf { it.isNotBlank() } ?: provider.defaultModel
-    fun save(provider: AiProvider, model: String) {
-        prefs.edit().putString("provider", provider.name)
-            .putString("model_${provider.name}", model.trim().take(120).ifBlank { provider.defaultModel }).apply()
+    private val appContext = context.applicationContext
+    private val storageFile = File(appContext.noBackupFilesDir, "nova-ai-provider-settings.json")
+    private val lockFile = File(appContext.noBackupFilesDir, "nova-ai-provider-settings.lock")
+    private val legacyPrefs = appContext.getSharedPreferences("nova_ai_settings", Context.MODE_PRIVATE)
+
+    fun provider(): AiProvider = withStoreLock {
+        val name = readEntries()["provider"] ?: AiProvider.PERPLEXITY.name
+        runCatching { AiProvider.valueOf(name) }.getOrDefault(AiProvider.PERPLEXITY)
     }
+
+    fun model(provider: AiProvider): String = withStoreLock {
+        readEntries()["model_${provider.name}"]?.takeIf { it.isNotBlank() } ?: provider.defaultModel
+    }
+
+    fun save(provider: AiProvider, model: String) {
+        withStoreLock {
+            val entries = readEntries()
+            entries["provider"] = provider.name
+            entries["model_${provider.name}"] = model.trim().take(120).ifBlank { provider.defaultModel }
+            writeEntries(entries)
+        }
+    }
+
+    /** A JVM lock plus an OS file lock serializes instances in one process and across Android processes. */
+    private fun <T> withStoreLock(block: () -> T): T = synchronized(PROCESS_LOCK) {
+        check(lockFile.parentFile?.let { it.mkdirs() || it.isDirectory } == true) { "Could not create the private settings directory." }
+        java.io.RandomAccessFile(lockFile, "rw").use { lock -> lock.channel.lock().use { block() } }
+    }
+
+    private fun readEntries(): MutableMap<String, String> {
+        if (storageFile.isFile) {
+            val json = JSONObject(storageFile.readText(Charsets.UTF_8))
+            val entries = linkedMapOf<String, String>()
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                json.optString(key, null)?.let { entries[key] = it }
+            }
+            return entries
+        }
+        val migrated = linkedMapOf<String, String>()
+        legacyPrefs.all.forEach { (key, value) -> if (value is String) migrated[key] = value }
+        if (migrated.isNotEmpty()) {
+            writeEntries(migrated)
+            check(legacyPrefs.edit().clear().commit()) { "Could not finish provider-settings migration." }
+        }
+        return migrated
+    }
+
+    private fun writeEntries(entries: Map<String, String>) {
+        val parent = storageFile.parentFile ?: error("Provider settings directory is unavailable.")
+        check(parent.mkdirs() || parent.isDirectory) { "Could not create the private settings directory." }
+        val temporary = File(parent, "${storageFile.name}.${UUID.randomUUID()}.tmp")
+        try {
+            FileOutputStream(temporary).use { output ->
+                val json = JSONObject().apply { entries.forEach { (key, value) -> put(key, value) } }
+                output.write(json.toString().toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            try {
+                Files.move(temporary.toPath(), storageFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temporary.toPath(), storageFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            temporary.delete()
+        }
+    }
+
+    private companion object { val PROCESS_LOCK = Any() }
 }
