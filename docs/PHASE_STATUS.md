@@ -1,11 +1,11 @@
 # Nova Browser — verified phase status
 
-Last audited: 2026-12-06 against `main` at `8224b32`. This document separates source implementation, automated validation and physical-device acceptance. A green build is not a substitute for testing on the target phone.
+Last audited: 2026-12-06 against Find in Page PR #105 at `48f1be0`, based on `main` at `174f920`. This document separates source implementation, automated validation and physical-device acceptance. A green build is not a substitute for testing on the target phone.
 
 | Phase | Implemented in source | Remaining verification / work |
 |---|---|---|
 | 1 — Build and architecture | Android/Kotlin shell, Rust core, JNI/CMake bridge and ABI-split Android builds. | Install/launch and performance-test on Android 10+ and the 4 GB target device. |
-| 2 — Core browsing | Local Nova start page, search provider selector, local history/bookmark suggestions, navigation, downloads, sharing and failure feedback. | Physical navigation, file chooser, upload/download and accessibility regression tests. |
+| 2 — Core browsing | Local Nova start page, search provider selector, local history/bookmark suggestions, navigation, downloads, sharing, failure feedback, and engine-native Find in Page in Cefrium and GeckoView. The implementation commit passed Android debug build and unit tests; validation after the latest main sync is pending. | Physical navigation, find match/count behavior, file chooser, upload/download and accessibility regression tests. |
 | 3 — Tabs and sessions | Normal tabs use Cefrium by default. Private and Guest open in a dedicated GeckoView process with separate ephemeral profiles; Private is direct and Guest uses the embedded Tor service with no direct fallback. Normal tabs persist and are restored; engine eviction and cleanup retries are implemented. | Verify storage isolation, session restore, cleanup/retry and memory behavior on device. GeckoView's cleanup API has no completion callback, so disk erasure is not independently verified. |
 | 4 — Bookmarks, history and downloads | Local repositories and UI; shared cross-engine history; normal-tab browser state participates in encrypted sync. Downloaded files are not cloud-synced. | Large-history, interrupted-download and Android storage tests. |
 | 5 — Password vault and security | Android Keystore AES-GCM vault, device-credential unlock, manual save/generator, HTTPS origin validation and Android Autofill datasets/SaveInfo callback. | Test Autofill with real login forms and Android Autofill framework on device. |

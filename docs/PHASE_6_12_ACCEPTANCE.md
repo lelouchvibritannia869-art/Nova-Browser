@@ -2,7 +2,7 @@
 
 This checklist separates implemented source from external configuration and real-device acceptance. Passing CI does not certify every browser behavior.
 
-Last audited: 2026-12-06 against `main` at `8224b32`.
+Last audited: 2026-12-06 against Find in Page PR #105 at `48f1be0`, based on `main` at `174f920`.
 
 ## Phase 6 — account and encrypted sync
 
@@ -20,7 +20,7 @@ Last audited: 2026-12-06 against `main` at `8224b32`.
 
 ## Phase 8 — engine handling
 
-- Normal tabs use Cefrium by default. Private and Guest sessions use GeckoView in a dedicated process with separate ephemeral profiles. Private is direct; Guest requires the embedded Tor route and never falls back to direct networking. Downloads from the isolated browser UI are disabled.
+- Normal tabs use Cefrium by default. Private and Guest sessions use GeckoView in a dedicated process with separate ephemeral profiles. Private is direct; Guest requires the embedded Tor route and never falls back to direct networking. Downloads from the isolated browser UI are disabled. Find in Page uses the native facilities in both engines and stays within the active tab.
 - Cefrium-to-Gecko fallback is limited to validated HTTP(S) GET navigation and rolls back if Gecko cannot start. POST bodies and form state are not transferred.
 - Reverse Gecko-to-Cefrium handoff is not implemented.
 
@@ -58,7 +58,7 @@ Last audited: 2026-12-06 against `main` at `8224b32`.
 
 ## Final physical-device checklist
 
-- Install the arm64 APK on the 4 GB target; verify cold start, search suggestions, engine selection, tab switching, downloads, uploads and restore.
+- Install the arm64 APK on the 4 GB target; verify cold start, search suggestions, Find in Page counts/highlights/navigation, engine selection, tab switching, downloads, uploads and restore.
 - Verify Private/Guest cookies, storage, history, AI history and sync exclusion.
 - Test Autofill on real login forms and password-save prompts.
 - Save an offline page, enable airplane mode and inspect captured resources, missing-resource messages and capture-gap reporting.

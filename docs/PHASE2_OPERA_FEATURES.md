@@ -1,13 +1,13 @@
 # Phase 2 — Opera-inspired browser feature audit
 
-Last audited: 2026-12-06 against `main` at `8224b32`.
+Last audited: 2026-12-06 against Find in Page PR #105 at `48f1be0`, based on `main` at `174f920`.
 
 This is a source-status matrix for the browser features requested for the Phase 2 experience. “Implemented” means the current source contains the behavior; it does not imply physical-device acceptance. Nova is not an Opera rebrand or a feature-for-feature Opera clone.
 
 | Feature | Current status | Boundaries and verification |
 | --- | --- | --- |
 | Address bar and navigation | Implemented | URL/search resolution and top-level navigation are covered by policy tests. Engine handoff is limited to safe GET requests. |
-| Find in page | Not present | The audited source has no browser find panel, previous/next controls, or match-count surface. |
+| Find in page | Implemented in source | Available for HTTP(S) pages in Cefrium and GeckoView, with engine-native highlighting, previous/next controls, and active/total match counts. Dismissing the panel clears highlights. Physical-device behavior still needs acceptance. |
 | Search provider selection | Implemented | The selected provider drives the toolbar and start-page form. Provider availability is subject to the configured endpoint. |
 | Suggestions | Implemented locally | Nova uses browser history/bookmarks and on-device start-page suggestions; remote query suggestions are not enabled by default. |
 | Start page and quick links | Implemented | The local Nova start page supports provider selection, quick links and built-in Kali Dragon, Midnight and Light themes. It does not support arbitrary user wallpaper. |
