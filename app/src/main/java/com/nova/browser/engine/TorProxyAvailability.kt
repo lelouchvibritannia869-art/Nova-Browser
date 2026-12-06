@@ -90,16 +90,21 @@ object TorProxyAvailability {
         verifiesTorExit(remainingMs)
     }.getOrDefault(false)
 
-    fun hasSocksHandshake(timeoutMs: Int = 1_000): Boolean = runCatching {
-        Socket().use { socket ->
-            val phaseTimeout = (timeoutMs / 2).coerceAtLeast(1)
-            socket.connect(InetSocketAddress(SOCKS_HOST, SOCKS_PORT), phaseTimeout)
-            socket.soTimeout = phaseTimeout
-            socket.getOutputStream().apply { write(byteArrayOf(0x05, 0x01, 0x00)); flush() }
-            val input = socket.getInputStream()
-            input.read() == 0x05 && input.read() == 0x00
-        }
-    }.getOrDefault(false)
+    fun hasSocksHandshake(timeoutMs: Int = 1_000): Boolean = hasSocksHandshake(SOCKS_PORT, timeoutMs)
+
+    fun hasSocksHandshake(port: Int, timeoutMs: Int = 1_000): Boolean {
+        if (port !in 1..65_535) return false
+        return runCatching {
+            Socket().use { socket ->
+                val phaseTimeout = (timeoutMs / 2).coerceAtLeast(1)
+                socket.connect(InetSocketAddress(SOCKS_HOST, port), phaseTimeout)
+                socket.soTimeout = phaseTimeout
+                socket.getOutputStream().apply { write(byteArrayOf(0x05, 0x01, 0x00)); flush() }
+                val input = socket.getInputStream()
+                input.read() == 0x05 && input.read() == 0x00
+            }
+        }.getOrDefault(false)
+    }
 
     private fun verifiesTorExit(timeoutMs: Int): Boolean {
         val connectionRef = AtomicReference<HttpsURLConnection?>()

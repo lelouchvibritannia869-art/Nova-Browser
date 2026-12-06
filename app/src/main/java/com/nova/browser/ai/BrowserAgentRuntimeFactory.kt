@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import com.nova.browser.engine.BrowserEngine
 import com.nova.browser.engine.TabMode
+import java.net.Proxy
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Task-scoped facade for one tab and one live engine instance; it exposes no scheduler. */
@@ -88,9 +89,11 @@ object BrowserAgentRuntimeFactory {
         isCurrentTarget: () -> Boolean,
         searchUrlForQuery: (String) -> String? = { null },
         isNavigationAllowed: (String) -> Boolean = { true },
-        downloadFile: (String, String, BrowserAgentContext) -> BrowserAgentActionResult = { _, _, _ ->
+        downloadFile: (String, String, BrowserAgentContext, BrowserAgentCancellationSignal) -> BrowserAgentActionResult = { _, _, _, _ ->
             BrowserAgentActionResult(false, "Agent downloads are unavailable in this browser session.")
-        }
+        },
+        appControl: BrowserAgentAppControlApi? = null,
+        providerProxy: () -> Proxy? = { null }
     ): BrowserAgentRuntime {
         require(tabId.isNotBlank()) { "A browser agent runtime needs a tab ID." }
         val targetProvider = BrowserAgentBrowserTargetProvider { requested ->
@@ -103,9 +106,10 @@ object BrowserAgentRuntimeFactory {
             targets = targetProvider,
             searchUrlForQuery = searchUrlForQuery,
             isNavigationAllowed = isNavigationAllowed,
-            downloadFile = downloadFile
+            downloadFile = downloadFile,
+            appControl = appControl
         )
-        val coordinator = BrowserAgentTaskCoordinator(AiBrowserAgentPlanner(context), controlApi)
+        val coordinator = BrowserAgentTaskCoordinator(AiBrowserAgentPlanner(context, providerProxy), controlApi)
         return BrowserAgentRuntime(tabId, mode, engine, isCurrentTarget, coordinator)
     }
 }
