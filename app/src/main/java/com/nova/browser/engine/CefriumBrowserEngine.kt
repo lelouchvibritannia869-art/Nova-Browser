@@ -86,6 +86,7 @@ class CefriumBrowserEngine(
     private val currentPageBytes = AtomicLong(0L)
     private val documentGenerationCounter = AtomicLong(0L)
     private val currentPageBlockedRequests = AtomicInteger(0)
+    private val dataSaverStats = DataSaverStatsRepository(context)
     private val resourceOwners = ConcurrentHashMap<String, String>()
     @Volatile private var captureState: CaptureState? = null
     var onPageDataUsageChanged: ((Long, Int) -> Unit)? = null
@@ -172,6 +173,7 @@ class CefriumBrowserEngine(
                 val type = request.getType()
                 if (dataSaverEnabled && DataSaverPolicy.shouldBlock(type.name)) {
                     currentPageBlockedRequests.incrementAndGet()
+                    dataSaverStats.recordBlocked()
                     return true
                 }
                 if (isHttpUrl(request.url)) {
@@ -224,7 +226,9 @@ class CefriumBrowserEngine(
                 val normalizedUrl = url.substringBefore('#')
                 val owner = resourceOwners.remove(normalizedUrl)
                 if (owner == currentPageUrl) {
-                    currentPageBytes.addAndGet(receivedBytes.coerceAtLeast(0L))
+                    val safeBytes = receivedBytes.coerceAtLeast(0L)
+                    currentPageBytes.addAndGet(safeBytes)
+                    if (dataSaverEnabled && safeBytes > 0L) dataSaverStats.recordReceived(safeBytes)
                     handler.post { onPageDataUsageChanged?.invoke(currentPageBytes.get(), currentPageBlockedRequests.get()) }
                 }
                 val state = captureState ?: return

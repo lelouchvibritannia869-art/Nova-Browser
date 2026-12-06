@@ -90,7 +90,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
             hint = "Search or enter address"; setSingleLine(true)
             setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            imeOptions = EditorInfo.IME_ACTION_GO
+            imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             setOnEditorActionListener { _, action, _ ->
                 if (action == EditorInfo.IME_ACTION_GO) { navigate(text.toString()); true } else false
             }
@@ -109,6 +109,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
             hint = "Find on this page"
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT
+            imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         }
         val count = TextView(this).apply {
             text = "Enter text to search"
@@ -121,6 +122,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
             addView(count)
         }
         var generation = 0
+        var pendingSearch: Runnable? = null
         var searchNeedsRestart = false
         var dialog: AlertDialog? = null
         fun updateCount(value: String) {
@@ -165,6 +167,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         }
         val pageInvalidation: () -> Unit = {
             generation++
+            pendingSearch?.let(query::removeCallbacks)
             searchNeedsRestart = query.text.isNotBlank()
             activeSession.finder.clear()
             updateCount("Page changed · search again")
@@ -178,18 +181,44 @@ class IsolatedGeckoActivity : ComponentActivity() {
             .setPositiveButton("Done", null)
             .create()
         dialog = created
+        val watcher = object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: android.text.Editable?) {
+                pendingSearch?.let(query::removeCallbacks)
+                val text = s?.toString().orEmpty()
+                if (text.isBlank()) {
+                    search(true, true)
+                    return
+                }
+                val task = Runnable { search(true, true) }
+                pendingSearch = task
+                query.postDelayed(task, 220)
+            }
+        }
         created.setOnShowListener {
-            created.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { search(false, false) }
-            created.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { search(true, false) }
-            query.addTextChangedListener(object : android.text.TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                override fun afterTextChanged(s: android.text.Editable?) { search(true, true) }
-            })
+            created.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                pendingSearch?.let(query::removeCallbacks)
+                search(false, false)
+            }
+            created.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                pendingSearch?.let(query::removeCallbacks)
+                search(true, false)
+            }
+            query.setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_GO) {
+                    pendingSearch?.let(query::removeCallbacks)
+                    search(true, true)
+                    true
+                } else false
+            }
+            query.addTextChangedListener(watcher)
             query.requestFocus()
         }
         created.setOnDismissListener {
             generation++
+            pendingSearch?.let(query::removeCallbacks)
+            query.removeTextChangedListener(watcher)
             activeSession.finder.clear()
             if (findDialogPageInvalidation === pageInvalidation) findDialogPageInvalidation = null
         }
