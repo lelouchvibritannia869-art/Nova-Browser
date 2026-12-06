@@ -1,5 +1,6 @@
 package com.nova.browser.ai
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -21,6 +22,17 @@ class AiProviderResultTest {
         assertEquals(AiFailureKind.AUTHENTICATION, error.kind)
         assertFalse(error.retryable)
         assertTrue(error.message!!.contains("Replace the saved key"))
+    }
+
+    @Test
+    fun geminiInvalidKeyReasonOverridesGenericInvalidArgumentStatus() {
+        val reason = AiProviderClient.parseErrorReason(
+            JSONObject("""{"status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}""")
+        )
+        assertEquals("API_KEY_INVALID", reason)
+        val error = AiProviderException.fromHttp("Gemini", 400, null, null, reason)
+        assertEquals(AiFailureKind.AUTHENTICATION, error.kind)
+        assertFalse(error.retryable)
     }
 
     @Test

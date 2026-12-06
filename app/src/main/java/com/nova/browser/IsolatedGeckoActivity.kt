@@ -15,6 +15,8 @@ import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
 import com.nova.browser.data.BrowserSettingsRepository
+import com.nova.browser.ai.BrowserAgentRuntime
+import com.nova.browser.ai.BrowserAgentRuntimeFactory
 import com.nova.browser.engine.*
 import org.mozilla.geckoview.*
 import org.torproject.jni.TorService
@@ -36,6 +38,9 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private lateinit var web: GeckoView
     private val executor = Executors.newSingleThreadExecutor()
     private var session: GeckoSession? = null
+    private val pageReaderOwnerId = UUID.randomUUID().toString()
+    private val agentTabId = UUID.randomUUID().toString()
+    private var agentEngineAdapter: IsolatedGeckoAgentEngineAdapter? = null
     private var runtime: GeckoRuntime? = null
     private var isolatedProfileDir: File? = null
     private var torService: TorService? = null
@@ -48,6 +53,9 @@ class IsolatedGeckoActivity : ComponentActivity() {
     @Volatile private var closing = false
     @Volatile private var torBindingGeneration = 0L
     private var runtimeStarted = false
+    @Volatile private var loadedPageUrl = ""
+    @Volatile private var loadedPageGeneration = 0L
+    @Volatile private var activityResumed = false
     private val guest get() = mode == TabMode.GUEST
     private val route get() = if (guest) BrowserNetworkRoute.TOR else BrowserNetworkRoute.DIRECT
 
@@ -178,6 +186,8 @@ class IsolatedGeckoActivity : ComponentActivity() {
             createdSession = next
             next.progressDelegate = object : GeckoSession.ProgressDelegate {
                 override fun onPageStart(session: GeckoSession, url: String) {
+                    loadedPageUrl = url
+                    loadedPageGeneration += 1L
                     runOnUiThread { address.setText(url); status.text = if (guest) "Guest · Tor" else "Private · Direct" }
                 }
             }
@@ -187,16 +197,24 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     runOnUiThread { Toast.makeText(this@IsolatedGeckoActivity, "Downloads are disabled in isolated mode.", Toast.LENGTH_LONG).show() }
                 }
             }
+            GeckoPageReaderBridge.registerSession(next, pageReaderOwnerId)
+            GeckoPageReaderBridge.ensureInstalled(created)
             next.open(created)
             web.setSession(next)
             session = next
+            agentEngineAdapter = createAgentEngineAdapter(created, next)
             val initial = intent.getStringExtra(EXTRA_INITIAL_URL).orEmpty().ifBlank { homeUrl() }
             navigate(initial)
             runtimeStarted = true
         } catch (error: Throwable) {
-            createdSession?.let { runCatching { it.close() } }
+            createdSession?.let {
+                GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
+                GeckoPageReaderBridge.unregisterSession(it)
+                runCatching { it.close() }
+            }
             runCatching { web.releaseSession() }
             session = null
+            agentEngineAdapter = null
             runtimeStarted = false
             ownedRuntime?.let { runCatching { it.shutdown() } }
             if (runtime === ownedRuntime) runtime = null
@@ -262,13 +280,54 @@ class IsolatedGeckoActivity : ComponentActivity() {
         runCatching { stopService(Intent(this, TorService::class.java)) }
     }
 
+    private fun createAgentEngineAdapter(
+        activeRuntime: GeckoRuntime,
+        activeSession: GeckoSession
+    ): IsolatedGeckoAgentEngineAdapter = IsolatedGeckoAgentEngineAdapter(
+        view = web,
+        runtime = activeRuntime,
+        session = activeSession,
+        ownerId = pageReaderOwnerId,
+        mode = mode,
+        currentUrl = { loadedPageUrl },
+        isSessionAvailable = { isAgentSessionAvailable(activeSession) },
+        isNavigationAllowed = { url -> !BrowserNetworkRoutingPolicy.blocksLoopbackDestination(route, url) },
+        documentGenerationProvider = { loadedPageGeneration }
+    )
+
+    private fun isAgentSessionAvailable(expectedSession: GeckoSession): Boolean {
+        if (closing || !runtimeStarted || !activityResumed || session !== expectedSession) return false
+        if (!guest) return true
+        return torReady && torBound && torService?.socksPort?.let { it in 1..65535 } == true
+    }
+
+    /** Creates a no-UI agent runtime bound to this isolated session. Guest provider planning remains Tor-policy gated. */
+    internal fun createBrowserAgentRuntime(): BrowserAgentRuntime? {
+        val adapter = agentEngineAdapter ?: return null
+        if (!isAgentSessionAvailable(session ?: return null)) return null
+        return BrowserAgentRuntimeFactory.create(
+            context = this,
+            tabId = agentTabId,
+            mode = mode,
+            engine = adapter,
+            isCurrentTarget = { agentEngineAdapter === adapter && isAgentSessionAvailable(session ?: return@create false) },
+            searchUrlForQuery = { query ->
+                settings.read().searchProvider.template + URLEncoder.encode(query, "UTF-8")
+            },
+            isNavigationAllowed = { url -> !BrowserNetworkRoutingPolicy.blocksLoopbackDestination(route, url) }
+        )
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val currentAddress = address.text.toString()
         runCatching { web.releaseSession() }
         buildUi()
         address.setText(currentAddress)
-        session?.let { web.setSession(it) }
+        session?.let { currentSession ->
+            web.setSession(currentSession)
+            runtime?.let { currentRuntime -> agentEngineAdapter = createAgentEngineAdapter(currentRuntime, currentSession) }
+        }
         status.text = when {
             guest && runtimeStarted -> "Guest · Tor"
             guest -> "Guest · Starting Tor"
@@ -276,13 +335,31 @@ class IsolatedGeckoActivity : ComponentActivity() {
         }
     }
 
-    override fun onPause() { session?.setActive(false); super.onPause() }
-    override fun onResume() { super.onResume(); session?.setActive(true) }
+    override fun onPause() {
+        activityResumed = false
+        agentEngineAdapter = null
+        session?.setActive(false)
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        activityResumed = true
+        session?.let { activeSession ->
+            activeSession.setActive(true)
+            runtime?.let { activeRuntime -> agentEngineAdapter = createAgentEngineAdapter(activeRuntime, activeSession) }
+        }
+    }
 
     override fun onDestroy() {
         closing = true
+        agentEngineAdapter = null
         runCatching { web.releaseSession() }
-        runCatching { session?.close() }; session = null
+        session?.let { currentSession ->
+            GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
+            GeckoPageReaderBridge.unregisterSession(currentSession)
+            runCatching { currentSession.close() }
+        }; session = null
         runCatching { runtime?.shutdown() }; runtime = null
         isolatedProfileDir?.let { runCatching { it.deleteRecursively() } }; isolatedProfileDir = null
         stopTor()
