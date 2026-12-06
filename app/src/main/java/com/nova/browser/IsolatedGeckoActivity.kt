@@ -719,7 +719,8 @@ class IsolatedGeckoActivity : ComponentActivity() {
         val expected = runCatching { URI(expectedUrl) }.getOrNull() ?: return false
         val actual = runCatching { URI(actualUrl) }.getOrNull() ?: return false
         fun effectivePort(uri: URI): Int = if (uri.port >= 0) uri.port else when (uri.scheme?.lowercase()) { "https" -> 443; "http" -> 80; else -> -1 }
-        return expected.scheme.equals(actual.scheme, true) && expected.host.equals(actual.host, true) &&
+        return expected.rawUserInfo == null && actual.rawUserInfo == null &&
+            expected.scheme.equals(actual.scheme, true) && expected.host.equals(actual.host, true) &&
             effectivePort(expected) == effectivePort(actual) && expected.rawPath == actual.rawPath &&
             expected.rawQuery == actual.rawQuery
     }
