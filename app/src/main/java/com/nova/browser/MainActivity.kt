@@ -1957,7 +1957,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showOfflinePages() {
-        val engine = browser as? CefriumBrowserEngine ?: return
+        val engine = browser as? CefriumBrowserEngine ?: run {
+            Toast.makeText(this, "Offline pages are available only in Cefrium tabs.", Toast.LENGTH_LONG).show()
+            return
+        }
         val records = engine.offlinePageList()
         if (records.isEmpty()) {
             Toast.makeText(this, "No offline pages saved on this device", Toast.LENGTH_SHORT).show()
@@ -3335,7 +3338,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showAppearanceSettings() {
-        val themes = com.nova.browser.data.HomePageTheme.values()
+        val themes = listOf(
+            com.nova.browser.data.HomePageTheme.KALI_DRAGON,
+            com.nova.browser.data.HomePageTheme.LIGHT
+        )
         val current = settings.read()
         val selector = Spinner(this).apply {
             adapter = ArrayAdapter(
