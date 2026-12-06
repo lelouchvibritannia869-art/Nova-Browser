@@ -701,6 +701,10 @@ class IsolatedGeckoActivity : ComponentActivity() {
                 runOnUiThread {
                     if (pendingAgentDownload === waiter) {
                         runCatching { session?.stop() }
+                        pendingExport?.takeIf { it.waiter === waiter }?.let { export ->
+                            pendingExport = null
+                            export.file.delete()
+                        }
                         pendingAgentDownload = null
                         web.isEnabled = true
                     }
