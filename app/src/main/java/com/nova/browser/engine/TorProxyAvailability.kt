@@ -153,6 +153,6 @@ object TorProxyAvailability {
         // Require a JSON boolean true. A string "true" or any other value must
         // not satisfy the IsTor=true gate; Guest browsing must never be
         // restored on a weakly-typed or coerced value.
-        JSONObject(payload).opt("IsTor") == Boolean.TRUE
+        JSONObject(payload).opt("IsTor") == true
     }.getOrDefault(false)
 }
