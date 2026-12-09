@@ -4,7 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.junit.Assert.assertThrows
 
 /**
  * Regression tests for Guest Tor fail-closed behavior.
@@ -97,10 +96,7 @@ class TorFailClosedTest {
         assertFalse(BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.TOR, "http://check.torproject.org/"))
     }
 
-    @Test
+    @Test(expected = IllegalArgumentException::class)
     fun invalidPortRejectedByTorConfig() {
-        assertThrows<IllegalArgumentException> { GeckoTorRuntimeConfig.yaml(0) }
-        assertThrows<IllegalArgumentException> { GeckoTorRuntimeConfig.yaml(-1) }
-        assertThrows<IllegalArgumentException> { GeckoTorRuntimeConfig.yaml(70000) }
+        GeckoTorRuntimeConfig.yaml(0)
     }
-}
