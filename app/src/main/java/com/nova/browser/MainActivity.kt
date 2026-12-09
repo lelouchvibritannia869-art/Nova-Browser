@@ -2697,6 +2697,10 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Gecko is direct-only. Turn off 1VPN before switching engines.", Toast.LENGTH_LONG).show()
             return
         }
+        if (splitSecondaryTabId != null) {
+            if (!exitSplitView(releaseSecondaryEngine = true)) return
+            Toast.makeText(this, "Split view was closed before switching engines to stay within Nova's memory budget.", Toast.LENGTH_SHORT).show()
+        }
         val active = tabManager.active() ?: return
         val source = engines[active.id] ?: return
         if ((expectedTabId != null && active.id != expectedTabId) ||
@@ -2735,7 +2739,7 @@ class MainActivity : ComponentActivity() {
             persistTabs()
             check(selectTab(active.id)) { "Gecko could not become the active tab" }
             replacement.loadUrl(url)
-            runCatching { source.close() }
+            check(runCatching { source.close() }.isSuccess) { "The previous engine could not close safely." }
             Toast.makeText(this, "Opened in Gecko. No POST data or form state was transferred.", Toast.LENGTH_LONG).show()
         } catch (failure: Exception) {
             engines[active.id] = source
