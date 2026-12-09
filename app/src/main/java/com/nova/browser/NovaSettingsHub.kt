@@ -45,6 +45,7 @@ internal class NovaSettingsHub(
             Entry("Nova account & sync", "account"),
             Entry("Browsing history", "history"),
             Entry("Bookmarks", "bookmarks"),
+            Entry("Reading list", "reading_list"),
             Entry("Offline pages", "offline")
         )),
         Category("About", "App information.", listOf(

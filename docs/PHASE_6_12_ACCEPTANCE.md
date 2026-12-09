@@ -2,7 +2,7 @@
 
 This checklist separates implemented source from external configuration and real-device acceptance. Passing CI does not certify every browser behavior.
 
-Last audited: 2026-12-06 against Reading List PR #108 at `580a564`, based on `main` at `1c46e69`.
+Last audited: 2026-12-09 against `main` at `18b12f00`. Phase status distinguishes merged code, open pull requests, CI results and physical-device acceptance.
 
 ## Phase 6 — account and encrypted sync
 
@@ -29,7 +29,7 @@ Last audited: 2026-12-06 against Reading List PR #108 at `580a564`, based on `ma
 - Offline capture is currently limited to Cefrium Normal tabs and resources observed during a page reload/capture window.
 - HTTP 206 partial responses are excluded; HEAD replay has no response body. SHA-256 archive verification is cached only while the archive file stamp remains unchanged.
 - Lazy/dynamic resources, service workers, authenticated POST state and GeckoView pages are not guaranteed to be archived. A capture can be partial; the UI reports capture gaps.
-- Data Saver reports received bytes and blocked request counts separately. Verify on-device; blocked request counts are not claimed as measured byte savings.
+- Data Saver PR #111 records session and lifetime received-byte totals plus blocked-request counts for eligible Cefrium Normal resource completions. Verify persistence and accounting on-device; these are not measured bytes saved.
 
 ## Phase 10 — media and PiP
 
