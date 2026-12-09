@@ -4,7 +4,7 @@ Last audited: 2026-12-09 against `main` at `a0469d21` and Split View PR #120 at 
 
 ## Current source baseline
 
-The Android source includes the dual-engine browser shell, Normal-tab Cefrium default, isolated GeckoView Private and Guest modes, verified embedded Guest Tor routing, local bookmarks/history/Reading List/downloads, a Cefrium-only offline archive and Data Saver, password vault/Autofill, AI providers and user-started browser-agent phases 1–4. The app also includes on-demand RSS/news, Nova Flow sharing, and engine-native Find in Page for Cefrium and GeckoView. Find in Page passed Android unit tests, debug/release APK builds, CodeQL, shared-core checks, and desktop/iOS CI; physical-device behavior remains unverified. The Reading List implementation is under PR CI validation.
+The Android source includes the dual-engine browser shell, Normal-tab Cefrium default, isolated GeckoView Private and Guest modes, verified embedded Guest Tor routing, local bookmarks/history/Reading List/downloads, a Cefrium-only offline archive and Data Saver, password vault/Autofill, AI providers and user-started browser-agent phases 1–4. The app also includes on-demand RSS/news, Nova Flow sharing, and engine-native Find in Page for Cefrium and GeckoView. Find in Page passed Android unit tests, debug/release APK builds, CodeQL, shared-core checks, and desktop/iOS CI; physical-device behavior remains unverified. The Reading List implementation is merged in PR #108; physical-device acceptance remains pending.
 
 See [Phase status](PHASE_STATUS.md), [Phase 2 feature audit](PHASE2_OPERA_FEATURES.md), and [product decisions](PRODUCT_DECISIONS.md) for feature boundaries. An implementation in source is not production acceptance.
 
