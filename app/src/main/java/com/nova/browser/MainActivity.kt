@@ -169,6 +169,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var tabRepository: TabRepository
     private lateinit var tabManager: BrowserTabManager
     private val engines = linkedMapOf<String, BrowserEngine>()
+    private val invalidatedEngineIds = mutableSetOf<String>()
     private val pageGenerations = mutableMapOf<String, Long>()
     private var findDialogPageInvalidation: (() -> Unit)? = null
     private val activeAiRequests = java.util.concurrent.ConcurrentHashMap<String, AiRequestCancellation>()
@@ -561,6 +562,17 @@ class MainActivity : ComponentActivity() {
 
     private fun engineLabel(type: EngineType): String = if (type == EngineType.CEFRIUM) "Cefrium" else "Gecko"
 
+    private fun discardEngineAfterFailedActivation(id: String, engine: BrowserEngine) {
+        runCatching { engine.setActive(false) }
+        if (runCatching { engine.close() }.isSuccess) {
+            engines.remove(id, engine)
+            invalidatedEngineIds.remove(id)
+        } else {
+            // Never reuse an engine whose routing/configuration may be stale.
+            invalidatedEngineIds += id
+        }
+    }
+
     private fun selectTab(id: String): Boolean {
         val previousId = tabManager.activeTabId
         if (splitSecondaryTabId != null && id != previousId && id != splitSecondaryTabId) {
@@ -570,6 +582,19 @@ class MainActivity : ComponentActivity() {
         }
         if (!tabManager.select(id)) return false
         val selected = tabManager.find(id) ?: return false
+        if (id in invalidatedEngineIds) {
+            val stale = engines[id]
+            if (stale != null) {
+                runCatching { stale.setActive(false) }
+                if (runCatching { stale.close() }.isFailure) {
+                    previousId?.let { tabManager.select(it) }
+                    Toast.makeText(this, "Nova is still releasing this tab's previous engine. Try again shortly.", Toast.LENGTH_LONG).show()
+                    return false
+                }
+                engines.remove(id, stale)
+            }
+            invalidatedEngineIds.remove(id)
+        }
         if (splitSecondaryTabId == id) {
             splitSecondaryTabId = previousId?.takeIf { it != id && tabManager.find(it)?.mode == TabMode.NORMAL }
         }
@@ -621,8 +646,8 @@ class MainActivity : ComponentActivity() {
         } catch (error: Throwable) {
             val failedSecondaryId = splitSecondaryTabId
             splitSecondaryTabId = null
-            failedSecondaryId?.let { secondaryId ->
-                engines[secondaryId]?.let { secondary -> runCatching { secondary.setActive(false) } }
+            failedSecondaryId?.takeIf { it != id }?.let { secondaryId ->
+                engines[secondaryId]?.let { secondary -> discardEngineAfterFailedActivation(secondaryId, secondary) }
             }
             previousId?.let { previous ->
                 tabManager.select(previous)
@@ -642,11 +667,10 @@ class MainActivity : ComponentActivity() {
         } catch (error: Throwable) {
             val failedSecondaryId = splitSecondaryTabId
             splitSecondaryTabId = null
-            failedSecondaryId?.let { secondaryId ->
-                engines[secondaryId]?.let { secondary -> runCatching { secondary.setActive(false) } }
+            failedSecondaryId?.takeIf { it != id }?.let { secondaryId ->
+                engines[secondaryId]?.let { secondary -> discardEngineAfterFailedActivation(secondaryId, secondary) }
             }
-            runCatching { engine.setActive(false) }
-            if (existing == null) runCatching { engine.close() }
+            discardEngineAfterFailedActivation(id, engine)
             previousId?.let { previous ->
                 tabManager.select(previous)
                 restoreTabEngine(previous)
@@ -691,7 +715,12 @@ class MainActivity : ComponentActivity() {
     private fun renderBrowserPanes() {
         val primaryId = tabManager.activeTabId
         val secondaryId = splitSecondaryTabId
-        val primaryEngine = primaryId?.let { engines[it] } ?: browser
+        val primaryEngine = primaryId?.let { engines[it] } ?: if (::browser.isInitialized) browser else null
+        if (primaryEngine == null) {
+            splitSecondaryTabId = null
+            browserContainer.removeAllViews()
+            return
+        }
         if (secondaryId == null) {
             browserContainer.removeAllViews()
             if (primaryEngine.view.parent is ViewGroup) (primaryEngine.view.parent as ViewGroup).removeView(primaryEngine.view)
@@ -702,8 +731,13 @@ class MainActivity : ComponentActivity() {
         }
         val primaryTab = primaryId?.let { tabManager.find(it) }
         val secondaryTab = tabManager.find(secondaryId)
+        if (primaryTab == null || secondaryTab == null) {
+            splitSecondaryTabId = null
+            renderBrowserPanes()
+            return
+        }
         val decision = SplitViewPolicy.canEnter(liveEngineLimit(), primaryTab, secondaryTab)
-        if (!decision.allowed || secondaryTab == null) {
+        if (!decision.allowed) {
             splitSecondaryTabId = null
             renderBrowserPanes()
             return
@@ -726,7 +760,7 @@ class MainActivity : ComponentActivity() {
         }
         if (runCatching { secondaryEngine.setActive(true) }.isFailure) {
             splitSecondaryTabId = null
-            runCatching { secondaryEngine.setActive(false) }
+            discardEngineAfterFailedActivation(secondaryId, secondaryEngine)
             renderBrowserPanes()
             Toast.makeText(this, "The second split-view pane could not be activated. Split view was closed safely.", Toast.LENGTH_LONG).show()
             return
@@ -930,6 +964,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun createTabInternal(mode: TabMode, url: String) {
+        if (splitSecondaryTabId != null && !exitSplitView(releaseSecondaryEngine = true)) {
+            Toast.makeText(this, "Nova could not safely close Split View, so no new tab was created.", Toast.LENGTH_LONG).show()
+            return
+        }
         if (!tabManager.canCreate(mode)) {
             val message = if (mode == TabMode.NORMAL) {
                 "You can keep up to ${BrowserTabManager.MAX_NORMAL_TABS} normal tabs. Close one before creating another."
@@ -996,7 +1034,16 @@ class MainActivity : ComponentActivity() {
         if (splitSecondaryTabId != null && id == tabManager.activeTabId) {
             if (!exitSplitView(releaseSecondaryEngine = true)) return false
         } else if (splitSecondaryTabId == id) {
-            engines[id]?.let { runCatching { it.setActive(false) } }
+            val secondaryEngine = engines[id]
+            if (secondaryEngine != null) {
+                runCatching { secondaryEngine.setActive(false) }
+                if (runCatching { secondaryEngine.close() }.isFailure) {
+                    runCatching { secondaryEngine.setActive(true) }
+                    Toast.makeText(this, "Nova could not safely close the secondary pane. Split View remains open.", Toast.LENGTH_LONG).show()
+                    return false
+                }
+                engines.remove(id, secondaryEngine)
+            }
             splitSecondaryTabId = null
             renderBrowserPanes()
         }
@@ -2697,15 +2744,34 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Gecko is direct-only. Turn off 1VPN before switching engines.", Toast.LENGTH_LONG).show()
             return
         }
+        val active = tabManager.active() ?: return
+        val source = engines[active.id] ?: return
+        val url = expectedUrl ?: currentUrl
+        fun handoffIsStillEligible(): Boolean =
+            (expectedTabId == null || active.id == expectedTabId) &&
+                (expectedEngine == null || source === expectedEngine) &&
+                active.mode == TabMode.NORMAL && source === browser &&
+                source is CefriumBrowserEngine && !source.isOfflineMode() &&
+                source.canSafelyHandoffCurrentPage() && currentUrl == url &&
+                tabManager.find(active.id)?.url == url &&
+                NavigationHistoryPolicy.normalizeUrl(url) != null &&
+                (expectedUrl == null || isSameActiveNavigation(active.id, source, expectedUrl))
+        if (!handoffIsStillEligible()) {
+            Toast.makeText(this, "The page changed or cannot be safely handed off. No engine switch was started.", Toast.LENGTH_LONG).show()
+            return
+        }
         if (splitSecondaryTabId != null) {
             if (!exitSplitView(releaseSecondaryEngine = true)) return
             Toast.makeText(this, "Split view was closed before switching engines to stay within Nova's memory budget.", Toast.LENGTH_SHORT).show()
+        }
+        if (!handoffIsStillEligible() || engines[active.id] !== source || !::browser.isInitialized || browser !== source) {
+            Toast.makeText(this, "The page changed while Split View was closing. No engine switch was started.", Toast.LENGTH_SHORT).show()
+            return
         }
         if (liveEngineLimit() < 2) {
             Toast.makeText(this, "Engine handoff is unavailable under the current memory budget.", Toast.LENGTH_LONG).show()
             return
         }
-        val active = tabManager.active() ?: return
         while (engines.size >= liveEngineLimit()) {
             val candidate = engines.entries.firstOrNull { (candidateId, _) ->
                 candidateId != active.id &&
@@ -2725,22 +2791,8 @@ class MainActivity : ComponentActivity() {
             }
             engines.remove(candidate.key, candidate.value)
         }
-        val source = engines[active.id] ?: return
-        if ((expectedTabId != null && active.id != expectedTabId) ||
-            (expectedEngine != null && source !== expectedEngine)) {
-            Toast.makeText(this, "The page changed; no engine switch was started.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (active.mode != TabMode.NORMAL || source !== browser || source !is CefriumBrowserEngine ||
-            source.isOfflineMode() || !source.canSafelyHandoffCurrentPage()) {
-            Toast.makeText(this, "This page cannot be safely handed off. Only normal-tab GET navigation is supported.", Toast.LENGTH_LONG).show()
-            return
-        }
-        val url = expectedUrl ?: currentUrl
-        if ((expectedUrl != null && !isSameActiveNavigation(active.id, source, expectedUrl)) ||
-            currentUrl != url || tabManager.find(active.id)?.url != url ||
-            NavigationHistoryPolicy.normalizeUrl(url) == null) {
-            Toast.makeText(this, "The page changed; no engine switch was started.", Toast.LENGTH_SHORT).show()
+        if (!handoffIsStillEligible() || engines[active.id] !== source || browser !== source) {
+            Toast.makeText(this, "The page changed while freeing memory. No engine switch was started.", Toast.LENGTH_SHORT).show()
             return
         }
 
