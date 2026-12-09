@@ -1,6 +1,11 @@
 package com.nova.browser.engine
 
 import android.content.Context
+import android.util.AtomicFile
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
@@ -128,7 +133,10 @@ internal class DataSaverStatsWriteQueue(
 
 /** Tracks measured received bytes and blocked-request counts while Data Saver is active on Cefrium Normal tabs. */
 class DataSaverStatsRepository(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("nova_data_saver_stats", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("nova_data_saver_stats", Context.MODE_PRIVATE)
+    private val statsFile = File(appContext.filesDir, "nova_data_saver_stats.bin")
+    private val atomicStatsFile = AtomicFile(statsFile)
 
     fun recordReceived(bytes: Long): DataSaverStats {
         if (bytes <= 0L) return snapshot()
@@ -170,22 +178,58 @@ class DataSaverStatsRepository(context: Context) {
 
     private fun ensureInitialized() {
         if (accumulator == null) {
+            val (totalBytes, totalBlocked) = readPersistedTotals()
             accumulator = DataSaverStatsAccumulator(
-                initialTotalBytes = prefs.getLong(KEY_TOTAL_BYTES, 0L),
-                initialTotalBlocked = prefs.getLong(KEY_TOTAL_BLOCKED, 0L)
+                initialTotalBytes = totalBytes,
+                initialTotalBlocked = totalBlocked
             )
-            persistenceQueue = DataSaverStatsWriteQueue(PERSISTENCE_EXECUTOR) { stats ->
-                prefs.edit()
-                    .putLong(KEY_TOTAL_BYTES, stats.totalReceivedBytes)
-                    .putLong(KEY_TOTAL_BLOCKED, stats.totalBlockedRequests)
-                    .commit()
+            persistenceQueue = DataSaverStatsWriteQueue(PERSISTENCE_EXECUTOR, ::persistTotals)
+            // Migrate legacy SharedPreferences totals and repair a damaged atomic file
+            // off the UI thread. Later updates coalesce with this initial snapshot.
+            persistenceQueue!!.submit(accumulator!!.snapshot())
+        }
+    }
+
+    private fun readPersistedTotals(): Pair<Long, Long> {
+        if (statsFile.exists()) {
+            runCatching {
+                DataInputStream(atomicStatsFile.openRead()).use { input ->
+                    check(input.readInt() == STATS_FORMAT_VERSION) { "Unsupported Data Saver stats format" }
+                    input.readLong().coerceAtLeast(0L) to input.readLong().coerceAtLeast(0L)
+                }
+            }.getOrNull()?.let { return it }
+        }
+        return prefs.getLong(KEY_TOTAL_BYTES, 0L).coerceAtLeast(0L) to
+            prefs.getLong(KEY_TOTAL_BLOCKED, 0L).coerceAtLeast(0L)
+    }
+
+    /**
+     * AtomicFile performs the durable write on the dedicated statistics worker.
+     * It deliberately avoids SharedPreferences.commit(), whose queued-work
+     * finisher can make Android wait for background writes during Activity stop.
+     */
+    private fun persistTotals(stats: DataSaverStats): Boolean {
+        var stream: FileOutputStream? = null
+        return try {
+            stream = atomicStatsFile.startWrite()
+            DataOutputStream(stream).apply {
+                writeInt(STATS_FORMAT_VERSION)
+                writeLong(stats.totalReceivedBytes.coerceAtLeast(0L))
+                writeLong(stats.totalBlockedRequests.coerceAtLeast(0L))
+                flush()
             }
+            atomicStatsFile.finishWrite(stream)
+            true
+        } catch (_: Throwable) {
+            stream?.let { runCatching { atomicStatsFile.failWrite(it) } }
+            false
         }
     }
 
     private companion object {
         const val KEY_TOTAL_BYTES = "total_received_bytes"
         const val KEY_TOTAL_BLOCKED = "total_blocked_requests"
+        const val STATS_FORMAT_VERSION = 1
         val LOCK = Any()
         val PERSISTENCE_EXECUTOR = ThreadPoolExecutor(
             1,
