@@ -1,6 +1,6 @@
 # Nova Browser product decisions
 
-Last audited: 2026-12-09 against `main` at `a0469d21` and the current Split View PR #120 branch.
+Last audited: 2026-12-09 against `main` at `18b12f00`. Phase status distinguishes merged code, open pull requests, CI results and physical-device acceptance.
 
 This record describes decisions reflected in the current Android source. A feature is not considered release-verified merely because its UI or source code exists.
 
