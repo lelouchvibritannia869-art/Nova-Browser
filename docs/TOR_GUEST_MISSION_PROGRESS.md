@@ -10,7 +10,30 @@ Tor bootstrap/connection/recovery/failure handling. Normal and Private modes
 out of scope unless a shared component creates a demonstrable Guest security
 problem.
 
-Status: IN_PROGRESS — source-level investigation and initial hardening.
+Status: PUBLISHED AND MERGED (publishing phase complete); device-level
+verification phase outstanding.
+
+Merged to GitHub main via PR #118
+(https://github.com/lelouchvibritannia869-art/Nova-Browser/pull/118),
+merge commit a0469d21ae0fde064c28077f0a75cec0a76086c4, merged
+2026-12-09T07:55:39Z.
+
+Branch note: the work was developed on local `tor-guest-security`, but the
+repository rule "Require pull requests for branches" blocks direct pushes to
+non-excluded branches (only rebuild/android-foundation, feature/*, fix/* are
+excluded), and squash merges into tor-guest-security dropped the test-file
+closing brace. The complete, fix-included, CI-verified work was therefore
+submitted via `fix/tor-guest-security-junit4` → main (PR #118). PR #114
+(tor-guest-security → main) was closed as superseded. `tor-guest-security`
+exists locally and on origin but was not used as the final PR head.
+
+All relevant CI passed on PR #118: Android build (8m50s, incl. unit tests),
+Analyze Java and Kotlin, CodeQL, Qt desktop linux/windows, rust, structure,
+web, Validate Phase 1–12 acceptance record. macOS desktop and iOS
+compatibility tests pending (unrelated to Android Guest Tor changes; not a
+required status check under branch protection).
+
+Local main is at d980bda; origin/main is at a0469d2 (ahead by the merge).
 
 Environment constraints (blockers):
 - Kilo CLI v7.8.40 installed but requires `kilo auth login` (paid model auth
@@ -38,23 +61,52 @@ Environment constraints (blockers):
    - `onServiceDisconnected()` → `handleTorLoss()`.
    - `handleTorLoss()` suspends Guest navigation/network, deactivates Gecko
      session, cancels in-flight downloads/AI, closes Guest runtime, never
-     allows direct fallback. Thread-safe (`torStateLock`, `torLossHandled`).
+     allows direct fallback, and offers a recovery retry. Thread-safe
+     (`torStateLock`, `torLossHandled`).
    - `navigate()` blocks when `guestTorSuspended`.
    - `isAgentSessionAvailable()` blocks when `torLost`.
-   - Recovery = activity restart → fresh `startTor()` bootstrap + IsTor
-     verification (new activity instance resets `torLost`).
+   - RECOVERY FIX: `startTor()` now resets `torLost`/`torLossHandled`/
+     `guestNavigationSuspended` and re-enables `web`/`address` controls ONLY
+     after a verified, successful Tor recovery (verified SOCKS exit +
+     IsTor=true). Flags are not reset at the start of startTor. A previous
+     failure cannot prevent a later failure from being handled
+     (`torLossHandled` is cleared on genuine recovery). Executors are not
+     permanently shut down during loss; they are recreated if shut down.
+   - Recovery within the same activity instance: fail() retry → stopTor();
+     startTor() → verified bootstrap → reset → startGecko().
 
-3. Regression tests added:
+3. AI/download cancellation FIX: `cancelInFlightGuestNetworkOperations()` now
+   cancels the active AI planning token (`activeAgentPlanningCancellation`),
+   cancels the active runtime task via `runtime.cancelTask(activeAgentTaskId)`,
+   bumps `agentTaskGeneration` to invalidate stale callbacks, dismisses the
+   progress dialog, and abandons pending downloads/exports. Executors are not
+   permanently shut down (recovery reuses/recreates them).
+
+4. Destination policy FIX: `BrowserNetworkRoutingPolicy.blocksLoopbackDestination`
+   now blocks `0.0.0.0` and `::` (unspecified) and malformed URLs; added
+   comprehensive `blocksNonPublicDestination()` blocking loopback, unspecified,
+   private (RFC 1918/4193/6598), link-local, site-local, multicast, and
+   IPv4-mapped IPv6 for non-direct routes. Navigation and `isNavigationAllowed`
+   call sites now use `blocksNonPublicDestination()`.
+
+5. Regression tests added/expanded:
    - `app/src/test/java/com/nova/browser/engine/TorFailClosedTest.kt` — JVM
-     tests: Guest route exclusively TOR (no direct/VPN fallback), GeckoTor
-     RuntimeConfig fail-closed (failover_direct: false, no_proxies_on: ""),
-     isTorCheckResponse requires explicit IsTor=true, SOCKS handshake on closed
-     port returns false.
+     tests: Guest route exclusively TOR, GeckoTor RuntimeConfig fail-closed,
+     isTorCheckResponse strict boolean true, SOCKS handshake, comprehensive
+     destination policy (private/link-local/unspecified/IPv4-mapped IPv6/
+     localhost/malformed), 0.0.0.0 blocked.
+   - `app/src/test/java/com/nova/browser/engine/BrowserNetworkLoopbackPolicyTest.kt`
+     — 0.0.0.0, ::, and malformed URLs blocked for loopback policy.
 
-4. Documentation updated:
+6. Documentation updated:
    - `docs/TOR_SECURITY_ARCHITECTURE.md` — source-level vs device-level
      verification distinction, Tor-loss handler behavior, failover_direct /
-     no_proxies_on guarantees.
+     no_proxies_on guarantees, corrected 0.0.0.0 claim.
+   - `docs/BROWSER_PRIVACY_HARDENING.md` — marks source-level vs device-level.
+   - `docs/TOR_BROWSER_PARITY_AUDIT.md` — gap analysis.
+   - `docs/PRIVACY_TEST_RESULTS.md` / `docs/PRIVACY_THREAT_MODEL.md` — source
+     level vs device level distinction.
+   - `docs/ROADMAP.md` — Guest Tor mission section.
    - `docs/BROWSER_PRIVACY_HARDENING.md` — classification marks source-level
      vs device-level; no Tor Browser equivalence claims.
    - `docs/BUGFIX_LOOP.md` — loop documentation.

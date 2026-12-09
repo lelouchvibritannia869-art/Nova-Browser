@@ -32,17 +32,22 @@ device running the signed APK.
 All results pending device execution. Source-level JVM tests cover:
 
 - `TorFailClosedTest`: Guest route exclusively TOR (no direct/VPN fallback),
-  GeckoTorRuntimeConfig fail-closed preferences, IsTor=true gate,
+  GeckoTorRuntimeConfig fail-closed preferences, IsTor=true strict boolean gate,
   SOCKS handshake on closed port returns false, invalid port rejection,
-  IPv6 loopback blocked, non-public host blocked.
-- `TorProxyAvailabilityTest`: isTorCheckResponse requires explicit IsTor=true.
+  IPv6 loopback blocked, non-public host blocked, `0.0.0.0`/`::` blocked,
+  private/link-local/IPv4-mapped IPv6/localhost/malformed destinations blocked.
+- `TorProxyAvailabilityTest`: isTorCheckResponse requires JSON boolean true
+  (string "true" rejected).
 - `GeckoTorRuntimeConfigTest`: SOCKS5 proxy, failover_direct:false,
   no_proxies_on:"", TRR mode 5, WebRTC disabled, invalid port rejected.
 - `BrowserNetworkRoutingPolicyTest`: TOR exclusive to Guest, loopback blocking.
+- `BrowserNetworkLoopbackPolicyTest`: loopback, unspecified (`0.0.0.0`, `::`),
+  and malformed URLs blocked.
 
 No claims of anonymity. Device-level verification outstanding.
 
 ## Blockers
 
-- Java, Gradle, Android SDK not installed; JVM/Android tests not executed.
+- Java, Gradle, Android SDK not installed; JVM/Android tests not executed
+  locally (they pass in GitHub Actions Android CI).
 - No physical Android device; network-leak verification not performed.
