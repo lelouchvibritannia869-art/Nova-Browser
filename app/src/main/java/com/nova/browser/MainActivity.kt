@@ -92,6 +92,7 @@ import com.nova.browser.engine.CefriumBrowserEngine
 import com.nova.browser.engine.BrowserNetworkRoute
 import com.nova.browser.engine.BrowserNetworkRoutingPolicy
 import com.nova.browser.engine.BrowserEngineEvictionPolicy
+import com.nova.browser.engine.SplitViewPolicy
 import com.nova.browser.engine.EngineSelectionPolicy
 import com.nova.browser.engine.EngineType
 import com.nova.browser.engine.EphemeralContextRegistry
@@ -193,6 +194,7 @@ class MainActivity : ComponentActivity() {
     private var desktopMode = false
     private var activeWorkspace = "Default"
     private var currentUrl = NOVA_HOME_URL
+    private var splitSecondaryTabId: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -541,6 +543,12 @@ class MainActivity : ComponentActivity() {
         val previousId = tabManager.activeTabId
         if (!tabManager.select(id)) return false
         val selected = tabManager.find(id) ?: return false
+        if (splitSecondaryTabId == id) {
+            splitSecondaryTabId = previousId?.takeIf { it != id && tabManager.find(it)?.mode == TabMode.NORMAL }
+        }
+        if (selected.mode != TabMode.NORMAL && splitSecondaryTabId != null) {
+            splitSecondaryTabId = null
+        }
         if (pendingPageSummaryRequest?.tabId != id) pendingPageSummaryRequest = null
 
         // On devices with <=5 GB RAM, close every other native engine before creating
@@ -593,14 +601,13 @@ class MainActivity : ComponentActivity() {
             return false
         }
         try {
-            engines.values.forEach { if (it !== engine) it.setActive(false) }
+            engines.values.forEach { if (it !== engine && it.view !== engines[splitSecondaryTabId]?.view) it.setActive(false) }
             engine.setActive(true)
-            browserContainer.removeAllViews()
             browser = engine
-            if (engine.view.parent is ViewGroup) (engine.view.parent as ViewGroup).removeView(engine.view)
-            browserContainer.addView(engine.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             if (existing == null) engines[id] = engine
+            renderBrowserPanes()
         } catch (error: Throwable) {
+            if (splitSecondaryTabId == id) splitSecondaryTabId = null
             if (existing == null) runCatching { engine.close() }
             previousId?.let { previous ->
                 tabManager.select(previous)
@@ -642,12 +649,190 @@ class MainActivity : ComponentActivity() {
         }.isSuccess
     }
 
+    private fun renderBrowserPanes() {
+        val primaryId = tabManager.activeTabId
+        val secondaryId = splitSecondaryTabId
+        val primaryEngine = primaryId?.let { engines[it] } ?: browser
+        if (secondaryId == null) {
+            browserContainer.removeAllViews()
+            if (primaryEngine.view.parent is ViewGroup) (primaryEngine.view.parent as ViewGroup).removeView(primaryEngine.view)
+            browserContainer.addView(primaryEngine.view, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+            return
+        }
+        val primaryTab = primaryId?.let { tabManager.find(it) }
+        val secondaryTab = tabManager.find(secondaryId)
+        val decision = SplitViewPolicy.canEnter(liveEngineLimit(), primaryTab, secondaryTab)
+        if (!decision.allowed || secondaryTab == null) {
+            splitSecondaryTabId = null
+            renderBrowserPanes()
+            return
+        }
+        val existingSecondaryEngine = engines[secondaryId]
+        val secondaryEngine = existingSecondaryEngine ?: runCatching { createEngine(secondaryTab, load = true) }.getOrNull()?.also {
+            engines[secondaryId] = it
+        }
+        if (secondaryEngine == null) {
+            splitSecondaryTabId = null
+            renderBrowserPanes()
+            Toast.makeText(this, "Could not open the second split-view pane.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (existingSecondaryEngine == null &&
+            (secondaryTab.url == "about:home" || secondaryTab.url == NOVA_HOME_URL)
+        ) {
+            secondaryEngine.loadUrl(settings.read().homePage)
+        }
+        if (runCatching { secondaryEngine.setActive(true) }.isFailure) {
+            splitSecondaryTabId = null
+            runCatching { secondaryEngine.setActive(false) }
+            renderBrowserPanes()
+            Toast.makeText(this, "The second split-view pane could not be activated. Split view was closed safely.", Toast.LENGTH_LONG).show()
+            return
+        }
+        browserContainer.removeAllViews()
+        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val splitLayout = LinearLayout(this).apply {
+            orientation = if (isLandscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        }
+        fun wrapPane(paneTabId: String, paneEngine: BrowserEngine, focused: Boolean): FrameLayout {
+            val frame = FrameLayout(this).apply {
+                setPadding(dp(2), dp(2), dp(2), dp(2))
+                setBackgroundColor(if (focused) Color.rgb(155, 134, 200) else Color.rgb(42, 45, 62))
+            }
+            if (paneEngine.view.parent is ViewGroup) (paneEngine.view.parent as ViewGroup).removeView(paneEngine.view)
+            frame.addView(paneEngine.view, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+            if (!focused) {
+                val focusPill = Button(this).apply {
+                    text = "Focus"
+                    textSize = 11f
+                    isAllCaps = false
+                    alpha = 0.88f
+                    setOnClickListener { selectTab(paneTabId) }
+                }
+                frame.addView(focusPill, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END
+                ).apply { setMargins(dp(6), dp(6), dp(6), dp(6)) })
+            }
+            return frame
+        }
+        val paneParams = if (isLandscape) {
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        } else {
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        val dividerParams = if (isLandscape) {
+            LinearLayout.LayoutParams(dp(2), ViewGroup.LayoutParams.MATCH_PARENT)
+        } else {
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2))
+        }
+        splitLayout.addView(wrapPane(primaryTab!!.id, primaryEngine, focused = true), paneParams)
+        splitLayout.addView(View(this).apply { setBackgroundColor(Color.rgb(68, 72, 94)) }, dividerParams)
+        splitLayout.addView(wrapPane(secondaryTab.id, secondaryEngine, focused = false), paneParams)
+        browserContainer.addView(splitLayout, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+    }
+
+    private fun promptSplitView() {
+        val primary = tabManager.active()
+        val limit = liveEngineLimit()
+        if (limit < 2) {
+            val reason = SplitViewPolicy.canEnter(limit, primary, primary).reason
+                ?: "Split view is unavailable on this device."
+            Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+            return
+        }
+        if (primary == null || primary.mode != TabMode.NORMAL) {
+            Toast.makeText(this, "Split view is available only for Normal browsing tabs.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val candidates = tabManager.normalTabs().filter { it.id != primary.id }
+        val labels = candidates.map { it.title.ifBlank { it.url } } + "+ Open new Normal tab in split view"
+        AlertDialog.Builder(this)
+            .setTitle("Split view · choose second tab")
+            .setItems(labels.toTypedArray()) { _, index ->
+                if (tabManager.activeTabId != primary.id || tabManager.find(primary.id)?.mode != TabMode.NORMAL) {
+                    Toast.makeText(this, "The active tab changed. Reopen Split view from the tab you want to keep.", Toast.LENGTH_SHORT).show()
+                    return@setItems
+                }
+                if (index < candidates.size) {
+                    enterSplitView(candidates[index].id)
+                } else {
+                    if (!tabManager.canCreate(TabMode.NORMAL)) {
+                        Toast.makeText(this, "Maximum number of normal tabs reached.", Toast.LENGTH_SHORT).show()
+                        return@setItems
+                    }
+                    val created = tabManager.create(TabMode.NORMAL, settings.read().homePage)
+                    tabManager.setWorkspace(created.id, activeWorkspace)
+                    tabManager.select(primary.id)
+                    persistTabs(); updateTabCount()
+                    enterSplitView(created.id)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun enterSplitView(secondaryId: String) {
+        val activeId = tabManager.activeTabId
+        val decision = SplitViewPolicy.canEnter(liveEngineLimit(), tabManager.active(), tabManager.find(secondaryId))
+        if (!decision.allowed || activeId == null) {
+            Toast.makeText(this, decision.reason ?: "Split view unavailable.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (engines[secondaryId] == null) {
+            while (engines.size >= liveEngineLimit()) {
+                val candidate = engines.entries.firstOrNull { (candidateId, _) ->
+                    candidateId != activeId && candidateId != secondaryId &&
+                        BrowserEngineEvictionPolicy.canEvict(tabManager.find(candidateId)?.mode, isActive = false)
+                }
+                if (candidate == null) {
+                    Toast.makeText(this, "Close another Normal tab before opening Split view; Nova could not safely free a second engine slot.", Toast.LENGTH_LONG).show()
+                    return
+                }
+                val closed = runCatching {
+                    candidate.value.setActive(false)
+                    candidate.value.close()
+                }.isSuccess
+                if (!closed) {
+                    Toast.makeText(this, "Nova could not safely close a background engine. Split view was not started.", Toast.LENGTH_LONG).show()
+                    return
+                }
+                engines.remove(candidate.key, candidate.value)
+            }
+        }
+        splitSecondaryTabId = secondaryId
+        renderBrowserPanes()
+        tabManager.activeTabId?.let { enforceLiveEngineBudget(it) }
+    }
+
+    private fun swapSplitViewPanes() {
+        val secondaryId = splitSecondaryTabId ?: return
+        val primaryId = tabManager.activeTabId ?: return
+        if (primaryId == secondaryId) return
+        splitSecondaryTabId = primaryId
+        selectTab(secondaryId)
+    }
+
+    private fun exitSplitView() {
+        val secondaryId = splitSecondaryTabId ?: return
+        engines[secondaryId]?.let { runCatching { it.setActive(false) } }
+        splitSecondaryTabId = null
+        renderBrowserPanes()
+        tabManager.activeTabId?.let { enforceLiveEngineBudget(it) }
+    }
+
     /**
      * Private and Guest run in a dedicated Gecko process. Close main-process
      * native engines first so low-RAM phones never keep both engines live.
      */
     private fun launchIsolatedMode(mode: TabMode, url: String) {
         require(mode == TabMode.PRIVATE || mode == TabMode.GUEST)
+        splitSecondaryTabId = null
         val activeId = tabManager.activeTabId
         if (activeId != null && currentUrl.isNotBlank()) {
             tabManager.update(activeId) { it.copy(url = currentUrl) }
@@ -733,9 +918,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun enforceLiveEngineBudget(activeId: String) {
+        val secondaryId = splitSecondaryTabId
+        if (secondaryId != null && SplitViewPolicy.shouldExitOnBudgetChange(liveEngineLimit(), tabManager.find(activeId), tabManager.find(secondaryId))) {
+            engines[secondaryId]?.let { runCatching { it.setActive(false) } }
+            splitSecondaryTabId = null
+            renderBrowserPanes()
+            Toast.makeText(this, "Split view closed to stay within the device memory budget.", Toast.LENGTH_SHORT).show()
+        }
+        val pinnedIds = setOfNotNull(activeId, splitSecondaryTabId)
         while (engines.size > liveEngineLimit()) {
             val candidate = engines.keys.filter { id ->
-                id != activeId && BrowserEngineEvictionPolicy.canEvict(tabManager.find(id)?.mode, isActive = false)
+                id !in pinnedIds && BrowserEngineEvictionPolicy.canEvict(tabManager.find(id)?.mode, isActive = false)
             }.minByOrNull { id -> tabManager.find(id)?.lastAccessedAt ?: Long.MIN_VALUE } ?: break
             val old = engines[candidate] ?: continue
             runCatching { old.setActive(false) }
@@ -751,6 +944,10 @@ class MainActivity : ComponentActivity() {
 
     private fun closeTab(id: String): Boolean {
         if (tabManager.find(id) == null) return false
+        if (splitSecondaryTabId != null && (id == splitSecondaryTabId || id == tabManager.activeTabId)) {
+            splitSecondaryTabId?.let { secondaryId -> engines[secondaryId]?.let { runCatching { it.setActive(false) } } }
+            splitSecondaryTabId = null
+        }
         val closedActive = tabManager.activeTabId == id
         val closingMode = tabManager.find(id)?.mode ?: TabMode.NORMAL
         val engine = engines[id]
@@ -973,6 +1170,15 @@ class MainActivity : ComponentActivity() {
             menu.add("Add bookmark").setOnMenuItemClickListener { addCurrentBookmark(); true }
             menu.add("Group current tab").setOnMenuItemClickListener { promptGroupCurrent(); true }
             menu.add("Move to workspace").setOnMenuItemClickListener { promptWorkspaceCurrent(); true }
+            if (splitSecondaryTabId == null) {
+                menu.add("Split view").apply {
+                    isEnabled = tabManager.active()?.mode == TabMode.NORMAL
+                    setOnMenuItemClickListener { promptSplitView(); true }
+                }
+            } else {
+                menu.add("Swap split panes").setOnMenuItemClickListener { swapSplitViewPanes(); true }
+                menu.add("Exit split view").setOnMenuItemClickListener { exitSplitView(); true }
+            }
             menu.add("Search engine").setOnMenuItemClickListener { chooseSearchProvider(); true }
             menu.add("Homepage and settings").setOnMenuItemClickListener { showSettings(); true }
             menu.add("Reader view").apply {
@@ -4458,16 +4664,25 @@ class MainActivity : ComponentActivity() {
         engines.values.forEach { it.onRequestPermissionsResult(requestCode, permissions, grantResults) }
     }
 
+    private fun currentSplitPaneEngines(): List<BrowserEngine> {
+        val activeId = tabManager.activeTabId
+        val secondaryId = splitSecondaryTabId
+        return listOfNotNull(
+            activeId?.let { engines[it] },
+            secondaryId?.let { engines[it] }
+        ).distinct()
+    }
+
     override fun onPause() {
         persistTabs()
-        tabManager.activeTabId?.let { engines[it] }?.let { activeEngine ->
-            activeEngine.setActive(false)
-            activeEngine.onHostPause()
+        currentSplitPaneEngines().forEach { engine ->
+            runCatching { engine.setActive(false) }
+            runCatching { engine.onHostPause() }
         }
         super.onPause()
     }
     override fun onStop() {
-        tabManager.activeTabId?.let { engines[it] }?.onHostStop()
+        currentSplitPaneEngines().forEach { engine -> runCatching { engine.onHostStop() } }
         super.onStop()
     }
 
@@ -4478,11 +4693,19 @@ class MainActivity : ComponentActivity() {
             isolatedModeLaunched = false
             tabManager.activeTabId?.let { selectTab(it) }
         } else {
-            tabManager.activeTabId?.let { engines[it] }?.let { activeEngine ->
-                browser = activeEngine
-                activeEngine.setActive(true)
-                activeEngine.onHostResume()
+            val paneEngines = currentSplitPaneEngines()
+            tabManager.activeTabId?.let { engines[it] }?.let { activeEngine -> browser = activeEngine }
+            paneEngines.forEach { engine ->
+                runCatching { engine.setActive(true) }
+                runCatching { engine.onHostResume() }
             }
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::tabManager.isInitialized && splitSecondaryTabId != null) {
+            renderBrowserPanes()
         }
     }
     override fun onTrimMemory(level: Int) {
