@@ -100,3 +100,4 @@ class TorFailClosedTest {
     fun invalidPortRejectedByTorConfig() {
         GeckoTorRuntimeConfig.yaml(0)
     }
+}
