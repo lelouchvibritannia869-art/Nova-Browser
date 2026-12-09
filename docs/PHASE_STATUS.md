@@ -1,6 +1,6 @@
 # Nova Browser — verified phase status
 
-Last audited: 2026-12-09 against `main` at `a0469d21` and the current Data Saver PR #111 branch. This document separates source implementation, automated validation and physical-device acceptance. A green build is not a substitute for testing on the target phone.
+Last audited: 2026-12-09 against `main` at `18b12f00`. Phase status distinguishes merged code, open pull requests, CI results and physical-device acceptance.
 
 | Phase | Implemented in source | Remaining verification / work |
 |---|---|---|
