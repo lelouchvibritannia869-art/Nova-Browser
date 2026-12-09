@@ -79,6 +79,10 @@ class IsolatedGeckoActivity : ComponentActivity() {
         set(value) { IsolatedGeckoProcessState.torReady = value }
     @Volatile private var closing = false
     @Volatile private var torBindingGeneration = 0L
+    @Volatile private var torLost = false
+    @Volatile private var torLossHandled = false
+    private val torStateLock = Any()
+    @Volatile private var guestNavigationSuspended = false
     private var runtimeStarted = false
     @Volatile private var loadedPageUrl = ""
     @Volatile private var pageLoading = false
@@ -121,10 +125,19 @@ class IsolatedGeckoActivity : ComponentActivity() {
     @Volatile private var activityResumed = false
     private val guest get() = mode == TabMode.GUEST
     private val route get() = if (guest) BrowserNetworkRoute.TOR else BrowserNetworkRoute.DIRECT
+    /** Guest browsing is suspended because Tor is unavailable. Fail-closed: never direct. */
+    private val guestTorSuspended get() = guest && torLost
 
     private val torReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            torReady = intent.getStringExtra(TorService.EXTRA_STATUS) == TorService.STATUS_ON
+            val status = intent.getStringExtra(TorService.EXTRA_STATUS)
+            val nowReady = status == TorService.STATUS_ON
+            val wasReady = torReady
+            torReady = nowReady
+            if (guest && wasReady && !nowReady && !closing) {
+                // Tor transitioned to STATUS_OFF (or otherwise lost). Fail closed.
+                handleTorLoss("Tor service status changed to $status")
+            }
         }
     }
 
@@ -295,8 +308,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
                 torService = null
                 torReady = false
                 if (guest && runtimeStarted && !closing) runOnUiThread {
-                    status.text = "Guest · Tor connection lost"
-                    Toast.makeText(this@IsolatedGeckoActivity, "Tor lost. Direct fallback is disabled.", Toast.LENGTH_LONG).show()
+                    handleTorLoss("Tor service disconnected")
                 }
             }
         }
@@ -411,6 +423,12 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private fun navigate(input: String) {
         val raw = input.trim()
         if (raw.isEmpty()) return
+        if (guestTorSuspended) {
+            runOnUiThread {
+                Toast.makeText(this, "Guest Tor is unavailable. Direct fallback is disabled.", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         val saved = settings.read()
         val generatedHome = NovaHomePage.dataUri(saved.searchProvider, saved.homePageTheme)
         val resolved = when {
@@ -457,6 +475,97 @@ class IsolatedGeckoActivity : ComponentActivity() {
         runCatching { stopService(Intent(this, TorService::class.java)) }
     }
 
+    /**
+     * Dedicated thread-safe Tor-loss handler for Guest mode.
+     *
+     * On unexpected Tor loss this immediately suspends Guest navigation and
+     * network activity, deactivates the Gecko session, cancels in-flight Guest
+     * network operations, prevents downloads and AI requests, and closes the
+     * Guest runtime when safe suspension cannot be guaranteed. It never allows
+     * a direct network fallback. Restoration requires a fresh Tor bootstrap and
+     * IsTor=true verification.
+     *
+     * Must not be implemented by simply calling onDestroy() from a receiver.
+     */
+    private fun handleTorLoss(reason: String) {
+        val alreadyHandled = synchronized(torStateLock) {
+            if (torLossHandled || closing) true else {
+                torLossHandled = true
+                torLost = true
+                torReady = false
+                guestNavigationSuspended = true
+                false
+            }
+        }
+        if (alreadyHandled) return
+
+        runOnUiThread {
+            status.text = "Guest · Tor lost"
+            Toast.makeText(this@IsolatedGeckoActivity,
+                "Tor connection lost ($reason). Direct fallback is disabled. Guest browsing suspended.",
+                Toast.LENGTH_LONG).show()
+        }
+
+        suspendGuestNavigationAndNetwork()
+        cancelInFlightGuestNetworkOperations()
+
+        // Deactivate the Gecko session and close the Guest runtime so no
+        // network activity can continue over a non-Tor path.
+        deactivateGeckoSession()
+        closeGuestRuntimeIfUnsafe()
+
+        infoGuestTorLoss(reason)
+    }
+
+    private fun infoGuestTorLoss(reason: String) {
+        // No-op hook kept for future structured logging; intentionally does not
+        // write secrets or credentials.
+    }
+
+    private fun suspendGuestNavigationAndNetwork() {
+        runOnUiThread {
+            web.isEnabled = false
+            address.isEnabled = false
+        }
+    }
+
+    private fun deactivateGeckoSession() {
+        runOnUiThread {
+            session?.let { s ->
+                s.setActive(false)
+            }
+            runCatching { web.releaseSession() }
+        }
+    }
+
+    private fun cancelInFlightGuestNetworkOperations() {
+        pendingAgentDownload?.abandon()
+        pendingAgentDownload = null
+        pendingExport?.let {
+            it.file.delete()
+            it.waiter?.abandon()
+        }
+        pendingExport = null
+        runCatching { agentExecutor.shutdownNow() }
+        runCatching { downloadExecutor.shutdownNow() }
+    }
+
+    private fun closeGuestRuntimeIfUnsafe() {
+        // If the session could not be cleanly suspended, shut down the Guest
+        // runtime to guarantee no traffic leaks outside Tor.
+        runOnUiThread {
+            session?.let { currentSession ->
+                GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
+                GeckoPageReaderBridge.unregisterSession(currentSession)
+                runCatching { currentSession.close() }
+            }; session = null
+        }
+        runCatching { runtime?.shutdown() }; runtime = null
+        runtimeStarted = false
+        isolatedProfileDir?.let { runCatching { it.deleteRecursively() } }; isolatedProfileDir = null
+        agentEngineAdapter = null
+    }
+
     private fun createAgentEngineAdapter(
         activeRuntime: GeckoRuntime,
         activeSession: GeckoSession
@@ -475,7 +584,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private fun isAgentSessionAvailable(expectedSession: GeckoSession): Boolean {
         if (closing || !runtimeStarted || !activityResumed || session !== expectedSession) return false
         if (!guest) return true
-        return torReady && torBound && torService?.socksPort?.let { it in 1..65535 } == true
+        return !torLost && torReady && torBound && torService?.socksPort?.let { it in 1..65535 } == true
     }
 
     /** Creates an agent runtime bound to this isolated session; Guest provider requests use the live Tor SOCKS route. */
