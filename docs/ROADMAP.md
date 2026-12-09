@@ -1,6 +1,6 @@
 # Nova Browser roadmap
 
-Last audited: 2026-12-09 against `main` at `a0469d21` and Split View PR #120 at `220eb3b6`. PR-only work is not treated as merged or device-verified.
+Last audited: 2026-12-09 against `main` at `a0469d21` and the current Split View PR #120 branch. PR-only work is not treated as merged or device-verified.
 
 ## Current source baseline
 

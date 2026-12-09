@@ -1,6 +1,6 @@
 # Phase 2 — Opera-inspired browser feature audit
 
-Last audited: 2026-12-09 against `main` at `a0469d21` and Split View PR #120 at `38f36c86`.
+Last audited: 2026-12-09 against `main` at `a0469d21` and the current Split View PR #120 branch.
 
 This is a source-status matrix for the browser features requested for the Phase 2 experience. “Implemented” means the current source contains the behavior; it does not imply physical-device acceptance. Nova is not an Opera rebrand or a feature-for-feature Opera clone.
 

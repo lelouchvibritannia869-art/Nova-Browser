@@ -1,6 +1,6 @@
 # Nova Browser product decisions
 
-Last audited: 2026-12-06 against Reading List PR #108 at `580a564`, based on `main` at `1c46e69`.
+Last audited: 2026-12-09 against `main` at `a0469d21` and the current Split View PR #120 branch.
 
 This record describes decisions reflected in the current Android source. A feature is not considered release-verified merely because its UI or source code exists.
 

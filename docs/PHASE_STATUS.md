@@ -1,6 +1,6 @@
 # Nova Browser — verified phase status
 
-Last audited: 2026-12-09 against `main` at `a0469d21` and Split View PR #120 at `af7bdf14`. This document separates source implementation, automated validation and physical-device acceptance. A green build is not a substitute for testing on the target phone.
+Last audited: 2026-12-09 against `main` at `a0469d21` and the current Split View PR #120 branch. This document separates source implementation, automated validation and physical-device acceptance. A green build is not a substitute for testing on the target phone.
 
 | Phase | Implemented in source | Remaining verification / work |
 |---|---|---|
