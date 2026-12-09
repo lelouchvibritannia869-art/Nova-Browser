@@ -4090,6 +4090,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                    Toast.makeText(this@MainActivity, "Saving Data Saver reset…", Toast.LENGTH_SHORT).show()
                     refreshDataSaverSummary()
                 }
             })
