@@ -2701,7 +2701,30 @@ class MainActivity : ComponentActivity() {
             if (!exitSplitView(releaseSecondaryEngine = true)) return
             Toast.makeText(this, "Split view was closed before switching engines to stay within Nova's memory budget.", Toast.LENGTH_SHORT).show()
         }
+        if (liveEngineLimit() < 2) {
+            Toast.makeText(this, "Engine handoff is unavailable under the current memory budget.", Toast.LENGTH_LONG).show()
+            return
+        }
         val active = tabManager.active() ?: return
+        while (engines.size >= liveEngineLimit()) {
+            val candidate = engines.entries.firstOrNull { (candidateId, _) ->
+                candidateId != active.id &&
+                    BrowserEngineEvictionPolicy.canEvict(tabManager.find(candidateId)?.mode, isActive = false)
+            }
+            if (candidate == null) {
+                Toast.makeText(this, "Nova could not safely free an engine slot. Engine handoff was cancelled.", Toast.LENGTH_LONG).show()
+                return
+            }
+            val closed = runCatching {
+                candidate.value.setActive(false)
+                candidate.value.close()
+            }.isSuccess
+            if (!closed) {
+                Toast.makeText(this, "A background engine could not be closed safely. Engine handoff was cancelled.", Toast.LENGTH_LONG).show()
+                return
+            }
+            engines.remove(candidate.key, candidate.value)
+        }
         val source = engines[active.id] ?: return
         if ((expectedTabId != null && active.id != expectedTabId) ||
             (expectedEngine != null && source !== expectedEngine)) {
