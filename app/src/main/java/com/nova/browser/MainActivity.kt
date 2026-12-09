@@ -606,6 +606,7 @@ class MainActivity : ComponentActivity() {
             if (existing == null) engines[id] = engine
             renderBrowserPanes()
         } catch (error: Throwable) {
+            if (splitSecondaryTabId == id) splitSecondaryTabId = null
             if (existing == null) runCatching { engine.close() }
             previousId?.let { previous ->
                 tabManager.select(previous)
@@ -667,7 +668,8 @@ class MainActivity : ComponentActivity() {
             renderBrowserPanes()
             return
         }
-        val secondaryEngine = engines[secondaryId] ?: runCatching { createEngine(secondaryTab, load = true) }.getOrNull()?.also {
+        val existingSecondaryEngine = engines[secondaryId]
+        val secondaryEngine = existingSecondaryEngine ?: runCatching { createEngine(secondaryTab, load = true) }.getOrNull()?.also {
             engines[secondaryId] = it
         }
         if (secondaryEngine == null) {
@@ -676,7 +678,18 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Could not open the second split-view pane.", Toast.LENGTH_SHORT).show()
             return
         }
-        runCatching { secondaryEngine.setActive(true) }
+        if (existingSecondaryEngine == null &&
+            (secondaryTab.url == "about:home" || secondaryTab.url == NOVA_HOME_URL)
+        ) {
+            secondaryEngine.loadUrl(settings.read().homePage)
+        }
+        if (runCatching { secondaryEngine.setActive(true) }.isFailure) {
+            splitSecondaryTabId = null
+            runCatching { secondaryEngine.setActive(false) }
+            renderBrowserPanes()
+            Toast.makeText(this, "The second split-view pane could not be activated. Split view was closed safely.", Toast.LENGTH_LONG).show()
+            return
+        }
         browserContainer.removeAllViews()
         val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val splitLayout = LinearLayout(this).apply {
@@ -741,6 +754,10 @@ class MainActivity : ComponentActivity() {
         AlertDialog.Builder(this)
             .setTitle("Split view · choose second tab")
             .setItems(labels.toTypedArray()) { _, index ->
+                if (tabManager.activeTabId != primary.id || tabManager.find(primary.id)?.mode != TabMode.NORMAL) {
+                    Toast.makeText(this, "The active tab changed. Reopen Split view from the tab you want to keep.", Toast.LENGTH_SHORT).show()
+                    return@setItems
+                }
                 if (index < candidates.size) {
                     enterSplitView(candidates[index].id)
                 } else {
@@ -779,7 +796,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun exitSplitView() {
-        if (splitSecondaryTabId == null) return
+        val secondaryId = splitSecondaryTabId ?: return
+        engines[secondaryId]?.let { runCatching { it.setActive(false) } }
         splitSecondaryTabId = null
         renderBrowserPanes()
         tabManager.activeTabId?.let { enforceLiveEngineBudget(it) }
@@ -879,6 +897,7 @@ class MainActivity : ComponentActivity() {
     private fun enforceLiveEngineBudget(activeId: String) {
         val secondaryId = splitSecondaryTabId
         if (secondaryId != null && SplitViewPolicy.shouldExitOnBudgetChange(liveEngineLimit(), tabManager.find(activeId), tabManager.find(secondaryId))) {
+            engines[secondaryId]?.let { runCatching { it.setActive(false) } }
             splitSecondaryTabId = null
             renderBrowserPanes()
             Toast.makeText(this, "Split view closed to stay within the device memory budget.", Toast.LENGTH_SHORT).show()
@@ -901,7 +920,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun closeTab(id: String) {
-        if (splitSecondaryTabId == id) splitSecondaryTabId = null
+        if (splitSecondaryTabId != null && (id == splitSecondaryTabId || id == tabManager.activeTabId)) {
+            splitSecondaryTabId?.let { secondaryId -> engines[secondaryId]?.let { runCatching { it.setActive(false) } } }
+            splitSecondaryTabId = null
+        }
         val closingMode = tabManager.find(id)?.mode ?: TabMode.NORMAL
         val engine = engines[id]
         if (engine != null) {
@@ -4471,16 +4493,25 @@ class MainActivity : ComponentActivity() {
         engines.values.forEach { it.onRequestPermissionsResult(requestCode, permissions, grantResults) }
     }
 
+    private fun currentSplitPaneEngines(): List<BrowserEngine> {
+        val activeId = tabManager.activeTabId
+        val secondaryId = splitSecondaryTabId
+        return listOfNotNull(
+            activeId?.let { engines[it] },
+            secondaryId?.let { engines[it] }
+        ).distinct()
+    }
+
     override fun onPause() {
         persistTabs()
-        tabManager.activeTabId?.let { engines[it] }?.let { activeEngine ->
-            activeEngine.setActive(false)
-            activeEngine.onHostPause()
+        currentSplitPaneEngines().forEach { engine ->
+            runCatching { engine.setActive(false) }
+            runCatching { engine.onHostPause() }
         }
         super.onPause()
     }
     override fun onStop() {
-        tabManager.activeTabId?.let { engines[it] }?.onHostStop()
+        currentSplitPaneEngines().forEach { engine -> runCatching { engine.onHostStop() } }
         super.onStop()
     }
 
@@ -4491,11 +4522,19 @@ class MainActivity : ComponentActivity() {
             isolatedModeLaunched = false
             tabManager.activeTabId?.let { selectTab(it) }
         } else {
-            tabManager.activeTabId?.let { engines[it] }?.let { activeEngine ->
-                browser = activeEngine
-                activeEngine.setActive(true)
-                activeEngine.onHostResume()
+            val paneEngines = currentSplitPaneEngines()
+            tabManager.activeTabId?.let { engines[it] }?.let { activeEngine -> browser = activeEngine }
+            paneEngines.forEach { engine ->
+                runCatching { engine.setActive(true) }
+                runCatching { engine.onHostResume() }
             }
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::tabManager.isInitialized && splitSecondaryTabId != null) {
+            renderBrowserPanes()
         }
     }
     override fun onTrimMemory(level: Int) {
