@@ -5,7 +5,6 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.URI
 import java.util.Locale
-import java.util.regex.Pattern
 
 enum class BrowserNetworkRoute { DIRECT, ONE_VPN, TOR }
 
@@ -26,13 +25,13 @@ object BrowserNetworkRoutingPolicy {
      */
     fun blocksLoopbackDestination(route: BrowserNetworkRoute, url: String): Boolean {
         if (route == BrowserNetworkRoute.DIRECT) return false
-        val host = runCatching { URI(url) }.map { it.host }
-            ?.let { it.lowercase(Locale.ROOT).removePrefix("[").removeSuffix("]").trimEnd('.') }
+        val host = runCatching { URI(url).host }.getOrNull()
+            ?.toLowerCase(Locale.ROOT)?.removePrefix("[")?.removeSuffix("]")?.trimEnd('.')
             ?: return true // Malformed or host-less URLs are blocked, never allowed.
         if (host.isEmpty() || host == "localhost" || host.endsWith(".localhost") ||
             host.endsWith(".local") || host == "0.0.0.0" || host == "::") return true
         if (host.startsWith("127.")) return true
-        return if (host.contains(':') || host.matches(Pattern.compile("[0-9.]+"))) {
+        return if (host.contains(':') || host.matches(Regex("[0-9.]+"))) {
             runCatching { InetAddress.getByName(host) }
                 .map { it.isLoopbackAddress || it.isAnyLocalAddress }
                 .getOrDefault(true) // Unresolvable IP literal → block.
@@ -65,15 +64,15 @@ object BrowserNetworkRoutingPolicy {
     fun blocksNonPublicDestination(route: BrowserNetworkRoute, url: String): Boolean {
         if (route == BrowserNetworkRoute.DIRECT) return false
         val uri = runCatching { URI(url) }.getOrNull() ?: return true
-        val scheme = uri.scheme?.lowercase()
+        val scheme = uri.scheme?.toLowerCase(Locale.ROOT)
         if (scheme != "http" && scheme != "https") return true
         val host = uri.host ?: return true
-        val normalized = host.lowercase(Locale.ROOT).removePrefix("[").removeSuffix("]").trimEnd('.')
+        val normalized = host.toLowerCase(Locale.ROOT).removePrefix("[").removeSuffix("]").trimEnd('.')
         if (normalized.isEmpty() || normalized == "localhost" || normalized.endsWith(".localhost") ||
             normalized.endsWith(".local") || normalized == "0.0.0.0" || normalized == "::") return true
         if (normalized.startsWith("127.")) return true
         // IP literal: classify via InetAddress, never string-only assumptions.
-        if (normalized.contains(':') || normalized.matches(Pattern.compile("[0-9.]+"))) {
+        if (normalized.contains(':') || normalized.matches(Regex("[0-9.]+"))) {
             return runCatching { InetAddress.getByName(normalized) }
                 .map { isNonPublicAddress(it) }
                 .getOrDefault(true) // Unresolvable IP literal → block.
@@ -126,3 +125,4 @@ internal object BrowserEngineEvictionPolicy {
     fun canEvict(mode: TabMode?, isActive: Boolean): Boolean =
         !isActive && mode == TabMode.NORMAL
 }
+
