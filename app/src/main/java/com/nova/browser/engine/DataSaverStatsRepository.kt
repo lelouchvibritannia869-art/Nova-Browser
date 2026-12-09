@@ -89,7 +89,7 @@ internal class DataSaverStatsWriteQueue(
         if (!shouldSchedule) return
 
         try {
-            executor.execute(::drain)
+            executor.execute { drain() }
         } catch (_: RejectedExecutionException) {
             val failed = synchronized(lock) {
                 drainScheduled = false
