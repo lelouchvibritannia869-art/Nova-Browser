@@ -211,14 +211,15 @@ class DataSaverStatsRepository(context: Context) {
     private fun persistTotals(stats: DataSaverStats): Boolean {
         var stream: FileOutputStream? = null
         return try {
-            stream = atomicStatsFile.startWrite()
-            DataOutputStream(stream).apply {
+            val output = atomicStatsFile.startWrite()
+            stream = output
+            DataOutputStream(output).apply {
                 writeInt(STATS_FORMAT_VERSION)
                 writeLong(stats.totalReceivedBytes.coerceAtLeast(0L))
                 writeLong(stats.totalBlockedRequests.coerceAtLeast(0L))
                 flush()
             }
-            atomicStatsFile.finishWrite(stream)
+            atomicStatsFile.finishWrite(output)
             true
         } catch (_: Throwable) {
             stream?.let { runCatching { atomicStatsFile.failWrite(it) } }
