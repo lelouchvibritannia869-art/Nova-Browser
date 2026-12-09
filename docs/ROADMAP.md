@@ -67,8 +67,19 @@ Completed:
   navigation/network suspension, Gecko session deactivation, in-flight
   download/AI cancellation, Guest runtime close, no direct fallback, recovery
   via fresh bootstrap + IsTor=true.
+- Recovery lifecycle fix: fail-closed state (`torLost`, `torLossHandled`,
+  `guestNavigationSuspended`) is reset only after a verified, successful Tor
+  recovery (verified SOCKS exit + IsTor=true); navigation/controls are
+  re-enabled only after recovery; failed recovery stays fail-closed.
+- AI/download cancellation fix: active planning token and runtime task are
+  cancelled, callback generation is bumped to drop stale callbacks, pending
+  downloads/exports abandoned; executors are not permanently shut down.
+- Destination policy fix: `blocksNonPublicDestination()` blocks loopback,
+  unspecified (`0.0.0.0`, `::`), private, link-local, site-local, multicast
+  and IPv4-mapped IPv6 for non-direct routes; navigation uses this policy.
 - Regression tests in
-  `app/src/test/java/com/nova/browser/engine/TorFailClosedTest.kt`.
+  `app/src/test/java/com/nova/browser/engine/TorFailClosedTest.kt` and
+  `BrowserNetworkLoopbackPolicyTest.kt`.
 
 Outstanding (device-level, requires Android SDK + physical device):
 - Network-leak acceptance tests: DNS, IPv6, WebRTC, WebSocket, downloads,

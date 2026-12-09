@@ -44,6 +44,7 @@ import okhttp3.Request
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicBoolean
 import java.net.URLEncoder
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.UUID
@@ -62,8 +63,9 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var web: GeckoView
     private val executor = Executors.newSingleThreadExecutor()
-    private val agentExecutor = Executors.newSingleThreadExecutor()
-    private val downloadExecutor = Executors.newSingleThreadExecutor()
+    private var agentExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private var downloadExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val executorStateLock = Any()
     private var session: GeckoSession? = null
     private val pageReaderOwnerId = UUID.randomUUID().toString()
     private val agentTabId = UUID.randomUUID().toString()
@@ -337,8 +339,15 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     val verified = port in 1..65535 && !closing && TorProxyAvailability.verifiesTorExit(port, 20000)
                     runOnUiThread {
                         if (closing || isFinishing || isDestroyed || bindingGeneration != torBindingGeneration || torService !== service || !torReady) return@runOnUiThread
-                        if (verified && service.socksPort == port) startGecko(port)
-                        else fail("Tor could not establish a verified Tor exit.", retry = { stopTor(); startTor() })
+                        if (verified && service.socksPort == port) {
+                            // Reset Tor-loss fail-closed state only after a
+                            // verified, successful recovery, then restore the
+                            // Guest Gecko session and navigation.
+                            resetGuestTorStateAfterVerifiedRecovery()
+                            startGecko(port)
+                        } else {
+                            fail("Tor could not establish a verified Tor exit.", retry = { stopTor(); startTor() })
+                        }
                     }
                 }
             }
@@ -480,7 +489,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
             resolved == "about:home" || resolved == "nova://home" -> homeUrl()
             else -> resolved
         }
-        if (BrowserNetworkRoutingPolicy.blocksLoopbackDestination(route, target)) {
+        if (BrowserNetworkRoutingPolicy.blocksNonPublicDestination(route, target)) {
             Toast.makeText(this, "Local-device addresses are blocked in this mode.", Toast.LENGTH_LONG).show()
             return
         }
@@ -543,15 +552,20 @@ class IsolatedGeckoActivity : ComponentActivity() {
             Toast.makeText(this@IsolatedGeckoActivity,
                 "Tor connection lost ($reason). Direct fallback is disabled. Guest browsing suspended.",
                 Toast.LENGTH_LONG).show()
+
+            suspendGuestNavigationAndNetwork()
+            cancelInFlightGuestNetworkOperations()
+
+            // Deactivate the Gecko session and close the Guest runtime so no
+            // network activity can continue over a non-Tor path.
+            deactivateGeckoSession()
+            closeGuestRuntimeIfUnsafe()
+
+            // Offer an explicit recovery retry. Retry re-boots Tor, verifies
+            // the SOCKS exit and IsTor=true, then restores Guest navigation
+            // only after a genuinely verified recovery.
+            fail("Tor connection was lost ($reason).", retry = { stopTor(); startTor() })
         }
-
-        suspendGuestNavigationAndNetwork()
-        cancelInFlightGuestNetworkOperations()
-
-        // Deactivate the Gecko session and close the Guest runtime so no
-        // network activity can continue over a non-Tor path.
-        deactivateGeckoSession()
-        closeGuestRuntimeIfUnsafe()
 
         infoGuestTorLoss(reason)
     }
@@ -577,16 +591,27 @@ class IsolatedGeckoActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Cancels in-flight Guest network-dependent work without permanently
+     * shutting down the executors the recovery path expects to reuse.
+     *
+     * - Cancels the active AI planning token and the active runtime task.
+     * - Increments the agent task generation so stale callbacks are ignored.
+     * - Abandons pending downloads and exports.
+     * - Dismisses the active progress dialog and clears active-task state.
+     * - Does NOT shut down [agentExecutor] / [downloadExecutor]; recovery
+     *   recreates them only if they were shut down elsewhere.
+     */
     private fun cancelInFlightGuestNetworkOperations() {
-        pendingAgentDownload?.abandon()
+        // Cancel the active AI task (planning token, runtime task, dialog,
+        // state) and bump the generation to invalidate stale callbacks.
+        cancelAgentTask()
+        // Belt and suspenders: clear any remaining pending download/export.
+        pendingAgentDownload?.let { it.abandon();
+            runCatching { it.copyTask.getAndSet(null)?.cancel(true); it.networkCall.getAndSet(null)?.cancel() } }
         pendingAgentDownload = null
-        pendingExport?.let {
-            it.file.delete()
-            it.waiter?.abandon()
-        }
+        pendingExport?.let { it.file.delete(); it.waiter?.abandon() }
         pendingExport = null
-        runCatching { agentExecutor.shutdownNow() }
-        runCatching { downloadExecutor.shutdownNow() }
     }
 
     private fun closeGuestRuntimeIfUnsafe() {
@@ -605,6 +630,43 @@ class IsolatedGeckoActivity : ComponentActivity() {
         agentEngineAdapter = null
     }
 
+    /**
+     * Resets the Tor-loss fail-closed state only after a genuinely verified
+     * Tor recovery. Restores Guest navigation and control state.
+     *
+     * Reset is gated on [torLost] / [torLossHandled] / [guestNavigationSuspended]
+     * so a fresh start (not in loss) is a no-op and a previous failure cannot
+     * be mistaken for a recovery. The enabled state of existing controls is
+     * restored here only after verification succeeds; their appearance and
+     * layout are unchanged.
+     */
+    private fun resetGuestTorStateAfterVerifiedRecovery() {
+        val wasInLoss = synchronized(torStateLock) {
+            if (!torLost && !torLossHandled && !guestNavigationSuspended) false else {
+                torLost = false
+                torLossHandled = false
+                guestNavigationSuspended = false
+                torReady = true
+                true
+            }
+        }
+        if (wasInLoss) {
+            runOnUiThread {
+                web.isEnabled = true
+                address.isEnabled = true
+                status.text = "Guest · Tor"
+            }
+            ensureExecutorsRunning()
+        }
+    }
+
+    private fun ensureExecutorsRunning() {
+        synchronized(executorStateLock) {
+            if (agentExecutor.isShutdown) agentExecutor = Executors.newSingleThreadExecutor()
+            if (downloadExecutor.isShutdown) downloadExecutor = Executors.newSingleThreadExecutor()
+        }
+    }
+
     private fun createAgentEngineAdapter(
         activeRuntime: GeckoRuntime,
         activeSession: GeckoSession
@@ -616,7 +678,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         mode = mode,
         currentUrl = { loadedPageUrl },
         isSessionAvailable = { isAgentSessionAvailable(activeSession) },
-        isNavigationAllowed = { url -> !BrowserNetworkRoutingPolicy.blocksLoopbackDestination(route, url) },
+        isNavigationAllowed = { url -> !BrowserNetworkRoutingPolicy.blocksNonPublicDestination(route, url) },
         documentGenerationProvider = { loadedPageGeneration }
     )
 
@@ -639,7 +701,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
             searchUrlForQuery = { query ->
                 settings.read().searchProvider.template + URLEncoder.encode(query, "UTF-8")
             },
-            isNavigationAllowed = { url -> !BrowserNetworkRoutingPolicy.blocksLoopbackDestination(route, url) },
+            isNavigationAllowed = { url -> !BrowserNetworkRoutingPolicy.blocksNonPublicDestination(route, url) },
             downloadFile = { url, title, _, cancellation -> downloadThroughIsolatedRoute(url, title, cancellation) },
             providerProxy = {
                 if (!guest) null else {
