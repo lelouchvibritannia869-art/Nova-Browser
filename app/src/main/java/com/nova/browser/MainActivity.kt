@@ -4077,9 +4077,20 @@ class MainActivity : ComponentActivity() {
                 text = "Reset Data Saver counters"
                 isAllCaps = false
                 setOnClickListener {
-                    dataSaverStatsRepo.reset()
+                    dataSaverStatsRepo.reset { persisted ->
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                refreshDataSaverSummary()
+                                val message = if (persisted) {
+                                    "Data Saver counters reset"
+                                } else {
+                                    "Counters cleared for this session, but Nova could not save the reset."
+                                }
+                                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
                     refreshDataSaverSummary()
-                    Toast.makeText(this@MainActivity, "Data Saver counters reset", Toast.LENGTH_SHORT).show()
                 }
             })
             oneVpn = toggle(this, "1VPN browser proxy", "Routes normal tabs through 1VPN in both Cefrium and GeckoView.", current.oneVpnEnabled)
