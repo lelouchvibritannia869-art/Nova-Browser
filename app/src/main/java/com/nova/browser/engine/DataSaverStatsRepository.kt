@@ -145,17 +145,26 @@ class DataSaverStatsRepository(context: Context) {
 
     fun snapshot(): DataSaverStats = synchronized(LOCK) {
         ensureInitialized()
-        accumulator!!.snapshot()
+        pendingResetDisplaySnapshot ?: accumulator!!.snapshot()
     }
 
     /**
      * Reset is immediate in memory, but its completion callback runs only after
-     * the ordered background write succeeds. Callers must not block the UI thread.
+     * the ordered background write succeeds. While one or more resets are pending,
+     * snapshot() retains the last durable totals so the UI cannot imply success early.
      */
     fun reset(onComplete: (Boolean) -> Unit = {}) {
         synchronized(LOCK) {
             ensureInitialized()
-            persistenceQueue!!.submit(accumulator!!.reset(), onComplete)
+            if (pendingResetCount == 0) pendingResetDisplaySnapshot = accumulator!!.snapshot()
+            pendingResetCount += 1
+            persistenceQueue!!.submit(accumulator!!.reset()) { persisted ->
+                synchronized(LOCK) {
+                    pendingResetCount = (pendingResetCount - 1).coerceAtLeast(0)
+                    if (pendingResetCount == 0) pendingResetDisplaySnapshot = null
+                }
+                onComplete(persisted)
+            }
         }
     }
 
@@ -189,5 +198,7 @@ class DataSaverStatsRepository(context: Context) {
         )
         var accumulator: DataSaverStatsAccumulator? = null
         var persistenceQueue: DataSaverStatsWriteQueue? = null
+        var pendingResetDisplaySnapshot: DataSaverStats? = null
+        var pendingResetCount: Int = 0
     }
 }
