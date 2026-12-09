@@ -4817,8 +4817,10 @@ class MainActivity : ComponentActivity() {
         }
         if (::passwordVault.isInitialized) passwordVault.lock()
         persistTabs()
-        pendingFilePrompt?.let { prompt -> pendingFileResult?.complete(prompt.dismiss()) }
-        pendingFilePrompt = null; pendingFileResult = null
+        pendingFilePrompt?.let { pending ->
+            pending.result.complete(pending.prompt.dismiss())
+        }
+        pendingFilePrompt = null
         val tabs = if (::tabManager.isInitialized) tabManager.all() else emptyList()
         val failedTabIds = mutableSetOf<String>()
         tabs.forEach { tab ->
