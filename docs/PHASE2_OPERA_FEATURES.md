@@ -1,6 +1,6 @@
 # Phase 2 — Opera-inspired browser feature audit
 
-Last audited: 2026-12-06 against Reading List PR #108 at `580a564`, based on `main` at `1c46e69`.
+Last audited: 2026-12-09 against `main` at `a0469d21` and Split View PR #120 at `38f36c86`.
 
 This is a source-status matrix for the browser features requested for the Phase 2 experience. “Implemented” means the current source contains the behavior; it does not imply physical-device acceptance. Nova is not an Opera rebrand or a feature-for-feature Opera clone.
 
@@ -29,7 +29,7 @@ This is a source-status matrix for the browser features requested for the Phase 
 | Video and Picture-in-Picture | Implemented with acceptance pending | Engine-specific media signals feed the shared PiP lifecycle. PiP entry is limited to Normal mode; Private and Guest are disabled. Real playback, rotation, backgrounding and PiP recovery require device testing. |
 | Web permissions | Partial | Engine permission callbacks exist, but there is no complete cross-engine per-site permission manager and revocation surface. |
 | Reading list | Implemented in source | Normal tabs can save, search, open, mark read/unread, and remove local HTTP(S) entries. Reading List data is excluded from Private/Guest sessions, cloud sync and offline-copy claims. Android CI and device acceptance are pending. |
-| Split view | Not present | No dual-pane browsing surface exists on audited `main`. |
+| Split view | Implemented in PR #120; not merged | Normal tabs can open two panes with portrait/landscape layouts, pane swapping, lifecycle forwarding, activation-failure recovery and a preflight engine-budget check. CI and physical-device acceptance remain pending. Private/Guest are excluded. |
 | Unified site-permission manager | Not present | Engine permission handling is not a complete cross-engine site-permission and revocation feature. |
 | Browser extensions | Out of scope | Nova does not include extensions or an extension manager. |
 
