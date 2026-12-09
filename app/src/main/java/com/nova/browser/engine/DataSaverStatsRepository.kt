@@ -76,8 +76,7 @@ class DataSaverStatsRepository(context: Context) {
     fun reset() {
         synchronized(LOCK) {
             ensureInitialized()
-            accumulator!!.reset()
-            prefs.edit().putLong(KEY_TOTAL_BYTES, 0L).putLong(KEY_TOTAL_BLOCKED, 0L).apply()
+            persistTotals(accumulator!!.reset())
         }
     }
 
@@ -90,17 +89,32 @@ class DataSaverStatsRepository(context: Context) {
         }
     }
 
+    /**
+     * Queue ordered disk writes away from the UI and engine callback threads.
+     * Submissions happen while LOCK is held, so the single worker persists
+     * snapshots in the same order as their in-memory updates and resets.
+     * commit() is intentionally confined to this worker: SharedPreferences
+     * apply() can make Android wait for queued writes during Activity lifecycle
+     * transitions even when the click handler itself never waits.
+     */
     private fun persistTotals(stats: DataSaverStats) {
-        prefs.edit()
-            .putLong(KEY_TOTAL_BYTES, stats.totalReceivedBytes)
-            .putLong(KEY_TOTAL_BLOCKED, stats.totalBlockedRequests)
-            .apply()
+        val totalBytes = stats.totalReceivedBytes
+        val totalBlocked = stats.totalBlockedRequests
+        PERSISTENCE_EXECUTOR.execute {
+            prefs.edit()
+                .putLong(KEY_TOTAL_BYTES, totalBytes)
+                .putLong(KEY_TOTAL_BLOCKED, totalBlocked)
+                .commit()
+        }
     }
 
     private companion object {
         const val KEY_TOTAL_BYTES = "total_received_bytes"
         const val KEY_TOTAL_BLOCKED = "total_blocked_requests"
         val LOCK = Any()
+        val PERSISTENCE_EXECUTOR = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "Nova-DataSaver-Stats").apply { isDaemon = true }
+        }
         var accumulator: DataSaverStatsAccumulator? = null
     }
 }
