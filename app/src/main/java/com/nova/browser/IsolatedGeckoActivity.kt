@@ -221,10 +221,15 @@ class IsolatedGeckoActivity : ComponentActivity() {
                 activeSession.finder.clear()
                 return
             }
+            val beginNewSearch = FindInPageQueryPolicy.shouldStartNewSearch(
+                query = text,
+                lastSubmittedQuery = lastSubmittedQuery,
+                isNewSearch = isNewSearch,
+                needsRestart = searchNeedsRestart
+            )
             lastSubmittedQuery = text
             val request = ++generation
             val pageGeneration = loadedPageGeneration
-            val beginNewSearch = isNewSearch || searchNeedsRestart
             searchNeedsRestart = false
             val flags = if (forward) GeckoSession.FINDER_FIND_FORWARD else GeckoSession.FINDER_FIND_BACKWARDS
             activeSession.finder.displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL
@@ -273,6 +278,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
             override fun afterTextChanged(s: android.text.Editable?) {
                 pendingSearch?.let(query::removeCallbacks)
                 val text = s?.toString().orEmpty()
+                searchNeedsRestart = text.trim() != lastSubmittedQuery
                 if (text.isBlank()) {
                     search(true, true)
                     return
