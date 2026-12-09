@@ -1,6 +1,6 @@
 # Nova Browser roadmap
 
-Last audited: 2026-12-06 against Reading List PR #108 at `580a564`, based on `main` at `1c46e69`. Status reflects source and CI, not physical-device acceptance.
+Last audited: 2026-12-09 against `main` at `a0469d21` and Split View PR #120 at `220eb3b6`. PR-only work is not treated as merged or device-verified.
 
 ## Current source baseline
 
@@ -29,7 +29,7 @@ See [Phase status](PHASE_STATUS.md), [Phase 2 feature audit](PHASE2_OPERA_FEATUR
 ## Priority 2 — browser experience and data accounting
 
 - Verify Reading List persistence, search, read/unread state and removal on device. It is local to Normal mode and does not claim offline availability; offline snapshots remain a separate Cefrium-only feature.
-- Add split view only with a tested lifecycle and a memory budget suitable for 4 GB devices.
+- Split View is implemented in PR #120 for Normal tabs, with portrait/landscape panes, engine lifecycle forwarding, failed-pane recovery and a preflight engine-budget check. CI and physical-device acceptance remain pending; the feature is not yet in `main`.
 - Add a unified site-permission and revocation surface only after both engines can report and revoke equivalent permissions.
 - Extend Data Saver only with engine-specific accounting that distinguishes received bytes from measured avoided transfer; add session/cumulative totals before claiming them.
 - Continue improving media and PiP recovery per engine without claiming identical playback or DRM support.
