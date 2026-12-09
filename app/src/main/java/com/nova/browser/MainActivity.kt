@@ -742,6 +742,20 @@ class MainActivity : ComponentActivity() {
             renderBrowserPanes()
             return
         }
+        if (secondaryId in invalidatedEngineIds) {
+            val staleSecondary = engines[secondaryId]
+            if (staleSecondary != null) {
+                runCatching { staleSecondary.setActive(false) }
+                if (runCatching { staleSecondary.close() }.isFailure) {
+                    splitSecondaryTabId = null
+                    renderBrowserPanes()
+                    Toast.makeText(this, "Nova is still releasing the previous secondary engine. Split View was closed safely.", Toast.LENGTH_LONG).show()
+                    return
+                }
+                engines.remove(secondaryId, staleSecondary)
+            }
+            invalidatedEngineIds.remove(secondaryId)
+        }
         val existingSecondaryEngine = engines[secondaryId]
         val secondaryEngine = existingSecondaryEngine ?: runCatching { createEngine(secondaryTab, load = true) }.getOrNull()?.also {
             engines[secondaryId] = it
@@ -4548,9 +4562,14 @@ class MainActivity : ComponentActivity() {
         val restarted = selectTab(activeId)
         if (!restarted) {
             rollbackSettings()
+            // Any engine created during the failed restart may have captured the
+            // rejected routing settings. Retire or quarantine every such instance
+            // before restoring the active tab under the rolled-back settings.
+            engines.toList().forEach { (id, engine) -> discardEngineAfterFailedActivation(id, engine) }
+            splitSecondaryTabId = null
             browserContainer.removeAllViews()
             runCatching { selectTab(activeId) }
-            Toast.makeText(this, "Nova could not restart the browser with the new settings. Previous routing settings were restored.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Nova could not restart the browser with the new settings. Previous routing settings were restored; Split View was closed for safety.", Toast.LENGTH_LONG).show()
             return false
         }
         return true
