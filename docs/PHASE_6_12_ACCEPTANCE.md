@@ -2,7 +2,7 @@
 
 This checklist separates implemented source from external configuration and real-device acceptance. Passing CI does not certify every browser behavior.
 
-Last audited: 2026-12-09 against `main` at `a0469d21` and Data Saver PR #111 at `46fe04fe`.
+Last audited: 2026-12-09 against `main` at `a0469d21` and the current Data Saver PR #111 branch.
 
 ## Phase 6 — account and encrypted sync
 

@@ -1,6 +1,6 @@
 # Nova Browser roadmap
 
-Last audited: 2026-12-09 against `main` at `a0469d21` and Data Saver PR #111 at `affde373`. Status reflects source and CI, not physical-device acceptance.
+Last audited: 2026-12-09 against `main` at `a0469d21` and the current Data Saver PR #111 branch. Status reflects source and CI, not physical-device acceptance.
 
 ## Current source baseline
 

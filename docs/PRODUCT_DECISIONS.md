@@ -1,6 +1,6 @@
 # Nova Browser product decisions
 
-Last audited: 2026-12-09 against `main` at `a0469d21` and Data Saver PR #111 at `d1887fe`.
+Last audited: 2026-12-09 against `main` at `a0469d21` and the current Data Saver PR #111 branch.
 
 This record describes decisions reflected in the current Android source. A feature is not considered release-verified merely because its UI or source code exists.
 
