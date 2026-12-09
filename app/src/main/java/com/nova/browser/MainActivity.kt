@@ -4073,27 +4073,32 @@ class MainActivity : ComponentActivity() {
         section("Performance & connection", "Control data use and the optional proxy for regular browsing.") {
             dataSaver = toggle(this, "Data Saver", "Blocks images, media and prefetches in normal Cefrium tabs.", current.dataSaver)
             addView(dataSaverSummary)
-            addView(Button(this@MainActivity).apply {
+            val resetDataSaverButton = Button(this@MainActivity).apply {
                 text = "Reset Data Saver counters"
                 isAllCaps = false
-                setOnClickListener {
-                    dataSaverStatsRepo.reset { persisted ->
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                refreshDataSaverSummary()
-                                val message = if (persisted) {
-                                    "Data Saver counters reset"
-                                } else {
-                                    "Counters cleared for this session, but Nova could not save the reset."
-                                }
-                                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+            }
+            resetDataSaverButton.setOnClickListener {
+                resetDataSaverButton.isEnabled = false
+                resetDataSaverButton.text = "Saving Data Saver reset…"
+                dataSaverStatsRepo.reset { persisted ->
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            resetDataSaverButton.isEnabled = true
+                            resetDataSaverButton.text = "Reset Data Saver counters"
+                            refreshDataSaverSummary()
+                            val message = if (persisted) {
+                                "Data Saver counters reset"
+                            } else {
+                                "Counters cleared for this session, but Nova could not save the reset."
                             }
+                            Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
                         }
                     }
-                    Toast.makeText(this@MainActivity, "Saving Data Saver reset…", Toast.LENGTH_SHORT).show()
-                    refreshDataSaverSummary()
                 }
-            })
+                Toast.makeText(this@MainActivity, "Saving Data Saver reset…", Toast.LENGTH_SHORT).show()
+                refreshDataSaverSummary()
+            }
+            addView(resetDataSaverButton)
             oneVpn = toggle(this, "1VPN browser proxy", "Routes normal tabs through 1VPN in both Cefrium and GeckoView.", current.oneVpnEnabled)
         }
 
