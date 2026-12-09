@@ -4,14 +4,18 @@
 
 1. DNS leak (High): Mitigated via remote DNS through SOCKS; TRR and prefetch
    disabled. Source-level only; device verification pending.
-2. IPv6 leak (High): No explicit IPv6 handling in Guest config; IPv6 loopback
-   blocked by loopback policy. Device verification pending.
+2. IPv6 leak (High): IPv6 loopback (`::1`), unspecified (`::`), unique-local,
+   link-local, and IPv4-mapped IPv6 are blocked by `blocksNonPublicDestination()`;
+   IPv6 traffic otherwise routed through Tor SOCKS with remote DNS. Source-level
+   only; device verification pending.
 3. WebRTC IP leak (High): WebRTC disabled in Guest preferences
    (media.peerconnection.enabled: false). Source-level only.
 4. Direct fallback (Critical): Fail-closed state machine; handleTorLoss()
    suspends Guest navigation/network, deactivates Gecko session, cancels
-   in-flight downloads/AI, closes Guest runtime, never allows direct fallback.
-   Restoration requires fresh bootstrap + IsTor=true. Source-level only.
+   in-flight downloads/AI (planning token, runtime task, generation bump,
+   progress dialog), closes Guest runtime, never allows direct fallback.
+   Restoration requires fresh bootstrap + verified IsTor=true; fail-closed
+   state is reset only after verified recovery. Source-level only.
 5. Fingerprinting (High): Upstream fingerprinting resistance + first-party
    isolation. Not equivalent to Tor Browser; GeckoView coverage not fully
    demonstrated.
