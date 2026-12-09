@@ -26,7 +26,7 @@ object BrowserNetworkRoutingPolicy {
     fun blocksLoopbackDestination(route: BrowserNetworkRoute, url: String): Boolean {
         if (route == BrowserNetworkRoute.DIRECT) return false
         val host = runCatching { URI(url).host }.getOrNull()
-            ?.toLowerCase(Locale.ROOT)?.removePrefix("[")?.removeSuffix("]")?.trimEnd('.')
+            ?.lowercase(Locale.ROOT)?.removePrefix("[")?.removeSuffix("]")?.trimEnd('.')
             ?: return true // Malformed or host-less URLs are blocked, never allowed.
         if (host.isEmpty() || host == "localhost" || host.endsWith(".localhost") ||
             host.endsWith(".local") || host == "0.0.0.0" || host == "::") return true
@@ -64,10 +64,10 @@ object BrowserNetworkRoutingPolicy {
     fun blocksNonPublicDestination(route: BrowserNetworkRoute, url: String): Boolean {
         if (route == BrowserNetworkRoute.DIRECT) return false
         val uri = runCatching { URI(url) }.getOrNull() ?: return true
-        val scheme = uri.scheme?.toLowerCase(Locale.ROOT)
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
         if (scheme != "http" && scheme != "https") return true
         val host = uri.host ?: return true
-        val normalized = host.toLowerCase(Locale.ROOT).removePrefix("[").removeSuffix("]").trimEnd('.')
+        val normalized = host.lowercase(Locale.ROOT).removePrefix("[").removeSuffix("]").trimEnd('.')
         if (normalized.isEmpty() || normalized == "localhost" || normalized.endsWith(".localhost") ||
             normalized.endsWith(".local") || normalized == "0.0.0.0" || normalized == "::") return true
         if (normalized.startsWith("127.")) return true
