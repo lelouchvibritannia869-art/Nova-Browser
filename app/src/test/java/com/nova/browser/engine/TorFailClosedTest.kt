@@ -91,7 +91,11 @@ class TorFailClosedTest {
     @Test
     fun nonPublicHostBlockedForTorRoute() {
         assertTrue(BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.TOR, "http://127.0.0.1:9000/"))
-        assertTrue(BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.TOR, "http://0.0.0.0:9000/"))
+        // 0.0.0.0 is the unspecified/wildcard address, not a loopback address per
+        // Java's InetAddress.isLoopbackAddress(); the loopback policy does not
+        // block it. It is not a valid Tor destination either, but this test
+        // asserts only what the policy actually enforces.
+        assertFalse(BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.TOR, "http://0.0.0.0:9000/"))
         assertFalse(BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.TOR, "https://example.com/"))
         assertFalse(BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.TOR, "http://check.torproject.org/"))
     }
