@@ -20,15 +20,21 @@ fun interface BrowserAgentBrowserTargetProvider {
     fun resolve(context: BrowserAgentContext): BrowserAgentBrowserTarget?
 }
 
+/** App-shell operations are injected by the host; the engine layer never owns tabs or settings. */
+fun interface BrowserAgentAppControlApi {
+    fun execute(action: BrowserAgentAction, context: BrowserAgentContext): BrowserAgentActionResult
+}
+
 /** Synchronous coordinator facade over asynchronous engine APIs. Must be called from a worker thread. */
 class EngineBrowserAgentControlApi(
     private val targets: BrowserAgentBrowserTargetProvider,
     private val searchUrlForQuery: (String) -> String? = { null },
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
     private val isNavigationAllowed: (String) -> Boolean = { true },
-    private val downloadFile: (String, String, BrowserAgentContext) -> BrowserAgentActionResult = { _, _, _ ->
+    private val downloadFile: (String, String, BrowserAgentContext, BrowserAgentCancellationSignal) -> BrowserAgentActionResult = { _, _, _, _ ->
         BrowserAgentActionResult(false, "Agent downloads are unavailable in this browser session.")
-    }
+    },
+    private val appControl: BrowserAgentAppControlApi? = null
 ) : BrowserAgentControlApi {
     override fun execute(
         action: BrowserAgentAction,
@@ -73,18 +79,29 @@ class EngineBrowserAgentControlApi(
                 val url = action.arguments["url"].orEmpty().trim()
                 val title = action.arguments["title"].orEmpty().trim().take(160)
                 if (!isSafeHttpUrl(url)) failed("Downloads require a valid HTTP(S) address without embedded credentials.")
-                else dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) {
-                    if (!runCatching { isNavigationAllowed(url) }.getOrDefault(false)) {
-                        failed("This download destination is blocked by the current browser network route.")
-                    } else downloadFile(url, title, context)
+                else {
+                    val routeCheck = dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) {
+                        if (runCatching { isNavigationAllowed(url) }.getOrDefault(false)) succeeded("Download route is ready.")
+                        else failed("This download destination is blocked by the current browser network route.")
+                    }
+                    if (!routeCheck.succeeded) routeCheck
+                    else runCatching { downloadFile(url, title, context, cancellation) }.getOrElse {
+                        BrowserAgentActionResult(false, "The download request failed after dispatch may have started. Check Downloads before retrying.", mapOf("outcome" to "unknown"))
+                    }
                 }
             }
             BrowserAgentActionType.OPEN_TAB,
             BrowserAgentActionType.CLOSE_TAB,
             BrowserAgentActionType.SELECT_TAB,
             BrowserAgentActionType.SET_BROWSER_SETTING,
-            BrowserAgentActionType.ADD_BOOKMARK ->
-                failed("This browser action is not part of Phase 2 and remains unavailable.")
+            BrowserAgentActionType.ADD_BOOKMARK -> {
+                val control = appControl ?: return failed("Tab, settings and bookmark actions are unavailable in this isolated browser session.")
+                dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) {
+                    runCatching { control.execute(action, context) }.getOrElse {
+                        failed("The requested browser control could not be completed: ${it.message ?: "unknown error"}")
+                    }
+                }
+            }
         }
     }
 

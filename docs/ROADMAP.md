@@ -53,6 +53,32 @@ See [Phase status](PHASE_STATUS.md), [Phase 2 feature audit](PHASE2_OPERA_FEATUR
 
 1VPN is a browser-scoped proxy, not Android-wide VPNService. Guest Tor is not Tor Browser equivalence and has not passed an anonymity audit. Nova does not claim complete ad blocking, complete DNS/WebRTC protection, full per-site privacy parity, complete offline copies for every engine, reverse engine handoff, or production-verified media behavior on every Android device.
 
+## Guest Mode Tor mission (in progress)
+
+A deep security engineering mission is auditing Nova Guest Mode against modern
+Tor Browser standards (network-routing integrity, fail-closed handling,
+fingerprinting resistance, storage isolation, lifecycle/recovery). See
+`docs/TOR_BROWSER_PARITY_AUDIT.md` for the gap analysis and
+`docs/TOR_GUEST_MISSION_PROGRESS.md` for the mission tracker.
+
+Completed:
+- Guest Tor fail-closed handler (`handleTorLoss()`) in
+  `IsolatedGeckoActivity.kt`: STATUS_OFF and service-disconnection handling,
+  navigation/network suspension, Gecko session deactivation, in-flight
+  download/AI cancellation, Guest runtime close, no direct fallback, recovery
+  via fresh bootstrap + IsTor=true.
+- Regression tests in
+  `app/src/test/java/com/nova/browser/engine/TorFailClosedTest.kt`.
+
+Outstanding (device-level, requires Android SDK + physical device):
+- Network-leak acceptance tests: DNS, IPv6, WebRTC, WebSocket, downloads,
+  redirects, background requests, direct-fallback prevention.
+- Storage isolation and abnormal-termination cleanup.
+- Fingerprinting-resistance assessment on device.
+
+No physical-device tests have been performed; they are explicitly listed as
+outstanding, not claimed.
+
 ## Batch E — optional browser experience features (2026-12-01)
 
 - Added on-demand AI image generation using the locally stored user API key; generated images are saved to Pictures/Nova. Prompts go to the selected provider and are not stored in Nova chat history. Requests are disabled on Guest/Tor and 1VPN routes because the provider connection does not inherit those routes.
