@@ -1,6 +1,6 @@
 # Nova Browser — verified phase status
 
-Last audited: 2026-12-09 against `main` at `a0469d21` and Guest Tor recovery PR #119 at `1d2a1dc1`. This document separates source implementation, automated validation and physical-device acceptance. A green build is not a substitute for testing on the target phone.
+Last audited: 2026-12-09 against `main` at `a0469d21` and the current Guest Tor recovery PR #119 branch. This document separates source implementation, automated validation and physical-device acceptance. A green build is not a substitute for testing on the target phone.
 
 | Phase | Implemented in source | Remaining verification / work |
 |---|---|---|
