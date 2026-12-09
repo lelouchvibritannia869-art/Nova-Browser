@@ -135,8 +135,7 @@ internal class DataSaverStatsWriteQueue(
 class DataSaverStatsRepository(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("nova_data_saver_stats", Context.MODE_PRIVATE)
-    private val statsFile = File(appContext.filesDir, "nova_data_saver_stats.bin")
-    private val atomicStatsFile = AtomicFile(statsFile)
+    private val atomicStatsFile = AtomicFile(File(appContext.filesDir, "nova_data_saver_stats.bin"))
 
     fun recordReceived(bytes: Long): DataSaverStats {
         if (bytes <= 0L) return snapshot()
@@ -191,16 +190,16 @@ class DataSaverStatsRepository(context: Context) {
     }
 
     private fun readPersistedTotals(): Pair<Long, Long> {
-        if (statsFile.exists()) {
-            runCatching {
-                DataInputStream(atomicStatsFile.openRead()).use { input ->
-                    check(input.readInt() == STATS_FORMAT_VERSION) { "Unsupported Data Saver stats format" }
-                    input.readLong().coerceAtLeast(0L) to input.readLong().coerceAtLeast(0L)
-                }
-            }.getOrNull()?.let { return it }
-        }
-        return prefs.getLong(KEY_TOTAL_BYTES, 0L).coerceAtLeast(0L) to
-            prefs.getLong(KEY_TOTAL_BLOCKED, 0L).coerceAtLeast(0L)
+        val atomicTotals = runCatching {
+            DataInputStream(atomicStatsFile.openRead()).use { input ->
+                check(input.readInt() == STATS_FORMAT_VERSION) { "Unsupported Data Saver stats format" }
+                input.readLong().coerceAtLeast(0L) to input.readLong().coerceAtLeast(0L)
+            }
+        }.getOrNull()
+        return atomicTotals ?: (
+            prefs.getLong(KEY_TOTAL_BYTES, 0L).coerceAtLeast(0L) to
+                prefs.getLong(KEY_TOTAL_BLOCKED, 0L).coerceAtLeast(0L)
+            )
     }
 
     /**
