@@ -1,6 +1,11 @@
 package com.nova.browser.engine
 
 import android.content.Context
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 data class DataSaverStats(
     val sessionReceivedBytes: Long,
@@ -51,6 +56,76 @@ internal class DataSaverStatsAccumulator(
     }
 }
 
+/**
+ * Keeps only the newest totals snapshot and schedules at most one drain task.
+ * Reset callbacks complete only after a successful write at or after their
+ * version, so a stale in-flight snapshot cannot undo a reset.
+ */
+internal class DataSaverStatsWriteQueue(
+    private val executor: Executor,
+    private val writer: (DataSaverStats) -> Boolean
+) {
+    private data class VersionedSnapshot(val version: Long, val stats: DataSaverStats)
+    private data class Completion(val version: Long, val callback: (Boolean) -> Unit)
+
+    private val lock = Any()
+    private var nextVersion = 0L
+    private var pending: VersionedSnapshot? = null
+    private val completions = mutableListOf<Completion>()
+    private var drainScheduled = false
+
+    fun submit(stats: DataSaverStats, onPersisted: ((Boolean) -> Unit)? = null) {
+        val shouldSchedule = synchronized(lock) {
+            val version = ++nextVersion
+            pending = VersionedSnapshot(version, stats)
+            if (onPersisted != null) completions += Completion(version, onPersisted)
+            if (drainScheduled) {
+                false
+            } else {
+                drainScheduled = true
+                true
+            }
+        }
+        if (!shouldSchedule) return
+
+        try {
+            executor.execute(::drain)
+        } catch (_: RejectedExecutionException) {
+            val failed = synchronized(lock) {
+                drainScheduled = false
+                pending = null
+                completions.toList().also { completions.clear() }
+            }
+            failed.forEach { completion -> runCatching { completion.callback(false) } }
+        }
+    }
+
+    private fun drain() {
+        while (true) {
+            val snapshot = synchronized(lock) {
+                val next = pending
+                if (next == null) {
+                    drainScheduled = false
+                    return
+                }
+                pending = null
+                next
+            }
+
+            val success = runCatching { writer(snapshot.stats) }.getOrDefault(false)
+            val ready = synchronized(lock) {
+                val newerPending = pending?.version?.let { it > snapshot.version } == true
+                if (success || !newerPending) {
+                    completions.filter { it.version <= snapshot.version }.also { completions.removeAll(it) }
+                } else {
+                    emptyList()
+                }
+            }
+            ready.forEach { completion -> runCatching { completion.callback(success) } }
+        }
+    }
+}
+
 /** Tracks measured received bytes and blocked-request counts while Data Saver is active on Cefrium Normal tabs. */
 class DataSaverStatsRepository(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("nova_data_saver_stats", Context.MODE_PRIVATE)
@@ -59,13 +134,13 @@ class DataSaverStatsRepository(context: Context) {
         if (bytes <= 0L) return snapshot()
         return synchronized(LOCK) {
             ensureInitialized()
-            accumulator!!.recordReceived(bytes).also(::persistTotals)
+            accumulator!!.recordReceived(bytes).also { persistenceQueue!!.submit(it) }
         }
     }
 
     fun recordBlocked(): DataSaverStats = synchronized(LOCK) {
         ensureInitialized()
-        accumulator!!.recordBlocked().also(::persistTotals)
+        accumulator!!.recordBlocked().also { persistenceQueue!!.submit(it) }
     }
 
     fun snapshot(): DataSaverStats = synchronized(LOCK) {
@@ -73,10 +148,14 @@ class DataSaverStatsRepository(context: Context) {
         accumulator!!.snapshot()
     }
 
-    fun reset() {
+    /**
+     * Reset is immediate in memory, but its completion callback runs only after
+     * the ordered background write succeeds. Callers must not block the UI thread.
+     */
+    fun reset(onComplete: (Boolean) -> Unit = {}) {
         synchronized(LOCK) {
             ensureInitialized()
-            persistTotals(accumulator!!.reset())
+            persistenceQueue!!.submit(accumulator!!.reset(), onComplete)
         }
     }
 
@@ -86,25 +165,12 @@ class DataSaverStatsRepository(context: Context) {
                 initialTotalBytes = prefs.getLong(KEY_TOTAL_BYTES, 0L),
                 initialTotalBlocked = prefs.getLong(KEY_TOTAL_BLOCKED, 0L)
             )
-        }
-    }
-
-    /**
-     * Queue ordered disk writes away from the UI and engine callback threads.
-     * Submissions happen while LOCK is held, so the single worker persists
-     * snapshots in the same order as their in-memory updates and resets.
-     * commit() is intentionally confined to this worker: SharedPreferences
-     * apply() can make Android wait for queued writes during Activity lifecycle
-     * transitions even when the click handler itself never waits.
-     */
-    private fun persistTotals(stats: DataSaverStats) {
-        val totalBytes = stats.totalReceivedBytes
-        val totalBlocked = stats.totalBlockedRequests
-        PERSISTENCE_EXECUTOR.execute {
-            prefs.edit()
-                .putLong(KEY_TOTAL_BYTES, totalBytes)
-                .putLong(KEY_TOTAL_BLOCKED, totalBlocked)
-                .commit()
+            persistenceQueue = DataSaverStatsWriteQueue(PERSISTENCE_EXECUTOR) { stats ->
+                prefs.edit()
+                    .putLong(KEY_TOTAL_BYTES, stats.totalReceivedBytes)
+                    .putLong(KEY_TOTAL_BLOCKED, stats.totalBlockedRequests)
+                    .commit()
+            }
         }
     }
 
@@ -112,9 +178,16 @@ class DataSaverStatsRepository(context: Context) {
         const val KEY_TOTAL_BYTES = "total_received_bytes"
         const val KEY_TOTAL_BLOCKED = "total_blocked_requests"
         val LOCK = Any()
-        val PERSISTENCE_EXECUTOR = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
-            Thread(runnable, "Nova-DataSaver-Stats").apply { isDaemon = true }
-        }
+        val PERSISTENCE_EXECUTOR = ThreadPoolExecutor(
+            1,
+            1,
+            0L,
+            TimeUnit.MILLISECONDS,
+            ArrayBlockingQueue(1),
+            { runnable -> Thread(runnable, "Nova-DataSaver-Stats").apply { isDaemon = true } },
+            ThreadPoolExecutor.AbortPolicy()
+        )
         var accumulator: DataSaverStatsAccumulator? = null
+        var persistenceQueue: DataSaverStatsWriteQueue? = null
     }
 }
