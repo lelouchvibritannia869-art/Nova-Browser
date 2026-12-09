@@ -145,6 +145,12 @@ private object AiConversationGenerationRegistry {
 
 class MainActivity : ComponentActivity() {
     private data class PageSummaryRequest(val tabId: String, val engine: BrowserEngine, val url: String)
+    private data class PendingGeckoFilePrompt(
+        val tabId: String,
+        val engine: GeckoBrowserEngine,
+        val prompt: FilePrompt,
+        val result: GeckoResult<PromptResponse>
+    )
     @Volatile private var pendingPageSummaryRequest: PageSummaryRequest? = null
     private var pendingBrowserSyncRefresh = false
     private lateinit var browser: BrowserEngine
@@ -178,8 +184,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var providerButton: Button
     private lateinit var filePicker: ActivityResultLauncher<Array<String>>
     private lateinit var folderPicker: ActivityResultLauncher<Uri?>
-    private var pendingFilePrompt: FilePrompt? = null
-    private var pendingFileResult: GeckoResult<PromptResponse>? = null
+    private var pendingFilePrompt: PendingGeckoFilePrompt? = null
     private val downloadExecutor = Executors.newSingleThreadExecutor()
     private val agentDownloadExecutor = Executors.newSingleThreadExecutor()
     private val accountExecutor = Executors.newSingleThreadExecutor()
@@ -459,12 +464,29 @@ class MainActivity : ComponentActivity() {
                 }
             } }
             engine.onFilePrompt = { prompt ->
-                pendingFilePrompt?.let { old -> pendingFileResult?.complete(old.dismiss()) }
                 val result = GeckoResult<PromptResponse>()
-                pendingFilePrompt = prompt; pendingFileResult = result
-                if (prompt.type == FilePrompt.Type.FOLDER) folderPicker.launch(null)
-                else filePicker.launch(prompt.mimeTypes?.takeIf { it.isNotEmpty() } ?: arrayOf("*/*"))
-                result
+                if (pendingFilePrompt != null) {
+                    // One Android picker is allowed at a time. Never replace its owner:
+                    // ActivityResult callbacks do not carry a Gecko tab/session identifier.
+                    result.complete(prompt.dismiss())
+                    runOnUiThread {
+                        Toast.makeText(this, "Another tab already has a file picker open. Finish or cancel it first.", Toast.LENGTH_LONG).show()
+                    }
+                    result
+                } else {
+                    pendingFilePrompt = PendingGeckoFilePrompt(tab.id, engine, prompt, result)
+                    runCatching {
+                        if (prompt.type == FilePrompt.Type.FOLDER) folderPicker.launch(null)
+                        else filePicker.launch(prompt.mimeTypes?.takeIf { it.isNotEmpty() } ?: arrayOf("*/*"))
+                    }.onFailure {
+                        pendingFilePrompt = null
+                        result.complete(prompt.dismiss())
+                        runOnUiThread {
+                            Toast.makeText(this, "Nova could not open the file picker.", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    result
+                }
             }
             engine.onExternalResponse = { response ->
                 if (tab.mode == TabMode.NORMAL) saveExternalResponse(response) else response.body?.close()
@@ -541,6 +563,11 @@ class MainActivity : ComponentActivity() {
 
     private fun selectTab(id: String): Boolean {
         val previousId = tabManager.activeTabId
+        if (splitSecondaryTabId != null && id != previousId && id != splitSecondaryTabId) {
+            // Selecting a third tab exits split mode and closes the old secondary engine
+            // before the new engine is created, so the live-engine budget is never exceeded.
+            if (!exitSplitView(releaseSecondaryEngine = true)) return false
+        }
         if (!tabManager.select(id)) return false
         val selected = tabManager.find(id) ?: return false
         if (splitSecondaryTabId == id) {
@@ -592,10 +619,16 @@ class MainActivity : ComponentActivity() {
         val engine = existing ?: try {
             createEngine(selected, load = true)
         } catch (error: Throwable) {
+            val failedSecondaryId = splitSecondaryTabId
+            splitSecondaryTabId = null
+            failedSecondaryId?.let { secondaryId ->
+                engines[secondaryId]?.let { secondary -> runCatching { secondary.setActive(false) } }
+            }
             previousId?.let { previous ->
                 tabManager.select(previous)
                 restoreTabEngine(previous)
             }
+            renderBrowserPanes()
             status.text = "Nova · ${if (selected.mode == TabMode.GUEST) "Tor" else if (selected.mode == TabMode.NORMAL && settings.read().oneVpnEnabled) "1VPN" else "Browser"} route unavailable"
             Toast.makeText(this, error.message ?: "Nova could not start this browser route. The protected connection was not bypassed.", Toast.LENGTH_LONG).show()
             return false
@@ -607,12 +640,18 @@ class MainActivity : ComponentActivity() {
             if (existing == null) engines[id] = engine
             renderBrowserPanes()
         } catch (error: Throwable) {
-            if (splitSecondaryTabId == id) splitSecondaryTabId = null
+            val failedSecondaryId = splitSecondaryTabId
+            splitSecondaryTabId = null
+            failedSecondaryId?.let { secondaryId ->
+                engines[secondaryId]?.let { secondary -> runCatching { secondary.setActive(false) } }
+            }
+            runCatching { engine.setActive(false) }
             if (existing == null) runCatching { engine.close() }
             previousId?.let { previous ->
                 tabManager.select(previous)
                 restoreTabEngine(previous)
             }
+            renderBrowserPanes()
             status.text = "Nova · Browser could not be displayed"
             Toast.makeText(this, error.message ?: "Nova could not display this tab. Its previous route was restored when possible.", Toast.LENGTH_LONG).show()
             return false
@@ -682,7 +721,8 @@ class MainActivity : ComponentActivity() {
         if (existingSecondaryEngine == null &&
             (secondaryTab.url == "about:home" || secondaryTab.url == NOVA_HOME_URL)
         ) {
-            secondaryEngine.loadUrl(settings.read().homePage)
+            val homeSettings = settings.read()
+            secondaryEngine.loadUrl(NovaHomePage.dataUri(homeSettings.searchProvider, homeSettings.homePageTheme))
         }
         if (runCatching { secondaryEngine.setActive(true) }.isFailure) {
             splitSecondaryTabId = null
@@ -812,18 +852,27 @@ class MainActivity : ComponentActivity() {
 
     private fun swapSplitViewPanes() {
         val secondaryId = splitSecondaryTabId ?: return
-        val primaryId = tabManager.activeTabId ?: return
-        if (primaryId == secondaryId) return
-        splitSecondaryTabId = primaryId
         selectTab(secondaryId)
     }
 
-    private fun exitSplitView() {
-        val secondaryId = splitSecondaryTabId ?: return
-        engines[secondaryId]?.let { runCatching { it.setActive(false) } }
+    private fun exitSplitView(releaseSecondaryEngine: Boolean = true): Boolean {
+        val secondaryId = splitSecondaryTabId ?: return true
+        val secondaryEngine = engines[secondaryId]
+        if (secondaryEngine != null) {
+            runCatching { secondaryEngine.setActive(false) }
+            if (releaseSecondaryEngine) {
+                if (runCatching { secondaryEngine.close() }.isFailure) {
+                    runCatching { secondaryEngine.setActive(true) }
+                    Toast.makeText(this, "Nova could not safely close the secondary engine. Split view remains open.", Toast.LENGTH_LONG).show()
+                    return false
+                }
+                engines.remove(secondaryId, secondaryEngine)
+            }
+        }
         splitSecondaryTabId = null
         renderBrowserPanes()
         tabManager.activeTabId?.let { enforceLiveEngineBudget(it) }
+        return true
     }
 
     /**
@@ -944,9 +993,12 @@ class MainActivity : ComponentActivity() {
 
     private fun closeTab(id: String): Boolean {
         if (tabManager.find(id) == null) return false
-        if (splitSecondaryTabId != null && (id == splitSecondaryTabId || id == tabManager.activeTabId)) {
-            splitSecondaryTabId?.let { secondaryId -> engines[secondaryId]?.let { runCatching { it.setActive(false) } } }
+        if (splitSecondaryTabId != null && id == tabManager.activeTabId) {
+            if (!exitSplitView(releaseSecondaryEngine = true)) return false
+        } else if (splitSecondaryTabId == id) {
+            engines[id]?.let { runCatching { it.setActive(false) } }
             splitSecondaryTabId = null
+            renderBrowserPanes()
         }
         val closedActive = tabManager.activeTabId == id
         val closingMode = tabManager.find(id)?.mode ?: TabMode.NORMAL
@@ -2762,17 +2814,23 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun completeFilePrompt(uris: List<Uri>) {
-        val prompt = pendingFilePrompt; val result = pendingFileResult
-        if (prompt != null && result != null) {
-            val response = if (uris.isEmpty()) prompt.dismiss() else if (prompt.type == FilePrompt.Type.SINGLE) prompt.confirm(this, uris.first()) else prompt.confirm(this, uris.toTypedArray())
-            result.complete(response)
+        val pending = pendingFilePrompt ?: return
+        pendingFilePrompt = null
+        val ownerStillExists = tabManager.find(pending.tabId) != null && engines[pending.tabId] === pending.engine
+        val response = if (!ownerStillExists || uris.isEmpty()) {
+            pending.prompt.dismiss()
+        } else if (pending.prompt.type == FilePrompt.Type.SINGLE) {
+            pending.prompt.confirm(this, uris.first())
+        } else {
+            pending.prompt.confirm(this, uris.toTypedArray())
         }
-        pendingFilePrompt = null; pendingFileResult = null
+        pending.result.complete(response)
     }
     private fun completeFolderPrompt(uri: Uri?) {
-        val prompt = pendingFilePrompt; val result = pendingFileResult
-        if (prompt != null && result != null) result.complete(if (uri == null) prompt.dismiss() else prompt.confirm(this, uri))
-        pendingFilePrompt = null; pendingFileResult = null
+        val pending = pendingFilePrompt ?: return
+        pendingFilePrompt = null
+        val ownerStillExists = tabManager.find(pending.tabId) != null && engines[pending.tabId] === pending.engine
+        pending.result.complete(if (!ownerStillExists || uri == null) pending.prompt.dismiss() else pending.prompt.confirm(this, uri))
     }
 
     private fun saveExternalResponse(response: WebResponse) {
