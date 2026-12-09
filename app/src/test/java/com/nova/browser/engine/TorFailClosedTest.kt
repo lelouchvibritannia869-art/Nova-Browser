@@ -90,14 +90,53 @@ class TorFailClosedTest {
 
     @Test
     fun nonPublicHostBlockedForTorRoute() {
-        assertTrue(BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.TOR, "http://127.0.0.1:9000/"))
-        // 0.0.0.0 is the unspecified/wildcard address, not a loopback address per
-        // Java's InetAddress.isLoopbackAddress(); the loopback policy does not
-        // block it. It is not a valid Tor destination either, but this test
-        // asserts only what the policy actually enforces.
-        assertFalse(BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.TOR, "http://0.0.0.0:9000/"))
+        // 0.0.0.0 (unspecified) is now blocked for Tor routes; it must not slip
+        // through as a valid destination.
+        assertTrue(BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.TOR, "http://0.0.0.0:9000/"))
         assertFalse(BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.TOR, "https://example.com/"))
         assertFalse(BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.TOR, "http://check.torproject.org/"))
+        // DIRECT routes are not blocked by policy.
+        assertFalse(BrowserNetworkRoutingPolicy.blocksLoopbackDestination(BrowserNetworkRoute.DIRECT, "http://0.0.0.0:9000/"))
+    }
+
+    @Test
+    fun blocksNonPublicDestinationBlocksPrivateLinkLocalUnspecifiedAndMappedIPv4() {
+        // IPv4 loopback and unspecified.
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http://127.0.0.1:9000/"))
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http://0.0.0.0:9000/"))
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http://[::]:8080/"))
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http://[::1]:8080/"))
+        // IPv4 private ranges.
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http://10.0.0.1/"))
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http://172.16.0.1/"))
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http://192.168.1.1/"))
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http://169.254.1.1/"))
+        // IPv6 unique-local and link-local.
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http://[fc00::1]:8080/"))
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http://[fd00::1]:8080/"))
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http://[fe80::1]:8080/"))
+        // IPv4-mapped IPv6 wrapping a loopback / private address.
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http://[::ffff:127.0.0.1]:8080/"))
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http://[::ffff:10.0.0.1]:8080/"))
+        // Localhost hostnames and subdomains.
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http://localhost/"))
+        // "localhost.example" is a public-sounding domain (registered domain
+        // "example"), not a loopback reference; only localhost/*.localhost are
+        // blocked by name to avoid breaking legitimate traffic.
+        assertFalse(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http://localhost.example/"))
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http://foo.localhost/"))
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http://box.local/"))
+        // Malformed / host-less URLs are blocked.
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "not-a-url"))
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "ftp://example.com/"))
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http:///"))
+        // Public destinations are allowed (Tor route enforces the proxy).
+        assertFalse(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "https://example.com/"))
+        assertFalse(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.TOR, "http://check.torproject.org/"))
+        // DIRECT routes are not blocked by policy.
+        assertFalse(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.DIRECT, "http://127.0.0.1/"))
+        // 1VPN is also a protected route.
+        assertTrue(BrowserNetworkRoutingPolicy.blocksNonPublicDestination(BrowserNetworkRoute.ONE_VPN, "http://10.0.0.1/"))
     }
 
     @Test(expected = IllegalArgumentException::class)
