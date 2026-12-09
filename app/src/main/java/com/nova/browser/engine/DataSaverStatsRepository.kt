@@ -77,7 +77,7 @@ class DataSaverStatsRepository(context: Context) {
         synchronized(LOCK) {
             ensureInitialized()
             accumulator!!.reset()
-            prefs.edit().putLong(KEY_TOTAL_BYTES, 0L).putLong(KEY_TOTAL_BLOCKED, 0L).commit()
+            prefs.edit().putLong(KEY_TOTAL_BYTES, 0L).putLong(KEY_TOTAL_BLOCKED, 0L).apply()
         }
     }
 
