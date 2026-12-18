@@ -10,6 +10,7 @@ required = [
     "app/src/androidTest/java/com/nova/browser/MainActivitySmokeTest.kt",
     "app/src/main/java/com/nova/browser/AutofillPageContext.kt",
     "app/src/test/java/com/nova/browser/AutofillPageContextPolicyTest.kt",
+    "app/src/androidTest/java/com/nova/browser/AutofillPageContextInstrumentedTest.kt",
     "app/src/androidTest/java/com/nova/browser/data/BookmarkRepositoryInstrumentedTest.kt",
     "app/src/androidTest/java/com/nova/browser/data/ReadingListRepositoryInstrumentedTest.kt",
     "app/src/androidTest/java/com/nova/browser/data/DownloadRepositoryInstrumentedTest.kt",
