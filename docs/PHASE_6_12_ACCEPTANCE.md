@@ -2,7 +2,7 @@
 
 This checklist separates implemented source from external configuration and real-device acceptance. Passing CI does not certify every browser behavior.
 
-Last audited: 2026-12-06 against Reading List PR #108 at `580a564`, based on `main` at `1c46e69`.
+Last audited: 2026-12-18 against `main` at `18b12f0`; PR #122 adds Phase 4–6 regression coverage and the Supabase sync migration.
 
 ## Phase 6 — account and encrypted sync
 
@@ -10,8 +10,8 @@ Last audited: 2026-12-06 against Reading List PR #108 at `580a564`, based on `ma
 - Manual sync can include bookmarks, history, normal tabs, settings and the unlocked password vault. The recovery passphrase is user-held and is never uploaded.
 - Opt-in background sync runs approximately every six hours when Android WorkManager has network/battery opportunity. It updates browser ciphertext only and preserves the encrypted password-vault payload; password-vault changes still require manual sync.
 - Private/Guest browsing state, downloads and offline archives are not uploaded.
-- The repository migration and client expect owner-scoped access and `nova_upload_sync_bundle`; the live project's schema, policies, grants, RPC and SMTP delivery have not been independently verified in this audit. Treat backend readiness as blocked until checked with the authorized project and real OTP delivery.
-- Email OTP delivery must be verified with a real SMTP provider in Supabase Dashboard. Do not put SMTP credentials in app source or Git.
+- `supabase/migrations/20261218000000_nova_sync_state.sql` provisions the owner-scoped `nova_sync_state` table, authenticated read policy, revoked direct writes, and timestamp-checked `nova_upload_sync_bundle` RPC. The migration is checked in but has not been applied to the live project.
+- The connected Supabase project was inactive during this audit and its SMTP host was still a placeholder. Live schema/RLS/grants/RPC, real email OTP delivery and two-device restore/conflict behavior remain blocked until the project is activated, the migration is applied, and SMTP is configured. Never put SMTP credentials in app source or Git.
 
 ## Phase 7 — Nova Shield
 
@@ -43,9 +43,9 @@ Last audited: 2026-12-06 against Reading List PR #108 at `580a564`, based on `ma
 
 ## Phase 12 — release quality
 
-- Android CI runs unit tests, selected instrumentation tests, ABI-split debug/release packaging and a 250 MiB per-APK size gate.
+- Android CI runs unit tests, the full API 35 emulator instrumentation suite, ABI-split debug/release packaging and a 250 MB per-APK size gate.
 - CodeQL and shared Rust/web/structure checks run on PRs; desktop/iOS CI runs separately.
-- BrowserStack launch/address-bar smoke is manually dispatched and requires `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY` repository secrets. It was not verified in this audit.
+- BrowserStack is optional and was not used; GitHub Actions emulator instrumentation is the automated browser smoke path.
 - Signed Android release requires `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_PASSWORD`. Without them, release artifacts are unsigned.
 
 ## Batch C — AI assistant and memory
@@ -64,6 +64,6 @@ Last audited: 2026-12-06 against Reading List PR #108 at `580a564`, based on `ma
 - Save an offline page, enable airplane mode and inspect captured resources, missing-resource messages and capture-gap reporting.
 - Test video playback, PiP entry/exit, audio continuity and process recovery.
 - Sign in with email OTP, perform manual encrypted sync, enable browser-only automatic sync, restore on a second device with the same passphrase and test a concurrent update conflict.
-- Configure SMTP and signing secrets; run BrowserStack smoke; verify signed release output.
+- Configure SMTP and signing secrets; pass emulator CI; verify signed release output.
 
 Do not mark the release accepted until the external configuration and physical-device checks above pass.
