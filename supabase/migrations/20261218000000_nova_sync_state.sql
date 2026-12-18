@@ -1,101 +1,133 @@
--- Nova Browser encrypted sync state.
--- Apply only to the intended Supabase project after confirming its owner and environment.
--- Only the encrypted bundle is stored; recovery passphrases and plaintext browser/vault records
--- must never be uploaded. Keep the private schema out of the PostgREST exposed-schema list.
+-- Reconcile the Nova Browser encrypted sync schema with the Android client contract.
+-- This is a forward-only, idempotent migration. It preserves the live RPC's bundle
+-- format validation, row lock, optimistic concurrency and monotonic updated_at trigger.
 
 create table if not exists public.nova_sync_state (
-    user_id uuid primary key references auth.users (id) on delete cascade,
-    snapshot jsonb not null,
-    created_at timestamptz not null default now(),
-    updated_at timestamptz not null default clock_timestamp(),
-    constraint nova_sync_state_snapshot_object
-        check (jsonb_typeof(snapshot) = 'object')
+    user_id uuid primary key references auth.users (id) on delete cascade default auth.uid(),
+    snapshot jsonb not null default '{}'::jsonb,
+    updated_at timestamptz not null default now()
 );
 
 alter table public.nova_sync_state enable row level security;
+alter table public.nova_sync_state alter column user_id set default auth.uid();
+alter table public.nova_sync_state alter column snapshot set default '{}'::jsonb;
+alter table public.nova_sync_state alter column updated_at set default now();
 
-drop policy if exists nova_sync_state_owner_read on public.nova_sync_state;
-create policy nova_sync_state_owner_read
-    on public.nova_sync_state
-    for select
-    to authenticated
-    using ((select auth.uid()) is not null and (select auth.uid()) = user_id);
+drop policy if exists "Users read their own Nova sync state" on public.nova_sync_state;
+create policy "Users read their own Nova sync state"
+    on public.nova_sync_state for select to authenticated
+    using ((select auth.uid()) = user_id);
+
+drop policy if exists "Users create their own Nova sync state" on public.nova_sync_state;
+create policy "Users create their own Nova sync state"
+    on public.nova_sync_state for insert to authenticated
+    with check ((select auth.uid()) = user_id);
+
+drop policy if exists "Users update their own Nova sync state" on public.nova_sync_state;
+create policy "Users update their own Nova sync state"
+    on public.nova_sync_state for update to authenticated
+    using ((select auth.uid()) = user_id)
+    with check ((select auth.uid()) = user_id);
+
+drop policy if exists "Users delete their own Nova sync state" on public.nova_sync_state;
+create policy "Users delete their own Nova sync state"
+    on public.nova_sync_state for delete to authenticated
+    using ((select auth.uid()) = user_id);
 
 revoke all on table public.nova_sync_state from PUBLIC, anon, authenticated;
-grant select on table public.nova_sync_state to authenticated;
+grant select, insert, update, delete on table public.nova_sync_state to authenticated;
 
--- The implementation needs write privileges, so keep it in the non-exposed private schema.
--- The only API-visible entry point is a SECURITY INVOKER wrapper below.
-create schema if not exists nova_private;
-revoke all on schema nova_private from PUBLIC, anon, authenticated;
-grant usage on schema nova_private to authenticated;
-
-create or replace function nova_private.nova_upload_sync_bundle_impl(
-    p_bundle jsonb,
-    p_expected_updated_at timestamptz default null
-)
-returns jsonb
+create or replace function public.nova_touch_updated_at()
+returns trigger
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $function$
-declare
-    v_user_id uuid := auth.uid();
-    v_updated_at timestamptz;
 begin
-    if v_user_id is null then
-        raise exception 'AUTH_REQUIRED' using errcode = '42501';
-    end if;
-    if p_bundle is null or jsonb_typeof(p_bundle) is distinct from 'object' then
-        raise exception 'INVALID_SYNC_BUNDLE' using errcode = '22023';
-    end if;
-    if octet_length(p_bundle::text) > 10 * 1024 * 1024 then
-        raise exception 'SYNC_BUNDLE_TOO_LARGE' using errcode = '22023';
-    end if;
-
-    if p_expected_updated_at is null then
-        insert into public.nova_sync_state (user_id, snapshot, updated_at)
-        values (v_user_id, p_bundle, clock_timestamp())
-        on conflict (user_id) do nothing
-        returning updated_at into v_updated_at;
-        if v_updated_at is null then
-            raise exception 'CLOUD_SYNC_CONFLICT' using errcode = 'P0001';
-        end if;
-    else
-        update public.nova_sync_state
-        set snapshot = p_bundle, updated_at = clock_timestamp()
-        where user_id = v_user_id and updated_at = p_expected_updated_at
-        returning updated_at into v_updated_at;
-        if v_updated_at is null then
-            raise exception 'CLOUD_SYNC_CONFLICT' using errcode = 'P0001';
-        end if;
-    end if;
-
-    return jsonb_build_object('updated_at', v_updated_at);
+    new.updated_at = greatest(
+        pg_catalog.clock_timestamp(),
+        old.updated_at + interval '1 microsecond'
+    );
+    return new;
 end;
 $function$;
 
-revoke all on function nova_private.nova_upload_sync_bundle_impl(jsonb, timestamptz) from PUBLIC, anon, authenticated;
-grant execute on function nova_private.nova_upload_sync_bundle_impl(jsonb, timestamptz) to authenticated;
+revoke all on function public.nova_touch_updated_at() from PUBLIC, anon, authenticated;
+grant execute on function public.nova_touch_updated_at() to authenticated;
+
+drop trigger if exists nova_sync_state_touch_updated_at on public.nova_sync_state;
+create trigger nova_sync_state_touch_updated_at
+    before update on public.nova_sync_state
+    for each row execute function public.nova_touch_updated_at();
 
 create or replace function public.nova_upload_sync_bundle(
     p_bundle jsonb,
     p_expected_updated_at timestamptz default null
 )
 returns jsonb
-language sql
+language plpgsql
 security invoker
 set search_path = ''
 as $function$
-    select nova_private.nova_upload_sync_bundle_impl(p_bundle, p_expected_updated_at);
+declare
+    v_user_id uuid := auth.uid();
+    v_current_updated_at timestamptz;
+    v_new_updated_at timestamptz;
+begin
+    if v_user_id is null then
+        raise exception 'AUTH_REQUIRED' using errcode = '42501';
+    end if;
+
+    if p_bundle is null
+       or p_bundle->>'format' is distinct from 'nova-encrypted-sync-bundle-v1'
+       or pg_catalog.jsonb_typeof(p_bundle->'browser') is distinct from 'object'
+       or pg_catalog.jsonb_typeof(p_bundle->'vault') is distinct from 'object' then
+        raise exception 'SYNC_BUNDLE_INVALID' using errcode = '22023';
+    end if;
+
+    select updated_at
+      into v_current_updated_at
+      from public.nova_sync_state
+     where user_id = v_user_id
+     for update;
+
+    if not found then
+        if p_expected_updated_at is not null then
+            raise exception 'CLOUD_SYNC_CONFLICT' using errcode = 'P0001';
+        end if;
+
+        insert into public.nova_sync_state (user_id, snapshot)
+        values (v_user_id, p_bundle)
+        on conflict (user_id) do nothing
+        returning updated_at into v_new_updated_at;
+
+        if not found then
+            raise exception 'CLOUD_SYNC_CONFLICT' using errcode = 'P0001';
+        end if;
+    else
+        if v_current_updated_at is distinct from p_expected_updated_at then
+            raise exception 'CLOUD_SYNC_CONFLICT' using errcode = 'P0001';
+        end if;
+
+        update public.nova_sync_state
+           set snapshot = p_bundle
+         where user_id = v_user_id
+           and updated_at = v_current_updated_at
+        returning updated_at into v_new_updated_at;
+
+        if not found then
+            raise exception 'CLOUD_SYNC_CONFLICT' using errcode = 'P0001';
+        end if;
+    end if;
+
+    return pg_catalog.jsonb_build_object('updated_at', v_new_updated_at);
+end;
 $function$;
 
 revoke all on function public.nova_upload_sync_bundle(jsonb, timestamptz) from PUBLIC, anon, authenticated;
-grant execute on function public.nova_upload_sync_bundle(jsonb, timestamptz) to authenticated;
+grant execute on function public.nova_upload_sync_bundle(jsonb, timestamptz) to authenticated, service_role;
 
 comment on table public.nova_sync_state is
     'One client-encrypted Nova Browser sync bundle per authenticated user.';
 comment on function public.nova_upload_sync_bundle(jsonb, timestamptz) is
-    'SECURITY INVOKER API wrapper for the owner-checked private sync upload.';
-comment on function nova_private.nova_upload_sync_bundle_impl(jsonb, timestamptz) is
-    'Non-exposed SECURITY DEFINER implementation; validates auth.uid and optimistic concurrency.';
+    'Owner-scoped SECURITY INVOKER upload with bundle validation and optimistic concurrency.';

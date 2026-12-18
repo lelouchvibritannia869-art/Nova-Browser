@@ -1,37 +1,32 @@
 # Nova Browser Supabase setup
 
-The migration in `migrations/20261218000000_nova_sync_state.sql` creates the
-owner-scoped encrypted sync table and the `nova_upload_sync_bundle` RPC used by
-`SupabaseSyncRepository`.
+The migration in `migrations/20261218000000_nova_sync_state.sql` reconciles
+the encrypted sync table, owner-scoped RLS policies, monotonic timestamp trigger
+and `nova_upload_sync_bundle` RPC with the Android client contract.
 
-## Security model
+## Security and sync behavior
 
-- The public RPC is `SECURITY INVOKER` and is executable only by
-  `authenticated`.
-- Its write implementation lives in the non-exposed `nova_private` schema. It is
-  `SECURITY DEFINER`, validates `auth.uid()`, writes only the caller's row,
-  enforces the expected timestamp, and caps bundle size.
-- Keep `nova_private` out of Supabase's exposed API schemas. The public table has
-  RLS enabled, authenticated users can read only their own row, and direct
-  table writes are revoked.
+- The API RPC is `SECURITY INVOKER`; it does not elevate caller privileges.
+- Authenticated users can access only their own `nova_sync_state` row through
+  the table's SELECT/INSERT/UPDATE/DELETE RLS policies.
+- The RPC validates the `nova-encrypted-sync-bundle-v1` format and requires
+  both encrypted `browser` and `vault` objects.
+- The RPC locks the user's row, compares the expected `updated_at` value and
+  returns `CLOUD_SYNC_CONFLICT` for stale or competing writes.
+- A monotonic timestamp trigger guarantees that a successful update returns a
+  new `updated_at` value, even when two writes occur within one clock tick.
+- The migration does not touch the legacy `nova_encrypted_vault` table.
 
 ## Apply the migration
 
-1. Restore or activate the intended Supabase project.
-2. Review the SQL migration, then apply it through the project's SQL Editor or
-   the Supabase CLI configured for that project.
-3. Confirm that `nova_sync_state` has Row Level Security enabled and that an
-   authenticated user can read only the row whose `user_id` matches
-   `auth.uid()`.
-4. Confirm that direct table writes are revoked and only authenticated users
-   can execute `nova_upload_sync_bundle`.
-5. Verify first upload, stale-timestamp conflict, account isolation, and
-   two-device restore using test accounts.
+The live Nova Browser project already contained ten historical Supabase
+migrations and the sync table/RPC before this reconciliation migration was
+added to the repository. Apply this migration only after reviewing the
+existing migration history and confirming the target project.
 
-The RPC returns an object containing `updated_at`, matching the Android
-client. A first upload inserts only when no row exists. Later uploads update
-only when the caller supplies the exact timestamp from its last download;
-otherwise the RPC raises `CLOUD_SYNC_CONFLICT`.
+After application, verify the table's RLS policies, the RPC's
+`SECURITY INVOKER` status and grants, a first upload, a stale-timestamp
+conflict, account isolation, and two-device restore using test accounts.
 
 ## Email OTP
 
@@ -42,8 +37,9 @@ to this repository or the Android APK.
 
 ## Current verification state
 
-The connected Nova Browser Supabase project was inactive during the 2026-12-18
-audit and its SMTP host setting was still a placeholder. The migration is
-checked into source but has not yet been applied to the live project. OTP
-delivery, deployed RLS/RPC behavior, and two-device sync therefore remain
-external acceptance gates.
+The Supabase project was restored and is now healthy. Its existing sync table,
+RLS policies, timestamp trigger and SECURITY INVOKER RPC were inspected; the
+Supabase security, performance and health advisors returned no findings.
+The reconciliation migration is checked into source but has not yet been
+applied. SMTP delivery and two-device end-to-end restore remain separate
+acceptance gates.
