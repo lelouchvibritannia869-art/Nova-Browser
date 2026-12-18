@@ -3,12 +3,12 @@ package com.nova.browser.data
 import java.net.IDN
 import java.net.URI
 
-/** Canonical HTTP(S) origin shared by password storage and autofill matching. */
+/** Canonical HTTPS-only origin shared by password storage and autofill matching. */
 object VaultOrigin {
     fun normalize(value: String): String? = runCatching {
         val uri = URI(value.trim())
         val scheme = uri.scheme?.lowercase() ?: return null
-        if (scheme !in setOf("http", "https")) return null
+        if (scheme != "https") return null
         val authority = uri.rawAuthority ?: return null
         if ('@' in authority) return null
 
@@ -41,9 +41,7 @@ object VaultOrigin {
         }
         if (rawHost.isBlank() || port !in -1..65535 || port == 0) return null
         val effectivePort = when {
-            port == -1 -> ""
-            scheme == "https" && port == 443 -> ""
-            scheme == "http" && port == 80 -> ""
+            port == -1 || port == 443 -> ""
             else -> ":$port"
         }
         "$scheme://$rawHost$effectivePort"

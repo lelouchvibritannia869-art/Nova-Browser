@@ -29,7 +29,7 @@ Nova pairs platform-native shells with a small shared core. Android uses Cefrium
 - **Shared Rust core** (`nova-core`): URL resolution and conservative top-level engine-handoff validation, exposed through a narrow C ABI and an Android JNI bridge.
 - **Navigation policy and suggestions** with unit tests.
 - **Early desktop (Qt) and iOS (SwiftUI) shells** and a shared web home/navigation prototype.
-- **Offline pages (Cefrium Normal tabs)**: reload-based GET resource capture, local ZIP archive, SHA-256 verification and offline-only replay. Capture is capped at 24 MiB/512 resources and may be partial for lazy/dynamic sites.
+- **Offline pages (Cefrium Normal tabs)**: reload-based GET resource capture, local ZIP archive, SHA-256 verification and offline-only replay. Capture is capped at 25.17 MB/512 resources (24 × 1024 × 1024 bytes) and may be partial for lazy/dynamic sites.
 - **Data Saver (Cefrium Normal tabs)**: blocks images, media and prefetches; displays actual received-byte counts and blocked-request counts separately.
 - **Privacy controls**: GeckoView native protections; Cefrium EasyList/YouTube filters, JavaScript GPC signals, best-effort entropy reduction and secure DNS modes.
 - **Account and sync**: manual encrypted password-vault sync plus opt-in automatic browser-only sync (about every six hours, best-effort) through Supabase. The recovery passphrase is stored locally under Android Keystore protection when auto sync is enabled; vault changes remain manual.

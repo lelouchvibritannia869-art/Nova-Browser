@@ -65,7 +65,7 @@ class PasswordVaultRepository(context: Context) {
     fun save(origin: String, username: String, password: String): VaultCredential {
         requireUnlocked()
         val normalizedOrigin = VaultOrigin.normalize(origin)
-            ?: throw IllegalArgumentException("Enter a valid HTTP or HTTPS site without embedded credentials")
+            ?: throw IllegalArgumentException("Enter a valid HTTPS site without embedded credentials")
         val cleanUser = username.trim().take(320)
         require(cleanUser.isNotEmpty()) { "Username is required" }
         require(password.isNotEmpty() && password.length <= 4096) { "Password is required" }

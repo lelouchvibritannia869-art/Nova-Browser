@@ -66,6 +66,14 @@ class BrowserSyncSnapshotCodecInstrumentedTest {
                 .put("password", "test-only-password")))
             .toString()
         assertThrows(IllegalArgumentException::class.java) { codec().validateVaultSnapshot(unsafe) }
+
+        val insecureHttp = JSONObject().put("version", 1)
+            .put("credentials", JSONArray().put(JSONObject()
+                .put("origin", "http://example.com")
+                .put("username", "nova-user")
+                .put("password", "test-only-password")))
+            .toString()
+        assertThrows(IllegalArgumentException::class.java) { codec().validateVaultSnapshot(insecureHttp) }
     }
     @Test
     fun rejectsCredentialBearingUrlsInBrowserSnapshots() {
