@@ -1,6 +1,6 @@
 # Nova Browser product decisions
 
-Last audited: 2026-12-06 against Reading List PR #108 at `580a564`, based on `main` at `1c46e69`.
+Last audited: 2026-12-09 against `main` at `18b12f00`. Phase status distinguishes merged code, open pull requests, CI results and physical-device acceptance.
 
 This record describes decisions reflected in the current Android source. A feature is not considered release-verified merely because its UI or source code exists.
 
@@ -32,7 +32,7 @@ Closing Private or Guest requests cleanup of its ephemeral Gecko context. GeckoV
 - Nova Shield combines engine-specific tracking protections, secure DNS and best-effort filtering. It is not complete ad blocking and does not provide identical protections in every engine.
 - Secure DNS, 1VPN and Guest Tor are separate controls with different routes and failure behavior.
 - Offline capture is limited to the Cefrium Normal path and can omit dynamic, authenticated, lazy-loaded or service-worker content. Nova reports gaps and does not call a partial archive a complete copy.
-- Data Saver applies in Normal Cefrium tabs. It blocks selected resource categories and reports received bytes and blocked-request counts separately. A blocked-request count is not measured byte savings, and the current counters are page-scoped rather than a complete cumulative data-usage ledger.
+- Data Saver applies in Normal Cefrium tabs. It blocks selected resource categories and tracks session and lifetime received-byte totals plus blocked-request counts for eligible network-resource completions. These totals are not measured bytes saved; GeckoView, Private/Guest and offline replay are outside this accounting, and it is not a system-wide data-usage meter.
 - Privacy settings should describe an engine limitation directly. Nova does not silently switch to a less private route to preserve availability.
 
 ## Data and account handling
