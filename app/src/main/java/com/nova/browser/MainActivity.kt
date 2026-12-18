@@ -646,7 +646,7 @@ class MainActivity : ComponentActivity() {
         } catch (error: Throwable) {
             val failedSecondaryId = splitSecondaryTabId
             splitSecondaryTabId = null
-            failedSecondaryId?.takeIf { it != id }?.let { secondaryId ->
+            failedSecondaryId?.takeIf { it != id && it != previousId }?.let { secondaryId ->
                 engines[secondaryId]?.let { secondary -> discardEngineAfterFailedActivation(secondaryId, secondary) }
             }
             previousId?.let { previous ->
@@ -667,7 +667,7 @@ class MainActivity : ComponentActivity() {
         } catch (error: Throwable) {
             val failedSecondaryId = splitSecondaryTabId
             splitSecondaryTabId = null
-            failedSecondaryId?.takeIf { it != id }?.let { secondaryId ->
+            failedSecondaryId?.takeIf { it != id && it != previousId }?.let { secondaryId ->
                 engines[secondaryId]?.let { secondary -> discardEngineAfterFailedActivation(secondaryId, secondary) }
             }
             discardEngineAfterFailedActivation(id, engine)
@@ -910,8 +910,12 @@ class MainActivity : ComponentActivity() {
             runCatching { secondaryEngine.setActive(false) }
             if (releaseSecondaryEngine) {
                 if (runCatching { secondaryEngine.close() }.isFailure) {
-                    runCatching { secondaryEngine.setActive(true) }
-                    Toast.makeText(this, "Nova could not safely close the secondary engine. Split view remains open.", Toast.LENGTH_LONG).show()
+                    // A failed native close may have already released the Gecko session.
+                    // Quarantine it instead of reactivating a potentially unusable pane.
+                    invalidatedEngineIds += secondaryId
+                    splitSecondaryTabId = null
+                    renderBrowserPanes()
+                    Toast.makeText(this, "Nova could not fully release the secondary engine. Split View was closed safely; the tab will be reloaded before reuse.", Toast.LENGTH_LONG).show()
                     return false
                 }
                 engines.remove(secondaryId, secondaryEngine)
@@ -1052,8 +1056,12 @@ class MainActivity : ComponentActivity() {
             if (secondaryEngine != null) {
                 runCatching { secondaryEngine.setActive(false) }
                 if (runCatching { secondaryEngine.close() }.isFailure) {
-                    runCatching { secondaryEngine.setActive(true) }
-                    Toast.makeText(this, "Nova could not safely close the secondary pane. Split View remains open.", Toast.LENGTH_LONG).show()
+                    // Do not reactivate a possibly half-destroyed Gecko session.
+                    // Keep it quarantined until a later selection can close/recreate it.
+                    invalidatedEngineIds += id
+                    splitSecondaryTabId = null
+                    renderBrowserPanes()
+                    Toast.makeText(this, "Nova could not fully release the secondary engine. Split View was closed safely; the tab will be reloaded before reuse.", Toast.LENGTH_LONG).show()
                     return false
                 }
                 engines.remove(id, secondaryEngine)
