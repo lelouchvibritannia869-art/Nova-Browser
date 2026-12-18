@@ -38,11 +38,15 @@ migration = (ROOT / "supabase/migrations/20261218000000_nova_sync_state.sql").re
 required_sql = [
     "enable row level security",
     "auth.uid()",
+    "security invoker",
+    "private.nova_upload_sync_bundle_impl",
     "security definer",
+    "nova_sync_state_owner_read",
     "nova_upload_sync_bundle",
     "p_expected_updated_at",
     "cloud_sync_conflict",
     "revoke all on table",
+    "grant select on table",
     "grant execute on function",
 ]
 missing_sql = [fragment for fragment in required_sql if fragment not in migration]

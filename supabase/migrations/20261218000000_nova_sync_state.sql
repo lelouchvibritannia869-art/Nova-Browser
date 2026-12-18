@@ -1,7 +1,7 @@
 -- Nova Browser encrypted sync state.
 -- Apply only to the intended Supabase project after confirming its owner and environment.
--- The client stores only the encrypted bundle in snapshot; recovery passphrases and plaintext
--- browser/vault records must never be uploaded.
+-- Only the encrypted bundle is stored; recovery passphrases and plaintext browser/vault records
+-- must never be uploaded. Keep the private schema out of the PostgREST exposed-schema list.
 
 create table if not exists public.nova_sync_state (
     user_id uuid primary key references auth.users (id) on delete cascade,
@@ -19,13 +19,18 @@ create policy nova_sync_state_owner_read
     on public.nova_sync_state
     for select
     to authenticated
-    using (auth.uid() = user_id);
+    using ((select auth.uid()) is not null and (select auth.uid()) = user_id);
 
-grant usage on schema public to authenticated;
 revoke all on table public.nova_sync_state from PUBLIC, anon, authenticated;
 grant select on table public.nova_sync_state to authenticated;
 
-create or replace function public.nova_upload_sync_bundle(
+-- The implementation needs write privileges, so keep it in the non-exposed private schema.
+-- The only API-visible entry point is a SECURITY INVOKER wrapper below.
+create schema if not exists private;
+revoke all on schema private from PUBLIC, anon, authenticated;
+grant usage on schema private to authenticated;
+
+create or replace function private.nova_upload_sync_bundle_impl(
     p_bundle jsonb,
     p_expected_updated_at timestamptz default null
 )
@@ -70,10 +75,27 @@ begin
 end;
 $function$;
 
+revoke all on function private.nova_upload_sync_bundle_impl(jsonb, timestamptz) from PUBLIC, anon, authenticated;
+grant execute on function private.nova_upload_sync_bundle_impl(jsonb, timestamptz) to authenticated;
+
+create or replace function public.nova_upload_sync_bundle(
+    p_bundle jsonb,
+    p_expected_updated_at timestamptz default null
+)
+returns jsonb
+language sql
+security invoker
+set search_path = ''
+as $function$
+    select private.nova_upload_sync_bundle_impl(p_bundle, p_expected_updated_at);
+$function$;
+
 revoke all on function public.nova_upload_sync_bundle(jsonb, timestamptz) from PUBLIC, anon, authenticated;
 grant execute on function public.nova_upload_sync_bundle(jsonb, timestamptz) to authenticated;
 
 comment on table public.nova_sync_state is
     'One client-encrypted Nova Browser sync bundle per authenticated user.';
 comment on function public.nova_upload_sync_bundle(jsonb, timestamptz) is
-    'Owner-scoped optimistic-concurrency upload for Nova encrypted sync bundles.';
+    'SECURITY INVOKER API wrapper for the owner-checked private sync upload.';
+comment on function private.nova_upload_sync_bundle_impl(jsonb, timestamptz) is
+    'Non-exposed SECURITY DEFINER implementation; validates auth.uid and optimistic concurrency.';

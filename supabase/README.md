@@ -4,6 +4,17 @@ The migration in `migrations/20261218000000_nova_sync_state.sql` creates the
 owner-scoped encrypted sync table and the `nova_upload_sync_bundle` RPC used by
 `SupabaseSyncRepository`.
 
+## Security model
+
+- The public RPC is `SECURITY INVOKER` and is executable only by
+  `authenticated`.
+- Its write implementation lives in the non-exposed `private` schema. It is
+  `SECURITY DEFINER`, validates `auth.uid()`, writes only the caller's row,
+  enforces the expected timestamp, and caps bundle size.
+- Keep `private` out of Supabase's exposed API schemas. The public table has
+  RLS enabled, authenticated users can read only their own row, and direct
+  table writes are revoked.
+
 ## Apply the migration
 
 1. Restore or activate the intended Supabase project.
@@ -12,8 +23,8 @@ owner-scoped encrypted sync table and the `nova_upload_sync_bundle` RPC used by
 3. Confirm that `nova_sync_state` has Row Level Security enabled and that an
    authenticated user can read only the row whose `user_id` matches
    `auth.uid()`.
-4. Confirm that direct table writes are revoked and that only authenticated
-   users can execute `nova_upload_sync_bundle`.
+4. Confirm that direct table writes are revoked and only authenticated users
+   can execute `nova_upload_sync_bundle`.
 5. Verify first upload, stale-timestamp conflict, account isolation, and
    two-device restore using test accounts.
 
@@ -32,7 +43,7 @@ to this repository or the Android APK.
 ## Current verification state
 
 The connected Nova Browser Supabase project was inactive during the 2026-12-18
-audit, and its SMTP host setting was still a placeholder. This migration is
-checked into source but has **not** been applied to the live project. OTP
+audit and its SMTP host setting was still a placeholder. The migration is
+checked into source but has not yet been applied to the live project. OTP
 delivery, deployed RLS/RPC behavior, and two-device sync therefore remain
 external acceptance gates.
