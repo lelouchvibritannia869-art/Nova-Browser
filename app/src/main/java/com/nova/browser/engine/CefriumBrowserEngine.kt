@@ -167,8 +167,9 @@ class CefriumBrowserEngine(
                 if (networkRoute != BrowserNetworkRoute.DIRECT &&
                     (protectedRouteFailed || BrowserNetworkRoutingPolicy.blocksLoopbackDestination(networkRoute, request.url))) return true
                 if (offlineSnapshotId != null) return false
-                if (!request.isMainFrame && BrowserFirewallRuntimeState.isEnabled() &&
-                    BrowserFirewallPolicy.shouldBlock(request.url, firewallRuleRepository.rulesForRequest(), firewallRuleRepository.hasUsablePolicy())) {
+                val firewallPolicy = firewallRuleRepository.policySnapshot()
+                if (BrowserFirewallRuntimeState.isEnabled(browserContext) &&
+                    BrowserFirewallPolicy.shouldBlock(request.url, firewallPolicy.rules, firewallPolicy.available)) {
                     BrowserFirewallRuntimeState.recordCustomRuleBlock(browserContext)
                     return true
                 }

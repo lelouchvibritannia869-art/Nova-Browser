@@ -48,6 +48,13 @@ class BrowserFirewallPolicyTest {
         assertEquals(false, BrowserFirewallPolicy.shouldBlock("data:text/plain,hello", emptyList(), policyAvailable = false))
     }
 
+    @Test fun underscoreRequestSubdomainsStillMatchParentBlockRules() {
+        val rules = listOf(FirewallDomainRule("example.test", FirewallRuleAction.BLOCK))
+        assertEquals(true, BrowserFirewallPolicy.shouldBlock("https://ads_sink.example.test/pixel", rules))
+        assertEquals(true, BrowserFirewallPolicy.shouldBlock("https://ads_sink.example.test:8443/pixel", rules))
+        assertEquals(false, BrowserFirewallPolicy.shouldBlock("https://ads_sink.example.test.evil/", rules))
+    }
+
     @Test fun nonHttpUrlsAreNotDomainFiltered() {
         val rules = listOf(FirewallDomainRule("example.test", FirewallRuleAction.BLOCK))
         assertEquals(false, BrowserFirewallPolicy.shouldBlock("data:text/plain,hello", rules))

@@ -12,6 +12,7 @@ import java.nio.file.StandardOpenOption
 
 enum class FirewallRuleAction { BLOCK, ALLOW }
 data class FirewallDomainRule(val host: String, val action: FirewallRuleAction)
+data class FirewallPolicySnapshot(val rules: List<FirewallDomainRule>, val available: Boolean)
 
 /** Device-local domain policy shared by Nova browser processes. */
 class FirewallRuleRepository(context: Context) {
@@ -50,10 +51,13 @@ class FirewallRuleRepository(context: Context) {
 
     fun hasUsablePolicy(): Boolean = loaded
 
-    fun rulesForRequest(): List<FirewallDomainRule> {
+    fun rulesForRequest(): List<FirewallDomainRule> = policySnapshot().rules
+
+    /** Returns rules and availability from the same lock-protected state. */
+    fun policySnapshot(): FirewallPolicySnapshot = synchronized(LOCK) {
         val now = System.nanoTime()
-        if (!loaded || now - lastRefreshNanos >= REFRESH_INTERVAL_NANOS) return rules(forceRefresh = true)
-        return cached.toList()
+        if (!loaded || now - lastRefreshNanos >= REFRESH_INTERVAL_NANOS) rules(forceRefresh = true)
+        FirewallPolicySnapshot(cached.toList(), loaded)
     }
 
     fun addRule(host: String, action: FirewallRuleAction): Boolean {
@@ -121,6 +125,8 @@ class FirewallRuleRepository(context: Context) {
             output = atomicFile.startWrite()
             output.write(bytes)
             atomicFile.finishWrite(output)
+            val published = atomicFile.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
+            check(published == array.toString()) { "Firewall rules were not durably published." }
             true
         } catch (_: Exception) {
             output?.let { atomicFile.failWrite(it) }

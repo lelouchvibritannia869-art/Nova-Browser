@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -166,7 +167,7 @@ class NovaFirewallActivity : Activity() {
             setHintTextColor(muted)
             setPadding(dp(16), dp(12), dp(16), dp(12))
         }
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle(if (action == FirewallRuleAction.BLOCK) "Block a domain" else "Allow a domain")
             .setMessage("Enter a hostname only — no scheme, port, path or wildcard. The rule includes subdomains.")
             .setView(input)
@@ -179,7 +180,13 @@ class NovaFirewallActivity : Activity() {
                 }
             }
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+        dialog.setOnShowListener {
+            dialog.window?.setBackgroundDrawable(ColorDrawable(surface))
+            input.setTextColor(foreground)
+            input.setHintTextColor(muted)
+        }
+        dialog.show()
     }
 
     private fun refreshRules() {

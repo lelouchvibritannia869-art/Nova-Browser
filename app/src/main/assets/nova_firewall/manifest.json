@@ -12,6 +12,7 @@
     "webRequest",
     "webRequestBlocking",
     "geckoViewAddons",
+    "nativeMessaging",
     "<all_urls>"
   ],
   "background": {

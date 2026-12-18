@@ -38,22 +38,20 @@ object BrowserFirewallRuntimeState {
             val app = context.applicationContext
             appContext = app
             val preferenceValue = runCatching { BrowserSettingsRepository(app).read().firewallEnabled }.getOrDefault(true)
-            val fileValue = runCatching {
-                withFileLock(app, ENABLED_LOCK) { readBooleanFile(app) }
-            }.getOrNull()
-            enabled = fileValue ?: preferenceValue
-            val persisted = fileValue != null || runCatching {
+            // Read the existing value and seed a missing file under one lock. A concurrent
+            // acknowledged toggle can never be overwritten by stale seeding.
+            val resolved = runCatching {
                 withFileLock(app, ENABLED_LOCK) {
-                    writeAtomic(app, ENABLED_FILE, if (enabled) "1" else "0")
+                    val fileValue = readBooleanFile(app)
+                    val selected = fileValue ?: preferenceValue
+                    if (fileValue == null) writeAtomic(app, ENABLED_FILE, if (selected) "1" else "0")
+                    selected
                 }
-                true
-            }.getOrDefault(false)
-            if (persisted) {
-                runCatching { BrowserSettingsRepository(app).update { it.copy(firewallEnabled = enabled) } }
-                initialized = true
-                lastEnabledRefreshNanos = System.nanoTime()
-            }
-            // If persistence failed, leave initialization retryable without breaking engine startup.
+            }.getOrNull() ?: return
+            enabled = resolved
+            runCatching { BrowserSettingsRepository(app).update { it.copy(firewallEnabled = resolved) } }
+            initialized = true
+            lastEnabledRefreshNanos = System.nanoTime()
         }
     }
 
@@ -124,12 +122,16 @@ object BrowserFirewallRuntimeState {
         if (!saved) pendingBlocks.addAndGet(count)
     }
 
-    private fun readBooleanFile(context: Context): Boolean? = runCatching {
+    private fun readBooleanFile(context: Context): Boolean? {
         val file = File(context.noBackupFilesDir, ENABLED_FILE)
         if (!file.exists() && !File(file.path + ".bak").exists()) return null
         val value = AtomicFile(file).openRead().bufferedReader(Charsets.UTF_8).use { it.readText().trim() }
-        when (value) { "1" -> true; "0" -> false; else -> null }
-    }.getOrNull()
+        return when (value) {
+            "1" -> true
+            "0" -> false
+            else -> throw IllegalStateException("Invalid Nova Firewall enabled state.")
+        }
+    }
 
     private fun readLongFile(context: Context, name: String): Long = runCatching {
         val file = File(context.noBackupFilesDir, name)
@@ -144,8 +146,10 @@ object BrowserFirewallRuntimeState {
             output = atomic.startWrite()
             output.write(value.toByteArray(Charsets.UTF_8))
             atomic.finishWrite(output)
+            val published = atomic.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
+            check(published == value) { "Nova Firewall state was not durably published." }
         } catch (error: Throwable) {
-            output?.let { atomic.failWrite(it) }
+            output?.let { runCatching { atomic.failWrite(it) } }
             throw error
         }
     }

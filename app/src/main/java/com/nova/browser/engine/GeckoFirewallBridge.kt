@@ -10,8 +10,8 @@ import java.util.IdentityHashMap
 
 /**
  * Bridges GeckoView's blocking webRequest extension to Nova's local domain policy.
- * The extension asks the embedder for each HTTP(S) subresource decision; policy
- * evaluation uses cached rules and never stores request URLs.
+ * Background messages are delivered at the extension level (not a session delegate),
+ * and the policy state is owned by the runtime so one tab cannot invalidate another.
  */
 object GeckoFirewallBridge {
     private const val EXTENSION_ID = "nova-firewall@nova.browser"
@@ -19,14 +19,20 @@ object GeckoFirewallBridge {
     private const val NATIVE_APP = "nova_firewall"
 
     private data class SessionState(
+        val privateBrowsing: Boolean,
+        var ready: Boolean = false
+    )
+
+    private data class RuntimePolicy(
         val context: Context,
         val rules: com.nova.browser.data.FirewallRuleRepository,
-        var ready: Boolean = false
+        var privateBrowsingAllowed: Boolean = false
     )
 
     private val lock = Any()
     private val sessions = IdentityHashMap<GeckoSession, SessionState>()
     private val extensions = IdentityHashMap<GeckoRuntime, WebExtension>()
+    private val runtimePolicies = IdentityHashMap<GeckoRuntime, RuntimePolicy>()
     private val installing = IdentityHashMap<GeckoRuntime, Boolean>()
     private val waiters = IdentityHashMap<GeckoRuntime, MutableList<(Boolean) -> Unit>>()
 
@@ -34,48 +40,107 @@ object GeckoFirewallBridge {
         runtime: GeckoRuntime,
         session: GeckoSession,
         context: Context,
+        privateBrowsing: Boolean = false,
         onReady: (Boolean) -> Unit = {}
     ) {
-        synchronized(lock) {
-            sessions[session] = SessionState(
-                context.applicationContext,
-                com.nova.browser.data.FirewallRuleRepository(context.applicationContext)
-            )
-            extensions[runtime]?.let { extension ->
-                attachSession(runtime, session, extension, onReady)
-                return
+        var startInstall = false
+        val installed = synchronized(lock) {
+            val app = context.applicationContext
+            sessions[session] = SessionState(privateBrowsing)
+            runtimePolicies.getOrPut(runtime) {
+                RuntimePolicy(app, com.nova.browser.data.FirewallRuleRepository(app))
             }
-            waiters.getOrPut(runtime) { mutableListOf() }.add { success ->
-                if (!success) {
-                    onReady(false)
-                } else {
-                    val installed = synchronized(lock) { extensions[runtime] }
-                    if (installed == null) onReady(false)
-                    else attachSession(runtime, session, installed, onReady)
+            val existing = extensions[runtime]
+            if (existing != null) {
+                existing
+            } else {
+                waiters.getOrPut(runtime) { mutableListOf() }.add { success ->
+                    val canAttach = synchronized(lock) {
+                        success &&
+                            sessions.containsKey(session) &&
+                            extensions[runtime] != null &&
+                            (!privateBrowsing || runtimePolicies[runtime]?.privateBrowsingAllowed == true)
+                    }
+                    if (canAttach) attachSession(runtime, session, onReady) else onReady(false)
                 }
+                if (installing[runtime] != true) {
+                    installing[runtime] = true
+                    startInstall = true
+                }
+                null
             }
-            if (installing[runtime] == true) return
-            installing[runtime] = true
         }
+
+        if (installed != null) {
+            val privateAllowed = synchronized(lock) {
+                !privateBrowsing || runtimePolicies[runtime]?.privateBrowsingAllowed == true
+            }
+            if (privateAllowed) attachSession(runtime, session, onReady) else onReady(false)
+            return
+        }
+        if (!startInstall) return
 
         runtime.webExtensionController.ensureBuiltIn(EXTENSION_URI, EXTENSION_ID).accept({ extension ->
             if (extension == null) {
-                finishInstall(runtime, null)
+                finishInstall(runtime, null, false)
             } else {
-                runtime.webExtensionController.setAllowedInPrivateBrowsing(extension, true).accept(
-                    { finishInstall(runtime, extension) },
-                    { finishInstall(runtime, extension) }
-                )
+                val delegateInstalled = runCatching {
+                    extension.setMessageDelegate(createRuntimeMessageDelegate(runtime), NATIVE_APP)
+                }.isSuccess
+                if (!delegateInstalled) {
+                    finishInstall(runtime, null, false)
+                } else {
+                    runtime.webExtensionController.setAllowedInPrivateBrowsing(extension, true).accept(
+                        { finishInstall(runtime, extension, true) },
+                        { finishInstall(runtime, extension, false) }
+                    )
+                }
             }
         }, {
-            finishInstall(runtime, null)
+            finishInstall(runtime, null, false)
         })
     }
 
-    private fun finishInstall(runtime: GeckoRuntime, extension: WebExtension?) {
+    private fun createRuntimeMessageDelegate(runtime: GeckoRuntime): WebExtension.MessageDelegate =
+        object : WebExtension.MessageDelegate {
+            override fun onMessage(
+                nativeApp: String,
+                message: Any,
+                sender: WebExtension.MessageSender
+            ): GeckoResult<Any>? {
+                if (nativeApp != NATIVE_APP) {
+                    return GeckoResult.fromValue(JSONObject().put("allowed", false) as Any)
+                }
+                val policy = synchronized(lock) { runtimePolicies[runtime] }
+                    ?: return GeckoResult.fromValue(JSONObject().put("allowed", false) as Any)
+                val request = message as? JSONObject
+                    ?: return GeckoResult.fromValue(JSONObject().put("allowed", false) as Any)
+                if (request.optString("type") != "check") {
+                    return GeckoResult.fromValue(JSONObject().put("allowed", false) as Any)
+                }
+                val snapshot = policy.rules.policySnapshot()
+                val blocked = BrowserFirewallRuntimeState.isEnabled(policy.context) &&
+                    BrowserFirewallPolicy.shouldBlock(
+                        request.optString("url"),
+                        snapshot.rules,
+                        snapshot.available
+                    )
+                if (blocked) BrowserFirewallRuntimeState.recordCustomRuleBlock(policy.context)
+                return GeckoResult.fromValue(JSONObject().put("allowed", !blocked) as Any)
+            }
+        }
+
+    private fun finishInstall(
+        runtime: GeckoRuntime,
+        extension: WebExtension?,
+        privateBrowsingAllowed: Boolean
+    ) {
         val callbacks = synchronized(lock) {
             installing.remove(runtime)
-            if (extension != null) extensions[runtime] = extension
+            if (extension != null) {
+                extensions[runtime] = extension
+                runtimePolicies[runtime]?.privateBrowsingAllowed = privateBrowsingAllowed
+            }
             waiters.remove(runtime)?.toList().orEmpty()
         }
         callbacks.forEach { it(extension != null) }
@@ -84,43 +149,19 @@ object GeckoFirewallBridge {
     private fun attachSession(
         runtime: GeckoRuntime,
         session: GeckoSession,
-        extension: WebExtension,
         onReady: (Boolean) -> Unit
     ) {
-        val state = synchronized(lock) { sessions[session] }
-        if (state == null) {
+        val canAttach = synchronized(lock) {
+            val state = sessions[session] ?: return@synchronized false
+            val policy = runtimePolicies[runtime]
+            !state.privateBrowsing || policy?.privateBrowsingAllowed == true
+        }
+        if (!canAttach) {
             onReady(false)
             return
         }
-        val delegate = object : WebExtension.MessageDelegate {
-            override fun onMessage(
-                nativeApp: String,
-                message: Any,
-                sender: WebExtension.MessageSender
-            ): GeckoResult<Any>? {
-                if (nativeApp != NATIVE_APP || synchronized(lock) { !sessions.containsKey(session) }) {
-                    return GeckoResult.fromValue(JSONObject().put("allowed", false))
-                }
-                val request = message as? JSONObject
-                    ?: return GeckoResult.fromValue(JSONObject().put("allowed", false))
-                if (request.optString("type") != "check") {
-                    return GeckoResult.fromValue(JSONObject().put("allowed", false))
-                }
-                val url = request.optString("url")
-                val context = state.context
-                val enabled = BrowserFirewallRuntimeState.isEnabled(context)
-                val blocked = enabled && BrowserFirewallPolicy.shouldBlock(url, state.rules.rulesForRequest(), state.rules.hasUsablePolicy())
-                if (blocked) BrowserFirewallRuntimeState.recordCustomRuleBlock(context)
-                return GeckoResult.fromValue(JSONObject().put("allowed", !blocked) as Any)
-            }
-        }
-        runCatching {
-            session.webExtensionController.setMessageDelegate(extension, delegate, NATIVE_APP)
-            synchronized(lock) { sessions[session]?.ready = true }
-            onReady(true)
-        }.onFailure {
-            onReady(false)
-        }
+        synchronized(lock) { sessions[session]?.ready = true }
+        onReady(true)
     }
 
     fun isReady(session: GeckoSession): Boolean = synchronized(lock) {

@@ -76,7 +76,7 @@ class GeckoBrowserEngine(
         try {
             GeckoPageReaderBridge.ensureInstalled(runtime)
             configureSession(session)
-            GeckoFirewallBridge.registerSession(runtime, session, appContext) { ready ->
+            GeckoFirewallBridge.registerSession(runtime, session, appContext, privateBrowsing = privateMode) { ready ->
                 firewallBridgeFailed = !ready
                 val pending = pendingFirewallLoad
                 if (ready && pending != null && !closed) {
@@ -156,7 +156,9 @@ class GeckoBrowserEngine(
                     return GeckoResult.fromValue(AllowOrDeny.DENY)
                 }
                 // The WebExtension blocks subresources; this callback covers top-level loads.
-                if (BrowserFirewallRuntimeState.isEnabled(appContext) && BrowserFirewallPolicy.shouldBlock(request.uri, firewallRuleRepository.rulesForRequest(), firewallRuleRepository.hasUsablePolicy())) {
+                val firewallPolicy = firewallRuleRepository.policySnapshot()
+                if (BrowserFirewallRuntimeState.isEnabled(appContext) &&
+                    BrowserFirewallPolicy.shouldBlock(request.uri, firewallPolicy.rules, firewallPolicy.available)) {
                     BrowserFirewallRuntimeState.recordCustomRuleBlock(appContext)
                     return GeckoResult.fromValue(AllowOrDeny.DENY)
                 }
@@ -181,7 +183,7 @@ class GeckoBrowserEngine(
                 return runCatching {
                     nextSession.open(runtime)
                     GeckoPageReaderBridge.registerSession(nextSession, pageReaderOwnerId)
-                    GeckoFirewallBridge.registerSession(runtime, nextSession, appContext)
+                    GeckoFirewallBridge.registerSession(runtime, nextSession, appContext, privateBrowsing = privateMode)
                     try {
                         view.releaseSession()
                         view.setSession(nextSession)
