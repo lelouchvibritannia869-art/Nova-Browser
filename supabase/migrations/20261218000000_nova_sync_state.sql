@@ -53,7 +53,7 @@ end;
 $function$;
 
 revoke all on function public.nova_touch_updated_at() from PUBLIC, anon, authenticated;
-grant execute on function public.nova_touch_updated_at() to authenticated;
+grant execute on function public.nova_touch_updated_at() to authenticated, service_role;
 
 drop trigger if exists nova_sync_state_touch_updated_at on public.nova_sync_state;
 create trigger nova_sync_state_touch_updated_at

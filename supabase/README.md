@@ -15,7 +15,7 @@ and `nova_upload_sync_bundle` RPC with the Android client contract.
   returns `CLOUD_SYNC_CONFLICT` for stale or competing writes.
 - A monotonic timestamp trigger guarantees that a successful update returns a
   new `updated_at` value, even when two writes occur within one clock tick.
-- The migration does not touch the legacy `nova_encrypted_vault` table.
+- The migration does not alter the legacy `nova_encrypted_vault` table or its policies; it preserves the existing shared timestamp-trigger behavior.
 
 ## Apply the migration
 
