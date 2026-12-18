@@ -46,7 +46,7 @@ class PasswordVaultRepositoryInstrumentedTest {
             repository.save("http://example.com", "user", "password")
         }
         repository.save("https://example.com", "user", "test-password")
-        val bytes = Base64.decode(prefs.getString("encrypted_vault_v1", null), Base64.NO_WRAP)
+        val bytes = Base64.decode(prefs.getString("encrypted_vault_v1", null)!!, Base64.NO_WRAP)
         bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
         prefs.edit().putString("encrypted_vault_v1", Base64.encodeToString(bytes, Base64.NO_WRAP)).commit()
         assertThrows(Exception::class.java) { repository.all() }

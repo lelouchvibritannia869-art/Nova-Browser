@@ -3441,9 +3441,7 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
         }
-        val currentOrigin = runCatching {
-            URI(currentUrl).let { if (it.scheme == "https" && !it.host.isNullOrBlank()) "${it.scheme}://${it.host}" else "" }
-        }.getOrDefault("")
+        val currentOrigin = com.nova.browser.data.VaultOrigin.normalize(currentUrl).orEmpty()
         val origin = EditText(this).apply { hint = "Website (https://example.com)"; setText(currentOrigin); isSingleLine = true }
         val username = EditText(this).apply { hint = "Username or email"; isSingleLine = true }
         val password = EditText(this).apply {

@@ -22,7 +22,7 @@ create policy nova_sync_state_owner_read
     using (auth.uid() = user_id);
 
 grant usage on schema public to authenticated;
-revoke all on table public.nova_sync_state from anon, authenticated;
+revoke all on table public.nova_sync_state from PUBLIC, anon, authenticated;
 grant select on table public.nova_sync_state to authenticated;
 
 create or replace function public.nova_upload_sync_bundle(

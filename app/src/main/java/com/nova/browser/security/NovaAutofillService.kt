@@ -23,7 +23,7 @@ class NovaAutofillService : AutofillService() {
         if (cancellationSignal.isCanceled) { callback.onSuccess(null); return }
         val structure = request.fillContexts.lastOrNull()?.structure
         val domain = structure?.let { if (it.windowNodeCount > 0) it.getWindowNodeAt(0).rootViewNode.webDomain else null }
-        // AssistStructure.webDomain contains a hostname, not a scheme. Never autofill over HTTP.
+        // AssistStructure.webDomain contains a hostname, not a scheme; resolve it against the active browser origin.
         val origin = domain?.let { AutofillPageContext.resolve(this, it) }
         if (structure == null || origin == null) { callback.onSuccess(null); return }
         val vault = PasswordVaultRepository(this)
