@@ -1,6 +1,6 @@
 # Nova Browser Supabase setup
 
-The migration in `migrations/20261218000000_nova_sync_state.sql` reconciles
+The migration in `migrations/20261218112639_nova_sync_state.sql` reconciles
 the encrypted sync table, owner-scoped RLS policies, monotonic timestamp trigger
 and `nova_upload_sync_bundle` RPC with the Android client contract.
 

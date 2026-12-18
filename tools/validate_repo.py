@@ -16,7 +16,7 @@ required = [
     "app/src/androidTest/java/com/nova/browser/data/DownloadRepositoryInstrumentedTest.kt",
     "app/src/androidTest/java/com/nova/browser/data/PasswordVaultRepositoryInstrumentedTest.kt",
     "app/src/androidTest/java/com/nova/browser/data/BrowserSyncDeletionJournalInstrumentedTest.kt",
-    "supabase/migrations/20261218000000_nova_sync_state.sql",
+    "supabase/migrations/20261218112639_nova_sync_state.sql",
     "platforms/ios/NovaApp.swift",
     "platforms/ios/AddressResolver.swift",
     "platforms/ios/project.yml",
@@ -34,7 +34,7 @@ required = [
 missing = [name for name in required if not (ROOT / name).is_file()]
 if missing:
     raise SystemExit("Missing required project files: " + ", ".join(missing))
-migration = (ROOT / "supabase/migrations/20261218000000_nova_sync_state.sql").read_text(encoding="utf-8").lower()
+migration = (ROOT / "supabase/migrations/20261218112639_nova_sync_state.sql").read_text(encoding="utf-8").lower()
 required_sql = [
     "enable row level security",
     "auth.uid()",
