@@ -37,9 +37,10 @@ to this repository or the Android APK.
 
 ## Current verification state
 
-The Supabase project was restored and is now healthy. Its existing sync table,
-RLS policies, timestamp trigger and SECURITY INVOKER RPC were inspected; the
+The Supabase project was restored and is healthy. Migration version
+`20261218112639` applied the checked-in reconciliation migration. The
+`nova_sync_state` table, owner RLS policies, monotonic timestamp trigger,
+SECURITY INVOKER RPC, function grants and hardened search path were verified.
 Supabase security, performance and health advisors returned no findings.
-The reconciliation migration is checked into source but has not yet been
-applied. SMTP delivery and two-device end-to-end restore remain separate
-acceptance gates.
+Real-inbox OTP delivery and two-device end-to-end restore remain separate
+acceptance gates; SMTP settings were not changed.

@@ -10,8 +10,8 @@ Last audited: 2026-12-18 against `main` at `18b12f0`; PR #122 adds Phase 4–6 r
 - Manual sync can include bookmarks, history, normal tabs, settings and the unlocked password vault. The recovery passphrase is user-held and is never uploaded.
 - Opt-in background sync runs approximately every six hours when Android WorkManager has network/battery opportunity. It updates browser ciphertext only and preserves the encrypted password-vault payload; password-vault changes still require manual sync.
 - Private/Guest browsing state, downloads and offline archives are not uploaded.
-- `supabase/migrations/20261218000000_nova_sync_state.sql` provisions the owner-scoped `nova_sync_state` table, authenticated read policy, revoked direct writes, and timestamp-checked `nova_upload_sync_bundle` RPC. The migration is checked in but has not been applied to the live project.
-- The connected Supabase project was inactive during this audit and its SMTP host was still a placeholder. Live schema/RLS/grants/RPC, real email OTP delivery and two-device restore/conflict behavior remain blocked until the project is activated, the migration is applied, and SMTP is configured. Never put SMTP credentials in app source or Git.
+- The reconciliation migration `supabase/migrations/20261218000000_nova_sync_state.sql` was applied to the restored project as version `20261218112639`. The live `nova_sync_state` table has RLS enabled with owner-scoped SELECT/INSERT/UPDATE/DELETE policies, a monotonic timestamp trigger, and a SECURITY INVOKER `nova_upload_sync_bundle` RPC with bundle-format validation, row locking and optimistic concurrency. Function grants and hardened search path were verified.
+- Supabase security, performance and health advisors returned no findings after migration. Real-inbox OTP delivery and two-device restore/conflict behavior still need end-to-end acceptance; SMTP settings were not changed. Never put SMTP credentials in app source or Git.
 
 ## Phase 7 — Nova Shield
 
