@@ -219,6 +219,17 @@ class DataSaverStatsRepository(context: Context) {
                 flush()
             }
             atomicStatsFile.finishWrite(output)
+            // AtomicFile.finishWrite() can log a sync/rename failure without throwing
+            // on some Android releases. Read the published file back before reporting
+            // a successful reset or statistics write.
+            val published = DataInputStream(atomicStatsFile.openRead()).use { input ->
+                check(input.readInt() == STATS_FORMAT_VERSION) { "Unsupported Data Saver stats format" }
+                input.readLong().coerceAtLeast(0L) to input.readLong().coerceAtLeast(0L)
+            }
+            check(published.first == stats.totalReceivedBytes.coerceAtLeast(0L) &&
+                published.second == stats.totalBlockedRequests.coerceAtLeast(0L)) {
+                "Data Saver totals were not durably published."
+            }
             true
         } catch (_: Throwable) {
             stream?.let { runCatching { atomicStatsFile.failWrite(it) } }
