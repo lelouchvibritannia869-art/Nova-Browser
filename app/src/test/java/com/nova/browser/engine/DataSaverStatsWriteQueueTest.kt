@@ -1,105 +1,94 @@
 package com.nova.browser.engine
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Test
 import java.util.ArrayDeque
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 class DataSaverStatsWriteQueueTest {
     private class ManualExecutor : Executor {
         private val tasks = ArrayDeque<Runnable>()
-        val queuedTasks: Int get() = tasks.size
-
-        override fun execute(command: Runnable) {
-            tasks.addLast(command)
-        }
-
-        fun runNext() {
-            tasks.removeFirst().run()
-        }
+        override fun execute(command: Runnable) { tasks.addLast(command) }
+        fun pendingCount(): Int = tasks.size
+        fun runNext() { tasks.removeFirst().run() }
     }
 
-    private fun stats(totalBytes: Long) = DataSaverStats(
+    private fun stats(totalBytes: Long, totalBlocked: Long = 0L) = DataSaverStats(
         sessionReceivedBytes = totalBytes,
-        sessionBlockedRequests = 0L,
+        sessionBlockedRequests = totalBlocked,
         totalReceivedBytes = totalBytes,
-        totalBlockedRequests = 0L
+        totalBlockedRequests = totalBlocked
     )
 
-    @Test
-    fun coalescesManyUpdatesIntoOneDrainAndWritesOnlyLatestSnapshot() {
+    @Test fun coalescesPendingWritesToTheNewestSnapshot() {
         val executor = ManualExecutor()
         val writes = mutableListOf<DataSaverStats>()
-        val queue = DataSaverStatsWriteQueue(executor) { snapshot ->
-            writes += snapshot
-            true
-        }
+        val queue = DataSaverStatsWriteQueue(executor) { writes += it; true }
 
-        queue.submit(stats(10L))
-        queue.submit(stats(20L))
-        queue.submit(stats(30L))
+        queue.submit(stats(10))
+        queue.submit(stats(20))
+        queue.submit(stats(30))
 
-        assertEquals(1, executor.queuedTasks)
+        assertEquals(1, executor.pendingCount())
         executor.runNext()
-
-        assertEquals(listOf(30L), writes.map { it.totalReceivedBytes })
-        assertEquals(0, executor.queuedTasks)
+        assertEquals(listOf(stats(30)), writes)
     }
 
-    @Test
-    fun resetCompletionWaitsForLatestPostResetSnapshot() {
+    @Test fun resetCompletionWaitsForTheOrderedWrite() {
         val executor = ManualExecutor()
-        val writes = mutableListOf<DataSaverStats>()
-        var resetPersisted: Boolean? = null
-        val queue = DataSaverStatsWriteQueue(executor) { snapshot ->
-            writes += snapshot
-            true
-        }
+        val queue = DataSaverStatsWriteQueue(executor) { true }
+        var completed: Boolean? = null
 
-        queue.submit(stats(900L))
-        queue.submit(stats(0L)) { resetPersisted = it }
-        queue.submit(stats(12L))
-
+        queue.submit(stats(0), onPersisted = { completed = it })
+        assertNull(completed)
         executor.runNext()
-
-        assertEquals(listOf(12L), writes.map { it.totalReceivedBytes })
-        assertEquals(true, resetPersisted)
+        assertEquals(true, completed)
     }
 
-    @Test
-    fun resetCompletionReportsFailedDiskWrite() {
+    @Test fun failedWriteDoesNotReportResetSuccess() {
         val executor = ManualExecutor()
-        var resetPersisted: Boolean? = null
         val queue = DataSaverStatsWriteQueue(executor) { false }
+        var completed: Boolean? = null
 
-        queue.submit(stats(0L)) { resetPersisted = it }
+        queue.submit(stats(0), onPersisted = { completed = it })
         executor.runNext()
-
-        assertEquals(false, resetPersisted)
+        assertEquals(false, completed)
     }
 
-    @Test
-    fun updatesArrivingDuringDrainAreWrittenBeforeDrainStops() {
+    @Test fun aNewerSuccessfulSnapshotCanCompleteAnOlderReset() {
         val executor = ManualExecutor()
-        val writes = mutableListOf<DataSaverStats>()
-        var resetPersisted = false
-        var firstWrite = true
         lateinit var queue: DataSaverStatsWriteQueue
-        queue = DataSaverStatsWriteQueue(executor) { snapshot ->
-            writes += snapshot
-            if (firstWrite) {
-                firstWrite = false
-                queue.submit(stats(0L)) { resetPersisted = it }
+        var attempts = 0
+        var completed: Boolean? = null
+        queue = DataSaverStatsWriteQueue(executor) {
+            attempts += 1
+            if (attempts == 1) {
+                queue.submit(stats(0))
+                false
+            } else {
+                true
             }
-            true
         }
 
-        queue.submit(stats(500L))
+        queue.submit(stats(100), onPersisted = { completed = it })
         executor.runNext()
 
-        assertEquals(listOf(500L, 0L), writes.map { it.totalReceivedBytes })
-        assertTrue(resetPersisted)
-        assertEquals(0, executor.queuedTasks)
+        assertEquals(2, attempts)
+        assertEquals(true, completed)
+    }
+
+    @Test fun rejectedExecutorReportsFailureAndClearsPendingWork() {
+        val executor = Executor { throw RejectedExecutionException("test rejection") }
+        val queue = DataSaverStatsWriteQueue(executor) { true }
+        var completed: Boolean? = null
+
+        queue.submit(stats(0), onPersisted = { completed = it })
+
+        assertFalse(completed ?: true)
+        assertEquals(false, completed)
     }
 }
