@@ -2,7 +2,7 @@
 
 This checklist separates implemented source from external configuration and real-device acceptance. Passing CI does not certify every browser behavior.
 
-Last audited: 2026-12-06 against Reading List PR #108 at `580a564`, based on `main` at `1c46e69`.
+Last audited: 2026-12-09 against `main` at `18b12f00`. Phase status distinguishes merged code, open pull requests, CI results and physical-device acceptance.
 
 ## Phase 6 — account and encrypted sync
 
