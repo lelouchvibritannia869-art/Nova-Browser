@@ -62,13 +62,17 @@ object BrowserFirewallRuntimeState {
         val now = System.nanoTime()
         if (now - lastEnabledRefreshNanos < ENABLED_REFRESH_NANOS) return enabled
         val app = context.applicationContext
-        val value = runCatching {
+        val read = runCatching {
             withFileLock(app, ENABLED_LOCK) { readBooleanFile(app) }
-        }.getOrNull()
-        if (value != null) {
-            enabled = value
-            lastEnabledRefreshNanos = now
         }
+        if (read.isFailure || read.getOrNull() == null) {
+            // A missing or unreadable state must never preserve a stale disabled value.
+            enabled = true
+            lastEnabledRefreshNanos = now
+            return true
+        }
+        enabled = read.getOrNull() == true
+        lastEnabledRefreshNanos = now
         return enabled
     }
 

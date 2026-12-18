@@ -194,9 +194,12 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     session: GeckoSession,
                     request: GeckoSession.NavigationDelegate.LoadRequest
                 ): GeckoResult<AllowOrDeny>? {
-                    val firewallPolicy = firewallRules.policySnapshot()
-                    val blocked = BrowserFirewallRuntimeState.isEnabled(this@IsolatedGeckoActivity) &&
+                    val blocked = if (!BrowserFirewallRuntimeState.isEnabled(this@IsolatedGeckoActivity)) {
+                        false
+                    } else {
+                        val firewallPolicy = firewallRules.policySnapshot()
                         BrowserFirewallPolicy.shouldBlock(request.uri, firewallPolicy.rules, firewallPolicy.available)
+                    }
                     if (blocked) BrowserFirewallRuntimeState.recordCustomRuleBlock(this@IsolatedGeckoActivity)
                     return GeckoResult.fromValue(if (blocked) AllowOrDeny.DENY else AllowOrDeny.ALLOW)
                 }

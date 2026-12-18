@@ -167,11 +167,12 @@ class CefriumBrowserEngine(
                 if (networkRoute != BrowserNetworkRoute.DIRECT &&
                     (protectedRouteFailed || BrowserNetworkRoutingPolicy.blocksLoopbackDestination(networkRoute, request.url))) return true
                 if (offlineSnapshotId != null) return false
-                val firewallPolicy = firewallRuleRepository.policySnapshot()
-                if (BrowserFirewallRuntimeState.isEnabled(browserContext) &&
-                    BrowserFirewallPolicy.shouldBlock(request.url, firewallPolicy.rules, firewallPolicy.available)) {
-                    BrowserFirewallRuntimeState.recordCustomRuleBlock(browserContext)
-                    return true
+                if (BrowserFirewallRuntimeState.isEnabled(browserContext)) {
+                    val firewallPolicy = firewallRuleRepository.policySnapshot()
+                    if (BrowserFirewallPolicy.shouldBlock(request.url, firewallPolicy.rules, firewallPolicy.available)) {
+                        BrowserFirewallRuntimeState.recordCustomRuleBlock(browserContext)
+                        return true
+                    }
                 }
                 val type = request.getType()
                 if (dataSaverEnabled && DataSaverPolicy.shouldBlock(type.name)) {

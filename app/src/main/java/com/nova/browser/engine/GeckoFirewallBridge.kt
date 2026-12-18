@@ -118,13 +118,16 @@ object GeckoFirewallBridge {
                 if (request.optString("type") != "check") {
                     return GeckoResult.fromValue(JSONObject().put("allowed", false) as Any)
                 }
-                val snapshot = policy.rules.policySnapshot()
-                val blocked = BrowserFirewallRuntimeState.isEnabled(policy.context) &&
+                val blocked = if (!BrowserFirewallRuntimeState.isEnabled(policy.context)) {
+                    false
+                } else {
+                    val snapshot = policy.rules.policySnapshot()
                     BrowserFirewallPolicy.shouldBlock(
                         request.optString("url"),
                         snapshot.rules,
                         snapshot.available
                     )
+                }
                 if (blocked) BrowserFirewallRuntimeState.recordCustomRuleBlock(policy.context)
                 return GeckoResult.fromValue(JSONObject().put("allowed", !blocked) as Any)
             }

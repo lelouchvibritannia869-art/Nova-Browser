@@ -156,11 +156,12 @@ class GeckoBrowserEngine(
                     return GeckoResult.fromValue(AllowOrDeny.DENY)
                 }
                 // The WebExtension blocks subresources; this callback covers top-level loads.
-                val firewallPolicy = firewallRuleRepository.policySnapshot()
-                if (BrowserFirewallRuntimeState.isEnabled(appContext) &&
-                    BrowserFirewallPolicy.shouldBlock(request.uri, firewallPolicy.rules, firewallPolicy.available)) {
-                    BrowserFirewallRuntimeState.recordCustomRuleBlock(appContext)
-                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                if (BrowserFirewallRuntimeState.isEnabled(appContext)) {
+                    val firewallPolicy = firewallRuleRepository.policySnapshot()
+                    if (BrowserFirewallPolicy.shouldBlock(request.uri, firewallPolicy.rules, firewallPolicy.available)) {
+                        BrowserFirewallRuntimeState.recordCustomRuleBlock(appContext)
+                        return GeckoResult.fromValue(AllowOrDeny.DENY)
+                    }
                 }
                 return GeckoResult.fromValue(AllowOrDeny.ALLOW)
             }
