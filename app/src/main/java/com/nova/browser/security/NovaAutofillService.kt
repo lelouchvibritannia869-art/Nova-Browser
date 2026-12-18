@@ -14,8 +14,8 @@ import android.view.View
 import android.view.autofill.AutofillId
 import android.view.autofill.AutofillValue
 import android.widget.RemoteViews
+import com.nova.browser.AutofillPageContext
 import com.nova.browser.data.PasswordVaultRepository
-import com.nova.browser.data.VaultOrigin
 
 /** Offers matching vault entries and saves credentials only after Android's explicit save callback. */
 class NovaAutofillService : AutofillService() {
@@ -24,7 +24,7 @@ class NovaAutofillService : AutofillService() {
         val structure = request.fillContexts.lastOrNull()?.structure
         val domain = structure?.let { if (it.windowNodeCount > 0) it.getWindowNodeAt(0).rootViewNode.webDomain else null }
         // AssistStructure.webDomain contains a hostname, not a scheme. Never autofill over HTTP.
-        val origin = domain?.let { VaultOrigin.normalize("https://$it") }
+        val origin = domain?.let { AutofillPageContext.resolve(this, it) }
         if (structure == null || origin == null) { callback.onSuccess(null); return }
         val vault = PasswordVaultRepository(this)
         if (!vault.isUnlocked()) { callback.onSuccess(null); return }
@@ -58,9 +58,9 @@ class NovaAutofillService : AutofillService() {
             return
         }
         val domain = structure.getWindowNodeAt(0).rootViewNode.webDomain
-        val origin = domain?.let { VaultOrigin.normalize("https://$it") }
+        val origin = domain?.let { AutofillPageContext.resolve(this, it) }
         if (origin == null) {
-            callback.onFailure("Nova only saves credentials for valid HTTPS websites")
+            callback.onFailure("Nova only saves credentials from the active HTTPS Normal tab")
             return
         }
         val fields = findCredentialFields(structure)

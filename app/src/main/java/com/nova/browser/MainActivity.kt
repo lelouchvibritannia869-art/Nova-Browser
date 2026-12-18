@@ -496,6 +496,8 @@ class MainActivity : ComponentActivity() {
             tabManager.update(tab.id) { it.copy(url = storedUrl, title = pageTitle, isLoading = false, progress = 100) }
             if (tab.id == tabManager.activeTabId) {
                 currentUrl = storedUrl
+                AutofillPageContext.update(this, storedUrl, tabState.mode,
+                    allow = engine !is CefriumBrowserEngine || !engine.isOfflineMode())
                 updateAddressBarVisibility(isNovaHome)
                 address.setText(if (isNovaHome) "" else url)
                 val engineName = if (engine is CefriumBrowserEngine && engine.isOfflineMode()) "Offline copy" else engineLabel(engine.type)
@@ -612,6 +614,8 @@ class MainActivity : ComponentActivity() {
         }
         val isHomeTab = selected.url == "about:home" || selected.url == NOVA_HOME_URL
         currentUrl = if (isHomeTab) NOVA_HOME_URL else selected.url
+        AutofillPageContext.update(this, currentUrl, selected.mode,
+            allow = engine !is CefriumBrowserEngine || !engine.isOfflineMode())
         updateAddressBarVisibility(isHomeTab)
         activeWorkspace = selected.workspace
         address.setText(if (isHomeTab) "" else selected.url)
@@ -3438,7 +3442,7 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(20), dp(8), dp(20), 0)
         }
         val currentOrigin = runCatching {
-            URI(currentUrl).let { if (it.scheme in listOf("http", "https") && !it.host.isNullOrBlank()) "${it.scheme}://${it.host}" else "" }
+            URI(currentUrl).let { if (it.scheme == "https" && !it.host.isNullOrBlank()) "${it.scheme}://${it.host}" else "" }
         }.getOrDefault("")
         val origin = EditText(this).apply { hint = "Website (https://example.com)"; setText(currentOrigin); isSingleLine = true }
         val username = EditText(this).apply { hint = "Username or email"; isSingleLine = true }
@@ -4478,6 +4482,12 @@ class MainActivity : ComponentActivity() {
             isolatedModeLaunched = false
             tabManager.activeTabId?.let { selectTab(it) }
         } else {
+            tabManager.active()?.let { activeTab ->
+                val activeEngine = engines[activeTab.id]
+                AutofillPageContext.update(this, currentUrl, activeTab.mode,
+                    allow = activeEngine != null &&
+                        (activeEngine !is CefriumBrowserEngine || !activeEngine.isOfflineMode()))
+            }
             tabManager.activeTabId?.let { engines[it] }?.let { activeEngine ->
                 browser = activeEngine
                 activeEngine.setActive(true)
@@ -4485,6 +4495,19 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (::tabManager.isInitialized) {
+            tabManager.active()?.let { activeTab ->
+                val activeEngine = engines[activeTab.id]
+                AutofillPageContext.update(this, currentUrl, activeTab.mode,
+                    allow = activeEngine != null &&
+                        (activeEngine !is CefriumBrowserEngine || !activeEngine.isOfflineMode()))
+            }
+        }
+    }
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         val actualMemoryPressure = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
@@ -4503,6 +4526,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (isFinishing) AutofillPageContext.clear(this)
         if (browserSyncReceiverRegistered) {
             runCatching { unregisterReceiver(browserSyncReceiver) }
             browserSyncReceiverRegistered = false

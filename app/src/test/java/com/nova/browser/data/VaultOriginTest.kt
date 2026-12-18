@@ -7,7 +7,12 @@ import org.junit.Test
 class VaultOriginTest {
     @Test fun canonicalizesHostAndRemovesDefaultPortAndPath() {
         assertEquals("https://example.com", VaultOrigin.normalize("HTTPS://Example.COM:443/login?next=1"))
-        assertEquals("http://example.com", VaultOrigin.normalize("http://Example.com:80/path"))
+        assertNull(VaultOrigin.normalize("http://Example.com:80/path"))
+    }
+
+    @Test fun rejectsHttpOriginsEvenWhenTheHostIsValid() {
+        assertNull(VaultOrigin.normalize("http://example.com/login"))
+        assertNull(VaultOrigin.normalize("HTTP://example.com:8080/login"))
     }
 
     @Test fun preservesNonDefaultPort() {
