@@ -39,7 +39,7 @@ required_sql = [
     "enable row level security",
     "auth.uid()",
     "security invoker",
-    "private.nova_upload_sync_bundle_impl",
+    "nova_private.nova_upload_sync_bundle_impl",
     "security definer",
     "nova_sync_state_owner_read",
     "nova_upload_sync_bundle",

@@ -8,10 +8,10 @@ owner-scoped encrypted sync table and the `nova_upload_sync_bundle` RPC used by
 
 - The public RPC is `SECURITY INVOKER` and is executable only by
   `authenticated`.
-- Its write implementation lives in the non-exposed `private` schema. It is
+- Its write implementation lives in the non-exposed `nova_private` schema. It is
   `SECURITY DEFINER`, validates `auth.uid()`, writes only the caller's row,
   enforces the expected timestamp, and caps bundle size.
-- Keep `private` out of Supabase's exposed API schemas. The public table has
+- Keep `nova_private` out of Supabase's exposed API schemas. The public table has
   RLS enabled, authenticated users can read only their own row, and direct
   table writes are revoked.
 

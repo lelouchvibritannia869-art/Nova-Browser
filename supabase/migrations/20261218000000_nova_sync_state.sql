@@ -26,11 +26,11 @@ grant select on table public.nova_sync_state to authenticated;
 
 -- The implementation needs write privileges, so keep it in the non-exposed private schema.
 -- The only API-visible entry point is a SECURITY INVOKER wrapper below.
-create schema if not exists private;
-revoke all on schema private from PUBLIC, anon, authenticated;
-grant usage on schema private to authenticated;
+create schema if not exists nova_private;
+revoke all on schema nova_private from PUBLIC, anon, authenticated;
+grant usage on schema nova_private to authenticated;
 
-create or replace function private.nova_upload_sync_bundle_impl(
+create or replace function nova_private.nova_upload_sync_bundle_impl(
     p_bundle jsonb,
     p_expected_updated_at timestamptz default null
 )
@@ -75,8 +75,8 @@ begin
 end;
 $function$;
 
-revoke all on function private.nova_upload_sync_bundle_impl(jsonb, timestamptz) from PUBLIC, anon, authenticated;
-grant execute on function private.nova_upload_sync_bundle_impl(jsonb, timestamptz) to authenticated;
+revoke all on function nova_private.nova_upload_sync_bundle_impl(jsonb, timestamptz) from PUBLIC, anon, authenticated;
+grant execute on function nova_private.nova_upload_sync_bundle_impl(jsonb, timestamptz) to authenticated;
 
 create or replace function public.nova_upload_sync_bundle(
     p_bundle jsonb,
@@ -87,7 +87,7 @@ language sql
 security invoker
 set search_path = ''
 as $function$
-    select private.nova_upload_sync_bundle_impl(p_bundle, p_expected_updated_at);
+    select nova_private.nova_upload_sync_bundle_impl(p_bundle, p_expected_updated_at);
 $function$;
 
 revoke all on function public.nova_upload_sync_bundle(jsonb, timestamptz) from PUBLIC, anon, authenticated;
@@ -97,5 +97,5 @@ comment on table public.nova_sync_state is
     'One client-encrypted Nova Browser sync bundle per authenticated user.';
 comment on function public.nova_upload_sync_bundle(jsonb, timestamptz) is
     'SECURITY INVOKER API wrapper for the owner-checked private sync upload.';
-comment on function private.nova_upload_sync_bundle_impl(jsonb, timestamptz) is
+comment on function nova_private.nova_upload_sync_bundle_impl(jsonb, timestamptz) is
     'Non-exposed SECURITY DEFINER implementation; validates auth.uid and optimistic concurrency.';
