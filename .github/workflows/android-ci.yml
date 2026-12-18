@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "25"
@@ -56,15 +56,24 @@ jobs:
           fi
           for apk in "${release_apks[@]}"; do
             size_bytes=$(stat -c '%s' "$apk")
-            size_mib=$(awk -v bytes="$size_bytes" 'BEGIN { printf "%.2f", bytes / 1048576 }')
-            echo "$apk: $size_mib MiB"
+            size_mb=$(awk -v bytes="$size_bytes" 'BEGIN { printf "%.2f", bytes / 1048576 }')
+            echo "$apk: $size_mb MB"
             if (( size_bytes > max_bytes )); then
-              echo "::error::$apk exceeds the 250 MiB APK budget."
+              echo "::error::$apk exceeds the 250 MB APK budget."
               exit 1
             fi
           done
       - name: Report arm64 APK size
         run: du -h app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+      - name: Run browser launch smoke test on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nova.browser.MainActivitySmokeTest
       - uses: actions/upload-artifact@v4
         with:
           name: nova-debug-apk-arm64
