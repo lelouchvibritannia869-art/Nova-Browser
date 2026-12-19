@@ -59,6 +59,24 @@ class OfflineSnapshotRepositoryInstrumentedTest {
     }
 
     @Test
+    fun savesOfflineArchiveLargerThanFormerTwentyFourMegabyteCeiling() {
+        val repo = repository()
+        val pageUrl = "https://offline-${UUID.randomUUID()}.example/large.html"
+        val body = ByteArray(25 * 1024 * 1024) { (it % 251).toByte() }
+        val record = repo.saveSnapshot(
+            pageUrl,
+            "Large offline page",
+            listOf(OfflineCapturedResource(pageUrl, "text/html", 200, body)),
+            complete = true
+        )
+
+        assertNotNull(record)
+        assertTrue(record!!.byteCount > 24L * 1024L * 1024L)
+        assertTrue(repo.verifySnapshot(record.id))
+        assertTrue(repo.remove(record.id))
+    }
+
+    @Test
     fun refusesUnsafeOrIncompleteMainDocumentArchives() {
         val repo = repository()
         val token = UUID.randomUUID().toString()

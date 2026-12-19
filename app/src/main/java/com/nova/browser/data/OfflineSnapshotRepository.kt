@@ -38,8 +38,6 @@ class OfflineSnapshotRepository(context: Context) {
             .distinctBy { it.first }
             .toList()
         if (unique.none { it.first == pageUrl } || unique.isEmpty() || unique.size > MAX_ARCHIVE_RESOURCES) return null
-        val totalBytes = unique.sumOf { it.second.body.size.toLong() }
-        if (totalBytes > MAX_ARCHIVE_BYTES) return null
 
         val id = UUID.randomUUID().toString()
         val target = File(directory, "$id.novaarchive")
@@ -141,7 +139,7 @@ class OfflineSnapshotRepository(context: Context) {
             require(entryName.startsWith("resources/") && !entryName.contains(".."))
             val entry = zip.getEntry(entryName) ?: error("Missing archive resource")
             val expectedLength = item.optLong("byteCount", -1L)
-            require(expectedLength in 0..MAX_ARCHIVE_BYTES && entry.size == expectedLength)
+            require(expectedLength >= 0L && entry.size == expectedLength)
             require(OfflineSnapshotPolicy.isSuccessfulResourceStatus(item.optInt("statusCode")))
             val stream = zip.getInputStream(entry)
             val closingStream = object : FilterInputStream(stream) {
@@ -242,6 +240,5 @@ class OfflineSnapshotRepository(context: Context) {
         const val ARCHIVE_VERSION = 1
         const val MAX_SNAPSHOTS = 40
         const val MAX_ARCHIVE_RESOURCES = 512
-        const val MAX_ARCHIVE_BYTES = 24L * 1024L * 1024L
     }
 }
