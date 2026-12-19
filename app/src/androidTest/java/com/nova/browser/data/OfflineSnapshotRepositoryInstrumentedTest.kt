@@ -93,4 +93,27 @@ class OfflineSnapshotRepositoryInstrumentedTest {
         assertFalse(repo.verifySnapshot(saved.id))
         assertTrue(repo.remove(saved.id))
     }
+    @Test
+    fun ignoresMetadataPointingOutsideTheManagedArchiveDirectory() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val outside = File(context.filesDir, "not-a-nova-archive.novaarchive").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val id = UUID.randomUUID().toString()
+        val record = org.json.JSONObject()
+            .put("id", id)
+            .put("originalUrl", "https://example.com/")
+            .put("title", "Untrusted metadata")
+            .put("archivePath", outside.absolutePath)
+            .put("sha256", "0".repeat(64))
+            .put("createdAt", System.currentTimeMillis())
+            .put("byteCount", outside.length())
+            .put("resourceCount", 1)
+            .put("hasNoKnownGaps", false)
+        context.getSharedPreferences("nova_offline_snapshots", Context.MODE_PRIVATE)
+            .edit().putString("items", org.json.JSONArray().put(record).toString()).commit()
+
+        assertTrue(repository().all().isEmpty())
+        assertTrue(outside.exists())
+        outside.delete()
+    }
+
 }
