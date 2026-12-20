@@ -114,7 +114,7 @@ object AiProviderClient {
         )
     }
 
-    private fun parseCompletionResult(
+    internal fun parseCompletionResult(
         provider: AiProvider,
         response: String,
         cancellation: AiRequestCancellation
@@ -128,14 +128,16 @@ object AiProviderClient {
             )
         }
         val answer = when (provider.protocol) {
-            AiProvider.Protocol.ANTHROPIC -> json.optJSONArray("content")?.optJSONObject(0)?.optString("text").orEmpty()
-            AiProvider.Protocol.GEMINI -> json.optJSONArray("candidates")?.optJSONObject(0)
-                ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text").orEmpty()
+            AiProvider.Protocol.ANTHROPIC -> extractTextParts(json.optJSONArray("content"))
+            AiProvider.Protocol.GEMINI -> extractTextParts(
+                json.optJSONArray("candidates")?.optJSONObject(0)
+                    ?.optJSONObject("content")?.optJSONArray("parts")
+            )
             AiProvider.Protocol.OPENAI_COMPATIBLE -> {
                 val content = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.opt("content")
                 when (content) {
                     is String -> content
-                    is JSONArray -> (0 until content.length()).mapNotNull { content.optJSONObject(it)?.optString("text") }.joinToString("\n")
+                    is JSONArray -> extractTextParts(content)
                     else -> ""
                 }
             }
@@ -148,6 +150,12 @@ object AiProviderClient {
         )
         return AiCompletionResult(cleanAnswer, parseUsage(provider, json))
     }
+
+    internal fun extractTextParts(parts: JSONArray?): String = parts?.let { values ->
+        (0 until values.length()).mapNotNull { index ->
+            (values.optJSONObject(index)?.opt("text") as? String)?.takeIf { it.isNotBlank() }
+        }.joinToString("\n")
+    }.orEmpty()
 
     private fun parseUsage(provider: AiProvider, json: JSONObject): AiUsage? {
         val usage = when (provider.protocol) {
@@ -249,14 +257,16 @@ object AiProviderClient {
     private fun extractAnswer(provider: AiProvider, response: String): String {
         val json = JSONObject(response)
         val answer = when (provider.protocol) {
-            AiProvider.Protocol.ANTHROPIC -> json.optJSONArray("content")?.optJSONObject(0)?.optString("text").orEmpty()
-            AiProvider.Protocol.GEMINI -> json.optJSONArray("candidates")?.optJSONObject(0)
-                ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text").orEmpty()
+            AiProvider.Protocol.ANTHROPIC -> extractTextParts(json.optJSONArray("content"))
+            AiProvider.Protocol.GEMINI -> extractTextParts(
+                json.optJSONArray("candidates")?.optJSONObject(0)
+                    ?.optJSONObject("content")?.optJSONArray("parts")
+            )
             AiProvider.Protocol.OPENAI_COMPATIBLE -> {
                 val content = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.opt("content")
                 when (content) {
                     is String -> content
-                    is JSONArray -> (0 until content.length()).mapNotNull { content.optJSONObject(it)?.optString("text") }.joinToString("\n")
+                    is JSONArray -> extractTextParts(content)
                     else -> ""
                 }
             }

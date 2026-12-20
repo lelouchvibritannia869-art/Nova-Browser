@@ -90,4 +90,28 @@ class AiProviderClientTest {
         assertEquals(BrowserAgentActionType.SCROLL, plan.steps.last().type)
     }
 
+    @Test
+    fun completionParserCombinesAllTextBlocksForSupportedProtocols() {
+        val cancellation = AiRequestCancellation()
+        val anthropic = AiProviderClient.parseCompletionResult(
+            AiProvider.CLAUDE,
+            """{"content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"First"},{"type":"text","text":"Second"}]}""",
+            cancellation
+        )
+        assertEquals("First\nSecond", anthropic.answer)
+
+        val gemini = AiProviderClient.parseCompletionResult(
+            AiProvider.GEMINI,
+            """{"candidates":[{"content":{"parts":[{"text":"Alpha"},{"inlineData":{"data":"ignored"}},{"text":"Beta"}]}}]}""",
+            cancellation
+        )
+        assertEquals("Alpha\nBeta", gemini.answer)
+
+        val openAi = AiProviderClient.parseCompletionResult(
+            AiProvider.CHATGPT,
+            """{"choices":[{"message":{"content":[{"type":"text","text":"One"},{"type":"image","image_url":{}},{"type":"text","text":"Two"}]}}]}""",
+            cancellation
+        )
+        assertEquals("One\nTwo", openAi.answer)
+    }
 }

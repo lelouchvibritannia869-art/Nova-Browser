@@ -7,4 +7,12 @@ class AiProviderModelDiscoveryTest {
  @Test fun parsesClaudeCatalog() = assertEquals(listOf("claude-test"), AiProviderModelDiscovery.parse(AiProvider.CLAUDE, """{"data":[{"id":"claude-test"}]}"""))
  @Test fun filtersGeminiEmbeddingModels() = assertEquals(listOf("gemini-test"), AiProviderModelDiscovery.parse(AiProvider.GEMINI, """{"models":[{"name":"models/gemini-test","supportedGenerationMethods":["generateContent"]},{"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]}]}"""))
  @Test fun rejectsEmptyCatalog() { assertTrue(runCatching { AiProviderModelDiscovery.parse(AiProvider.CHATGPT, """{"data":[]}""") }.exceptionOrNull() is IllegalArgumentException) }
+ @Test fun deduplicatesCatalogIdsAndIgnoresNonTextModels() {
+  val body = """{"data":[{"id":"gpt-4.1"},{"id":"gpt-4.1"},{"id":"whisper-1"},{"id":"bad model"}]}"""
+  assertEquals(listOf("gpt-4.1"), AiProviderModelDiscovery.parse(AiProvider.CHATGPT, body))
+ }
+ @Test fun rejectsOversizedCatalogWithoutReadingItAll() {
+  val reader = java.io.StringReader("x".repeat(200_001))
+  assertTrue(runCatching { AiProviderModelDiscovery.readBounded(reader) }.exceptionOrNull() is IllegalArgumentException)
+ }
 }
