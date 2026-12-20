@@ -287,6 +287,26 @@ class EngineBrowserAgentControlApi(
         val result = AtomicReference<BrowserPageActionResult?>(null)
         val cancelOperation = AtomicReference<(() -> Unit)?>(null)
         val latch = CountDownLatch(1)
+        val waitForNavigation = action.type == BrowserAgentActionType.CLICK || action.type == BrowserAgentActionType.SUBMIT_FORM
+        val startingGeneration = engine.documentGeneration
+        val pageStarted = CountDownLatch(1)
+        val pageFinished = CountDownLatch(1)
+        val pageError = AtomicReference<String?>(null)
+        val previousStarted = AtomicReference<((String) -> Unit)?>(null)
+        val previousFinished = AtomicReference<((String) -> Unit)?>(null)
+        val previousError = AtomicReference<((String?) -> Unit)?>(null)
+        val installedStarted = AtomicReference<((String) -> Unit)?>(null)
+        val installedFinished = AtomicReference<((String) -> Unit)?>(null)
+        val installedError = AtomicReference<((String?) -> Unit)?>(null)
+        val listenersInstalled = AtomicBoolean(false)
+        fun restoreListeners() {
+            if (!listenersInstalled.compareAndSet(true, false)) return
+            mainHandler.post {
+                installedStarted.get()?.let { if (engine.onPageStarted === it) engine.onPageStarted = previousStarted.get() }
+                installedFinished.get()?.let { if (engine.onPageFinished === it) engine.onPageFinished = previousFinished.get() }
+                installedError.get()?.let { if (engine.onPageError === it) engine.onPageError = previousError.get() }
+            }
+        }
         fun completeFromClaimed(value: BrowserPageActionResult) {
             if (state.compareAndSet(DISPATCH_CLAIMED, DISPATCH_COMPLETED)) {
                 result.set(value)
@@ -314,8 +334,20 @@ class EngineBrowserAgentControlApi(
                 completeFromClaimed(BrowserPageActionResult(false, "The active tab changed before the action could run."))
                 return@post
             }
+            if (waitForNavigation) {
+                val oldStarted = engine.onPageStarted
+                val oldFinished = engine.onPageFinished
+                val oldError = engine.onPageError
+                previousStarted.set(oldStarted); previousFinished.set(oldFinished); previousError.set(oldError)
+                val startListener: (String) -> Unit = { url -> runCatching { oldStarted?.invoke(url) }; pageStarted.countDown() }
+                val finishListener: (String) -> Unit = { url -> runCatching { oldFinished?.invoke(url) }; pageFinished.countDown() }
+                val errorListener: (String?) -> Unit = { url -> runCatching { oldError?.invoke(url) }; pageError.set(url); pageFinished.countDown() }
+                installedStarted.set(startListener); installedFinished.set(finishListener); installedError.set(errorListener)
+                engine.onPageStarted = startListener; engine.onPageFinished = finishListener; engine.onPageError = errorListener
+                listenersInstalled.set(true)
+            }
             // The worker may abandon a queued request while target validation is running.
-            if (!state.compareAndSet(DISPATCH_CLAIMED, DISPATCH_STARTED)) return@post
+            if (!state.compareAndSet(DISPATCH_CLAIMED, DISPATCH_STARTED)) { restoreListeners(); return@post }
             dispatchStarted.set(true)
             val cancel = runCatching {
                 engine.performPageAction(normalizedAction) { value ->
@@ -333,15 +365,16 @@ class EngineBrowserAgentControlApi(
                     ))
                     latch.countDown()
                 }
+                restoreListeners()
                 return@post
             }
             cancelOperation.set(cancel)
             if (state.get() == DISPATCH_ABANDONED) runCatching(cancel)
         }
-        if (!posted) return failed("The browser engine is not accepting page actions.")
+        if (!posted) { restoreListeners(); return failed("The browser engine is not accepting page actions.") }
         val received = await(latch, cancellation, PAGE_ACTION_TIMEOUT_MS, ::abandon)
         if (!received) {
-            abandon()
+            abandon(); restoreListeners()
             return if (dispatchStarted.get()) BrowserAgentActionResult(
                 false,
                 "The page action was dispatched, but Nova did not receive confirmation. It may have taken effect. Check the page before retrying.",
@@ -350,10 +383,32 @@ class EngineBrowserAgentControlApi(
                 "The page action was abandoned before dispatch and was not run."
             )
         }
-        val value = result.get() ?: return if (dispatchStarted.get()) BrowserAgentActionResult(
-            false, "The page action may have taken effect, but the browser returned no confirmation. Check the page before retrying.",
-            mapOf("outcome" to "unknown")
-        ) else failed("The browser engine returned no page-action result.")
+        val value = result.get() ?: run {
+            restoreListeners()
+            return if (dispatchStarted.get()) BrowserAgentActionResult(
+                false, "The page action may have taken effect, but the browser returned no confirmation. Check the page before retrying.",
+                mapOf("outcome" to "unknown")
+            ) else failed("The browser engine returned no page-action result.")
+        }
+        if (value.succeeded && waitForNavigation) {
+            val navigationStarted = runCatching { pageStarted.await(350, TimeUnit.MILLISECONDS) }.getOrDefault(false) ||
+                engine.documentGeneration > startingGeneration
+            if (navigationStarted) {
+                val completed = await(pageFinished, cancellation, NAVIGATION_TIMEOUT_MS, ::restoreListeners)
+                restoreListeners()
+                if (!completed) return BrowserAgentActionResult(
+                    false,
+                    if (cancellation.isCancelled()) "The page action triggered navigation that was cancelled. Check the page before retrying."
+                    else "The page action triggered navigation, but the new page did not finish loading in time. Check the page before retrying.",
+                    mapOf("outcome" to "unknown")
+                )
+                if (pageError.get() != null) return BrowserAgentActionResult(
+                    false, "The page action triggered navigation, but the destination reported a load error. Check the page before continuing.",
+                    mapOf("outcome" to "unknown")
+                )
+            }
+        }
+        restoreListeners()
         return BrowserAgentActionResult(value.succeeded, value.message, value.details)
     }
 
