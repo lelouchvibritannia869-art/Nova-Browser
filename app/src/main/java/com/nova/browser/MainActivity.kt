@@ -383,7 +383,7 @@ class MainActivity : ComponentActivity() {
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             setPadding(dp(8), dp(2), dp(8), dp(2))
-            addView(compactTabStripContent, android.widget.HorizontalScrollView.LayoutParams(
+            addView(compactTabStripContent, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
             visibility = View.GONE
@@ -473,23 +473,14 @@ class MainActivity : ComponentActivity() {
             EngineType.GECKO -> GeckoBrowserEngine(this)
         }
         engine.onInternalNavigation = { requestedUrl ->
-            when {
-                requestedUrl.startsWith(NovaHomePage.BEST_SCORE_NAVIGATION_PREFIX) -> {
-                    val score = requestedUrl.removePrefix(NovaHomePage.BEST_SCORE_NAVIGATION_PREFIX)
-                        .toIntOrNull()?.takeIf { it in 0..1_000_000_000 }
-                    if (score != null) NovaHomePage.saveBestScore(this, score)
-                    true
-                }
-                requestedUrl == NOVA_QUICK_SETTINGS_URL && tabManager.activeTabId == tab.id && currentUrl == NOVA_HOME_URL -> {
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed && tabManager.activeTabId == tab.id && currentUrl == NOVA_HOME_URL) {
-                            showQuickSettings()
-                        }
+            if (requestedUrl == NOVA_QUICK_SETTINGS_URL && tabManager.activeTabId == tab.id && currentUrl == NOVA_HOME_URL) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && tabManager.activeTabId == tab.id && currentUrl == NOVA_HOME_URL) {
+                        showQuickSettings()
                     }
-                    true
                 }
-                else -> false
-            }
+                true
+            } else false
         }
         if (engine is CefriumBrowserEngine) {
             engine.onProxyFailure = { error -> runOnUiThread {

@@ -436,9 +436,10 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     handleExternalResponse(response)
                 }
 
-                override fun onTitleChange(session: GeckoSession, title: String) {
-                    if (title.startsWith(NovaHomePage.BEST_SCORE_TITLE_PREFIX)) {
-                        title.removePrefix(NovaHomePage.BEST_SCORE_TITLE_PREFIX).toIntOrNull()
+                override fun onTitleChange(session: GeckoSession, title: String?) {
+                    val pageTitle = title ?: return
+                    if (pageTitle.startsWith(NovaHomePage.BEST_SCORE_TITLE_PREFIX)) {
+                        pageTitle.removePrefix(NovaHomePage.BEST_SCORE_TITLE_PREFIX).toIntOrNull()
                             ?.takeIf { it in 0..1_000_000_000 }
                             ?.let { NovaHomePage.saveBestScore(this@IsolatedGeckoActivity, it) }
                     }
