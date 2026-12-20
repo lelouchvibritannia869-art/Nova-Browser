@@ -1268,8 +1268,9 @@ class MainActivity : ComponentActivity() {
             val mime = contentResolver.getType(uri).orEmpty()
             if (mime == "application/pdf") {
                 val fd = contentResolver.openFileDescriptor(uri, "r") ?: error("Could not open PDF.")
-                require(fd.statSize < 0 || fd.statSize <= 20L * 1024 * 1024) { "PDF exceeds 20 MB." }
-                fd.use { descriptor -> PdfRenderer(descriptor).use { pdf ->
+                fd.use { descriptor ->
+                    require(descriptor.statSize < 0 || descriptor.statSize <= 20L * 1024 * 1024) { "PDF exceeds 20 MB." }
+                    PdfRenderer(descriptor).use { pdf ->
                     for (index in 0 until minOf(pdf.pageCount, 8 - output.size)) pdf.openPage(index).use { page ->
                         val scale = minOf(1.5f, 1400f / maxOf(page.width, page.height).toFloat())
                         val bitmap = Bitmap.createBitmap((page.width * scale).toInt().coerceAtLeast(1), (page.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
@@ -1612,6 +1613,7 @@ class MainActivity : ComponentActivity() {
                     tabManager.activeTabId == tab.id && tabManager.find(tab.id) != null &&
                         browser === agentEngine && engines[tab.id] === agentEngine
                 },
+                isOneVpnEnabled = { settings.read().oneVpnEnabled },
                 searchUrlForQuery = { query ->
                     settings.read().searchProvider.template + URLEncoder.encode(query, "UTF-8")
                 },
@@ -1801,13 +1803,15 @@ class MainActivity : ComponentActivity() {
             val taskId = java.util.concurrent.atomic.AtomicReference<String?>(null)
             val completedActions = mutableListOf<String>()
             val extractedPageResults = mutableListOf<com.nova.browser.ai.BrowserAgentResearchSource>()
-            val instruction = BrowserAgentRequestIntent.instruction(cleanPrompt)
+            var taskInstruction = BrowserAgentRequestIntent.instruction(cleanPrompt)
 
             fun captureExtractedPage(gate: BrowserAgentStepGate) {
                 val text = gate.result?.details?.get("untrustedPageText")?.takeIf { it.isNotBlank() } ?: return
                 val sourceUrl = tabManager.find(tab.id)?.url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
                     ?: tab.url
-                extractedPageResults += com.nova.browser.ai.BrowserAgentResearchSource(sourceUrl, text.take(16_000))
+                val source = com.nova.browser.ai.BrowserAgentResearchSource(sourceUrl, text.take(16_000))
+                if (extractedPageResults.none { it.url == source.url }) extractedPageResults += source
+                taskId.get()?.let { runtime.recordResearchSource(it, source) }
             }
 
             fun finishAgent(message: String) {
@@ -1916,7 +1920,7 @@ class MainActivity : ComponentActivity() {
                             finishAgent(summary)
                         } else {
                             val synthesisPrompt = com.nova.browser.ai.BrowserAgentResearchSynthesis.buildPrompt(
-                                instruction, extractedPageResults.toList()
+                                taskInstruction, extractedPageResults.toList()
                             )
                             val synthesisCancellation = AiRequestCancellation()
                             activeAgentPlanningCancellation = synthesisCancellation
@@ -1987,7 +1991,7 @@ class MainActivity : ComponentActivity() {
             fun startFreshTask() { aiExecutor.execute {
                 try {
                     if (cancelled.get() || planningCancellation.isCancelled) { runOnUiThread { finishAgent("Browser task cancelled during planning.") }; return@execute }
-                    val task = runtime.startUserTask(instruction, cancellation = planningCancellation)
+                    val task = runtime.startUserTask(taskInstruction, cancellation = planningCancellation)
                     taskId.set(task.id); activeAgentTaskId = task.id
                     if (cancelled.get()) { runtime.cancelTask(task.id); runOnUiThread { finishAgent("Browser task cancelled before the first action.") } }
                     else { val first = runtime.prepareNextStep(task.id, NormalBrowserAgentPermission.BALANCED); runOnUiThread { showAgentGate(first) } }
@@ -2006,6 +2010,9 @@ class MainActivity : ComponentActivity() {
                         if (!uncertain) builder.setPositiveButton("Resume") { _, _ ->
                             if (cancelled.get()) { finishAgent("Task cancelled before resume."); return@setPositiveButton }
                             taskId.set(restored.id); activeAgentTaskId = restored.id
+                            taskInstruction = restored.userInstruction
+                            extractedPageResults.clear()
+                            extractedPageResults.addAll(restored.researchSources)
                             aiExecutor.execute { val gate = runtime.prepareNextStep(restored.id, NormalBrowserAgentPermission.BALANCED); runOnUiThread { showAgentGate(gate) } }
                         }
                         builder.setNegativeButton("Start new task") { _, _ -> runtime.cancelTask(restored.id); startFreshTask() }
@@ -2329,8 +2336,15 @@ class MainActivity : ComponentActivity() {
                         val factor = minOf(1f, 1400f / maxOf(view.width, view.height).toFloat())
                         val bitmap = Bitmap.createBitmap((view.width * factor).toInt().coerceAtLeast(1), (view.height * factor).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
                         Canvas(bitmap).apply { scale(factor, factor); view.draw(this) }; encodeAiBitmap(bitmap, "Current page screenshot")
-                    }.onSuccess { item -> if (pendingAiAttachments.size < 8) pendingAiAttachments += item; activeAiAttachmentStatus?.text = "${pendingAiAttachments.size} attachment(s) ready" }
-                        .onFailure { Toast.makeText(this, it.message ?: "Screenshot failed", Toast.LENGTH_LONG).show() }
+                    }.onSuccess { item ->
+                        val used = pendingAiAttachments.sumOf { it.base64Data.length }
+                        if (pendingAiAttachments.size < 8 && used + item.base64Data.length <= 12 * 1024 * 1024) {
+                            pendingAiAttachments += item
+                        } else {
+                            Toast.makeText(this, "The attachment limit is 8 files and 12 MB total.", Toast.LENGTH_LONG).show()
+                        }
+                        activeAiAttachmentStatus?.text = if (pendingAiAttachments.isEmpty()) "No attachments" else "${pendingAiAttachments.size} attachment(s) ready"
+                    }.onFailure { Toast.makeText(this, it.message ?: "Screenshot failed", Toast.LENGTH_LONG).show() }
                     2 -> runCatching { aiVoiceLauncher.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM); putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Nova")
                     }) }.onFailure { Toast.makeText(this, "Speech input is unavailable", Toast.LENGTH_LONG).show() }

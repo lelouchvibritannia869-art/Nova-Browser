@@ -8,14 +8,15 @@ import java.security.MessageDigest
 
 /** Encrypted Normal-tab checkpoints. Private and Guest tasks are never persisted. */
 class BrowserAgentCheckpointStore(context: Context) {
-    private val store = AiEncryptedStore(context, "agent-checkpoint.bin", "nova_agent_checkpoint_v1")
+    private val appContext = context.applicationContext
+    private fun storeFor(tabId: String) = AiEncryptedStore(appContext, "agent-checkpoint-${digest(tabId)}.bin", "nova_agent_checkpoint_${digest(tabId).take(24)}")
     @Synchronized fun save(task: BrowserAgentTask, tabId: String, mode: TabMode, dispatching: Boolean = false) {
         if (mode != TabMode.NORMAL) return
-        store.write(JSONObject().put("tab", digest(tabId)).put("at", System.currentTimeMillis())
+        storeFor(tabId).write(JSONObject().put("tab", digest(tabId)).put("at", System.currentTimeMillis())
             .put("dispatching", dispatching).put("task", taskJson(task)).toString().toByteArray())
     }
     @Synchronized fun load(tabId: String): BrowserAgentTask? {
-        val root = runCatching { store.read()?.toString(Charsets.UTF_8)?.let(::JSONObject) }.getOrNull() ?: return null
+        val root = runCatching { storeFor(tabId).read()?.toString(Charsets.UTF_8)?.let(::JSONObject) }.getOrNull() ?: return null
         if (root.optString("tab") != digest(tabId) || System.currentTimeMillis() - root.optLong("at") !in 0..MAX_AGE) return null
         val task = runCatching { parseTask(root.getJSONObject("task")) }.getOrNull() ?: return null
         if (task.status in setOf(BrowserAgentTaskStatus.COMPLETED, BrowserAgentTaskStatus.CANCELLED, BrowserAgentTaskStatus.NEEDS_CLARIFICATION)) return null
@@ -31,15 +32,23 @@ class BrowserAgentCheckpointStore(context: Context) {
                 ?: "Nova stopped during action dispatch. The result is unknown; check the page before starting again."
         ) else task.copy(status = BrowserAgentTaskStatus.READY, requiresResumeObservation = true)
     }
-    @Synchronized fun clear() = store.clear()
+    @Synchronized fun clear(tabId: String) = storeFor(tabId).clear()
     private fun taskJson(t: BrowserAgentTask) = JSONObject().put("id", t.id).put("summary", t.summary).put("instruction", t.userInstruction)
         .put("status", t.status.name).put("next", t.nextStepIndex).put("failure", t.failureMessage).put("replans", t.replanCount)
         .put("steps", actionsJson(t.steps)).put("done", actionsJson(t.completedActions))
+        .put("sources", JSONArray().apply { t.researchSources.take(6).forEach { put(JSONObject().put("url", it.url.take(1_000)).put("text", it.text.take(3_000))) } })
     private fun parseTask(j: JSONObject): BrowserAgentTask {
         val steps = parseActions(j.getJSONArray("steps")); val status = runCatching { BrowserAgentTaskStatus.valueOf(j.getString("status")) }.getOrDefault(BrowserAgentTaskStatus.FAILED)
         return BrowserAgentTask(id = j.getString("id"), summary = j.getString("summary"), steps = steps, status = status,
             nextStepIndex = j.optInt("next").coerceIn(0, steps.size), failureMessage = j.optString("failure").takeIf { it.isNotBlank() && it != "null" },
-            userInstruction = j.optString("instruction"), completedActions = parseActions(j.optJSONArray("done") ?: JSONArray()), replanCount = j.optInt("replans").coerceIn(0, 10))
+            userInstruction = j.optString("instruction"), completedActions = parseActions(j.optJSONArray("done") ?: JSONArray()), replanCount = j.optInt("replans").coerceIn(0, 10),
+            researchSources = (j.optJSONArray("sources") ?: JSONArray()).let { array ->
+                (0 until minOf(array.length(), 6)).mapNotNull { index -> array.optJSONObject(index)?.let { source ->
+                    val url = source.optString("url").take(1_000)
+                    val text = source.optString("text").take(3_000)
+                    if (url.startsWith("https://") || url.startsWith("http://")) BrowserAgentResearchSource(url, text) else null
+                } }
+            })
     }
     private fun actionsJson(list: List<BrowserAgentAction>) = JSONArray().apply { list.take(20).forEach { a ->
         put(JSONObject().put("id", a.id).put("type", a.type.name).put("description", a.description.take(240)).put("args", JSONObject(a.arguments)))

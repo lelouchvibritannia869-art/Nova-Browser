@@ -29,7 +29,8 @@ data class BrowserAgentContext(
     val engineIdentity: Any? = null,
     val documentGeneration: Long = 0L,
     val supportsStopLoading: Boolean = false,
-    val supportsDesktopMode: Boolean = false
+    val supportsDesktopMode: Boolean = false,
+    val isOneVpnEnabled: Boolean = false
 )
 class BrowserAgentCancellationSignal internal constructor(private val cancelled: AtomicBoolean) {
     fun isCancelled(): Boolean = cancelled.get()
@@ -52,7 +53,8 @@ data class BrowserAgentTask(
     val userInstruction: String = summary,
     val completedActions: List<BrowserAgentAction> = emptyList(),
     val replanCount: Int = 0,
-    val requiresResumeObservation: Boolean = false
+    val requiresResumeObservation: Boolean = false,
+    val researchSources: List<BrowserAgentResearchSource> = emptyList()
 ) {
     val currentAction: BrowserAgentAction? get() = steps.getOrNull(nextStepIndex)
 }

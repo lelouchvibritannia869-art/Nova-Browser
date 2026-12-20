@@ -224,7 +224,7 @@ class EngineBrowserAgentControlApi(
             else {
                 val isNewSearch = lastFindEngine !== target.engine ||
                     lastFindGeneration != context.documentGeneration || lastFindQuery != query
-                target.engine.findInPage(if (isNewSearch) query else null, forward, isNewSearch) { value ->
+                target.engine.findInPage(query, forward, isNewSearch) { value ->
                     if (isTargetCurrent(target, context)) {
                         result.set(value)
                         if (value != null) {
@@ -373,7 +373,7 @@ class EngineBrowserAgentControlApi(
                 return@post
             }
             if (!state.compareAndSet(DISPATCH_CLAIMED, DISPATCH_STARTED)) return@post
-            engine.extractPageText { value ->
+            engine.extractAgentPageContext { value ->
                 if (state.compareAndSet(DISPATCH_STARTED, DISPATCH_COMPLETED)) {
                     pageText.set(if (isTargetCurrent(target, context)) value?.let {
                         BrowserAgentSensitiveDataPolicy.redactPageText(it).take(MAX_PAGE_TEXT_LENGTH)

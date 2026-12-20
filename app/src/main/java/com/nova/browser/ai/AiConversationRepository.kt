@@ -12,16 +12,24 @@ data class AiMessage(val role: String, val content: String, val createdAt: Long 
 class AiConversationRepository(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("nova_ai_conversations", Context.MODE_PRIVATE)
     private val ephemeral = ConcurrentHashMap<String, MutableList<AiMessage>>()
+    private val liveAttachments = ConcurrentHashMap<String, List<AiAttachment>>()
 
     fun messages(tabId: String, persistent: Boolean): List<AiMessage> = synchronized(lock(tabId)) {
-        if (!persistent) return@synchronized ephemeral[tabId]?.toList().orEmpty()
-        val array = runCatching { JSONArray(prefs.getString(key(tabId), "[]")) }.getOrDefault(JSONArray())
-        (0 until array.length()).mapNotNull { index ->
-            array.optJSONObject(index)?.let { AiMessage(it.optString("role"), it.optString("content"), it.optLong("createdAt")) }
-        }.filter { it.role == "user" || it.role == "assistant" }.takeLast(MAX_MESSAGES)
+        val stored = if (!persistent) ephemeral[tabId]?.toList().orEmpty() else {
+            val array = runCatching { JSONArray(prefs.getString(key(tabId), "[]")) }.getOrDefault(JSONArray())
+            (0 until array.length()).mapNotNull { index ->
+                array.optJSONObject(index)?.let { AiMessage(it.optString("role"), it.optString("content"), it.optLong("createdAt")) }
+            }.filter { it.role == "user" || it.role == "assistant" }.takeLast(MAX_MESSAGES)
+        }
+        val attachments = liveAttachments[tabId].orEmpty()
+        val lastUser = stored.indexOfLast { it.role == "user" }
+        if (attachments.isEmpty() || lastUser < 0) stored else stored.mapIndexed { index, message ->
+            if (index == lastUser) message.copy(attachments = attachments) else message
+        }
     }
 
     fun append(tabId: String, message: AiMessage, persistent: Boolean) = synchronized(lock(tabId)) {
+        if (message.attachments.isNotEmpty()) liveAttachments[tabId] = message.attachments.take(8)
         if (!persistent) {
             val items = ephemeral.getOrPut(tabId) { mutableListOf() }
             items += message
@@ -37,6 +45,7 @@ class AiConversationRepository(context: Context) {
     fun clear(tabId: String, persistent: Boolean) {
         synchronized(lock(tabId)) {
             if (persistent) prefs.edit().remove(key(tabId)).apply() else ephemeral.remove(tabId)
+            liveAttachments.remove(tabId)
         }
     }
 

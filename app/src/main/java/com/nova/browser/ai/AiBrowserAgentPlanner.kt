@@ -24,6 +24,9 @@ class AiBrowserAgentPlanner(context: Context, private val providerProxy: () -> P
         require(untrustedPageContext == null || untrustedPageContext.length <= MAX_PAGE_CONTEXT_LENGTH) {
             "Page context must not exceed $MAX_PAGE_CONTEXT_LENGTH characters."
         }
+        require(untrustedPageContext == null || !context.isOneVpnEnabled) {
+            "AI page context is unavailable while 1VPN is active; page text will not bypass the selected browser route."
+        }
         val provider = settings.provider()
         val proxyCandidate = if (context.mode == TabMode.GUEST) runCatching(providerProxy).getOrNull() else null
         val torProxy = proxyCandidate?.takeIf { AiProviderRequestPolicy.isLocalTorSocksProxy(it) }

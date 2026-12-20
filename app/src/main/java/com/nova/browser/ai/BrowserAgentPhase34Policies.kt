@@ -100,7 +100,7 @@ internal object BrowserAgentResearchSynthesis {
 
     fun buildPrompt(userRequest: String, sources: List<BrowserAgentResearchSource>): String {
         require(userRequest.isNotBlank()) { "The original user request is required." }
-        val acceptedSources = sources.mapNotNull { source ->
+        val acceptedSources = sources.distinctBy { it.url }.mapNotNull { source ->
             val uri = runCatching { URI(source.url.trim()) }.getOrNull() ?: return@mapNotNull null
             if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrBlank() || uri.rawUserInfo != null) {
                 null
@@ -113,7 +113,7 @@ internal object BrowserAgentResearchSynthesis {
                 } == true
                 BrowserAgentResearchSource(if (sensitiveQuery) rawUrl.substringBefore('?') else rawUrl, source.text)
             }
-        }.distinctBy { it.url }.take(MAX_SOURCES)
+        }.take(MAX_SOURCES)
         require(acceptedSources.isNotEmpty()) { "At least one valid HTTP(S) source is required." }
         var remaining = MAX_TOTAL_SOURCE_CHARS
         val bounded = acceptedSources.mapIndexedNotNull { index, source ->

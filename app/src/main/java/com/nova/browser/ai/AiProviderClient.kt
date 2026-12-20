@@ -376,7 +376,7 @@ object AiProviderClient {
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 60_000
     private const val MAX_PAGE_CONTEXT = 16_000
-    private const val MAX_MESSAGE_CHARS = 8_000
+    private const val MAX_MESSAGE_CHARS = 20_000
     private const val MAX_RESPONSE_CHARS = 100_000
     private const val MAX_ATTACHMENT_CHARS = 6 * 1024 * 1024
     private const val MAX_TOTAL_ATTACHMENT_CHARS = 12L * 1024 * 1024
