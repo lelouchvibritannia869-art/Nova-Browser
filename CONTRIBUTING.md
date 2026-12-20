@@ -11,6 +11,17 @@ By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). 
 3. **Stay engine-neutral.** App logic talks to `BrowserEngine`, not to GeckoView, Qt WebEngine or WKWebView directly.
 4. **Tests ship with code.** Bug fixes need a regression test. New behavior needs unit tests.
 5. **Branding is Nova.** Use the Nova name only in code, docs and assets.
+6. **Respect package boundaries.** UI presents state, feature coordinators orchestrate use cases, repositories own persistence, and engine adapters own engine-specific behavior.
+
+## Architecture and source organization
+
+Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for runtime boundaries and [docs/MAINTAINABILITY.md](docs/MAINTAINABILITY.md) for the package map and incremental refactoring sequence.
+
+Do not move large groups of files or split classes mechanically. Extract one responsibility at a time, keep package names aligned with source folders, and preserve behavior with tests. The hotspot report is available with:
+
+```bash
+python tools/report_code_hotspots.py
+```
 
 ## Development setup
 
@@ -33,6 +44,8 @@ python tools/validate_repo.py
 3. Make focused commits. Keep unrelated changes in separate pull requests.
 4. Open a pull request using the template. Mark it as draft until CI passes.
 5. Address review feedback by pushing new commits. Maintainers squash on merge.
+
+For refactors, prefer one coherent PR at a time. Separate mechanical moves from behavior changes where practical, explain the new responsibility boundary, and do not merge until the affected tests and required checks pass.
 
 ## Commit messages
 
@@ -73,4 +86,4 @@ Add dependencies sparingly. Explain why in the pull request and note the license
 
 ## License
 
-By contributing you agree that your contributions are licensed under the [Mozilla Public License 2.0](LICENSE).
+By contributing you agree that your contributions are licensed under the Mozilla Public License 2.0 (`LICENSE`).
