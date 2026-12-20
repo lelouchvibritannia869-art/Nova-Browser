@@ -1,0 +1,12 @@
+package com.nova.browser.ai
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+class AiProviderMultimodalPayloadTest {
+ private val image = AiAttachment("image/jpeg", "YWJj", "image.jpg")
+ @Test fun openAiUsesDataUrl() { val p=AiProviderClient.buildPayload(AiProvider.CHATGPT,"gpt","system",listOf(AiMessage("user","Look",attachments=listOf(image)))); assertTrue(p.getJSONArray("messages").getJSONObject(1).getJSONArray("content").getJSONObject(1).getJSONObject("image_url").getString("url").startsWith("data:image/jpeg;base64,")) }
+ @Test fun claudeUsesBase64ImageBlock() { val p=AiProviderClient.buildPayload(AiProvider.CLAUDE,"claude","system",listOf(AiMessage("user","Look",attachments=listOf(image)))); assertEquals("base64",p.getJSONArray("messages").getJSONObject(0).getJSONArray("content").getJSONObject(1).getJSONObject("source").getString("type")) }
+ @Test fun geminiUsesInlineData() { val p=AiProviderClient.buildPayload(AiProvider.GEMINI,"gemini","system",listOf(AiMessage("user","Look",attachments=listOf(image)))); assertEquals("image/jpeg",p.getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(1).getJSONObject("inline_data").getString("mime_type")) }
+ @Test fun onlySupportedProvidersAcceptImages() { assertTrue(AiProviderClient.supportsImageInput(AiProvider.CHATGPT)); assertTrue(AiProviderClient.supportsImageInput(AiProvider.CLAUDE)); assertTrue(AiProviderClient.supportsImageInput(AiProvider.GEMINI)); assertFalse(AiProviderClient.supportsImageInput(AiProvider.PERPLEXITY)) }
+}

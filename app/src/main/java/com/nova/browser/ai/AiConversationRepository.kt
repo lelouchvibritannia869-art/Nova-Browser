@@ -5,7 +5,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
-data class AiMessage(val role: String, val content: String, val createdAt: Long = System.currentTimeMillis())
+data class AiAttachment(val mimeType: String, val base64Data: String, val displayName: String)
+data class AiMessage(val role: String, val content: String, val createdAt: Long = System.currentTimeMillis(), val attachments: List<AiAttachment> = emptyList())
 
 /** Normal-tab AI chats persist per tab. Private and Guest conversations stay memory-only. */
 class AiConversationRepository(context: Context) {

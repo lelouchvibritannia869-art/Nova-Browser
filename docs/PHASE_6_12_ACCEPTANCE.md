@@ -43,7 +43,7 @@ Last audited: 2026-12-06 against Reading List PR #108 at `580a564`, based on `ma
 
 ## Phase 12 — release quality
 
-- Android CI runs unit tests, selected instrumentation tests, ABI-split debug/release packaging and a 250 MiB per-APK size gate.
+- Android CI runs unit tests, selected instrumentation tests, ABI-split debug/release packaging and a 300 MiB per-APK size gate.
 - CodeQL and shared Rust/web/structure checks run on PRs; desktop/iOS CI runs separately.
 - BrowserStack launch/address-bar smoke is manually dispatched and requires `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY` repository secrets. It was not verified in this audit.
 - Signed Android release requires `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_PASSWORD`. Without them, release artifacts are unsigned.

@@ -71,6 +71,10 @@ class EngineBrowserAgentControlApi(
             BrowserAgentActionType.RELOAD ->
                 dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) { engine.reload(); succeeded("Reloaded the current page.") }
             BrowserAgentActionType.EXTRACT_PAGE_TEXT -> readPageText(target, context, cancellation)
+            BrowserAgentActionType.FIND_IN_PAGE -> findInPage(target, action, context, cancellation)
+            BrowserAgentActionType.CLEAR_FIND_IN_PAGE -> dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) {
+                engine.clearFindInPage(); succeeded("Cleared page search.")
+            }
             BrowserAgentActionType.CLICK,
             BrowserAgentActionType.TYPE_TEXT,
             BrowserAgentActionType.SCROLL,
@@ -181,6 +185,27 @@ class EngineBrowserAgentControlApi(
             mapOf("outcome" to "unknown")
         ) }
         return succeeded("The requested page finished loading.")
+    }
+
+    private fun findInPage(target: BrowserAgentBrowserTarget, action: BrowserAgentAction,
+        context: BrowserAgentContext, cancellation: BrowserAgentCancellationSignal): BrowserAgentActionResult {
+        val query = action.arguments["query"].orEmpty().trim()
+        if (query.isEmpty() || query.length > 200) return failed("Enter a page-search phrase of up to 200 characters.")
+        val forward = !action.arguments["direction"].equals("previous", ignoreCase = true)
+        val result = AtomicReference<com.nova.browser.engine.FindInPageResult?>(null)
+        val latch = CountDownLatch(1)
+        val posted = mainHandler.post {
+            if (cancellation.isCancelled() || !isTargetCurrent(target, context)) latch.countDown()
+            else target.engine.findInPage(query, forward, true) { value ->
+                if (isTargetCurrent(target, context)) result.set(value)
+                latch.countDown()
+            }
+        }
+        if (!posted) return failed("The engine could not start page search.")
+        if (!await(latch, cancellation, PAGE_SEARCH_TIMEOUT_MS) { }) return if (cancellation.isCancelled()) cancelled() else failed("Page search timed out.")
+        val found = result.get() ?: return failed("The active engine does not support page search for this document.")
+        return BrowserAgentActionResult(true, "Page search found ${found.totalMatches} match(es).", mapOf(
+            "activeMatch" to found.activeMatch.toString(), "totalMatches" to found.totalMatches.toString(), "query" to query))
     }
 
     private fun performPageAction(
@@ -440,6 +465,7 @@ class EngineBrowserAgentControlApi(
         const val NAVIGATION_TIMEOUT_MS = 30_000L
         const val PAGE_ACTION_TIMEOUT_MS = 8_000L
         const val PAGE_TEXT_TIMEOUT_MS = 8_000L
+        const val PAGE_SEARCH_TIMEOUT_MS = 5_000L
         const val MAIN_ACTION_TIMEOUT_MS = 5_000L
         const val MAX_PAGE_TEXT_LENGTH = 16_000
         const val DISPATCH_PENDING = 0

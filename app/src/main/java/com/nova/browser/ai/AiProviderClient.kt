@@ -43,6 +43,9 @@ object AiProviderClient {
             provider.endpoint + URLEncoder.encode(safeModel, "UTF-8") + ":generateContent"
         } else provider.endpoint
         val requestHistory = buildRequestHistory(history, pageContext)
+        require(requestHistory.none { it.attachments.isNotEmpty() } || supportsImageInput(provider)) {
+            "${provider.label} image input is not implemented in Nova. Choose ChatGPT, Claude or Gemini."
+        }
         val payload = buildPayload(provider, safeModel, system, requestHistory, maxOutputTokens)
         cancellation.throwIfCancelled()
         return if (proxy == null) completeDirect(address, provider, key, payload, cancellation)
@@ -272,6 +275,9 @@ object AiProviderClient {
         maxOutputTokens: Int = DEFAULT_MAX_OUTPUT_TOKENS
     ): JSONObject {
         require(maxOutputTokens in MIN_OUTPUT_TOKENS..MAX_OUTPUT_TOKENS) { "Invalid output token budget." }
+        require(history.all { it.attachments.size <= 8 && it.attachments.all { a -> a.mimeType in IMAGE_MIMES && a.base64Data.length <= MAX_ATTACHMENT_CHARS } }) {
+            "An AI image attachment is invalid or too large."
+        }
         return when (provider.protocol) {
             AiProvider.Protocol.ANTHROPIC -> anthropicPayload(model, system, history, maxOutputTokens)
             AiProvider.Protocol.GEMINI -> geminiPayload(system, history, maxOutputTokens)
@@ -282,25 +288,39 @@ object AiProviderClient {
     private fun openAiPayload(model: String, system: String, history: List<AiMessage>, maxOutputTokens: Int) = JSONObject()
         .put("model", model).put("temperature", 0.3).put("max_tokens", maxOutputTokens)
         .put("messages", JSONArray().put(JSONObject().put("role", "system").put("content", system)).apply {
-            history.takeLast(24).forEach { put(JSONObject().put("role", it.role).put("content", serializedContent(it))) }
+            history.takeLast(24).forEach { message ->
+                val content: Any = if (message.attachments.isEmpty()) serializedContent(message) else JSONArray().apply {
+                    put(JSONObject().put("type", "text").put("text", serializedContent(message)))
+                    message.attachments.take(8).forEach { a -> put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:${a.mimeType};base64,${a.base64Data}"))) }
+                }
+                put(JSONObject().put("role", message.role).put("content", content))
+            }
         })
 
     private fun anthropicPayload(model: String, system: String, history: List<AiMessage>, maxOutputTokens: Int) = JSONObject()
         .put("model", model).put("max_tokens", maxOutputTokens).put("system", system)
         .put("messages", JSONArray().apply {
-            history.takeLast(24).filter { it.role == "user" || it.role == "assistant" }
-                .forEach { put(JSONObject().put("role", it.role).put("content", serializedContent(it))) }
+            history.takeLast(24).filter { it.role == "user" || it.role == "assistant" }.forEach { message ->
+                val content: Any = if (message.attachments.isEmpty()) serializedContent(message) else JSONArray().apply {
+                    put(JSONObject().put("type", "text").put("text", serializedContent(message)))
+                    message.attachments.take(8).forEach { a -> put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", a.mimeType).put("data", a.base64Data))) }
+                }
+                put(JSONObject().put("role", message.role).put("content", content))
+            }
         })
 
     private fun geminiPayload(system: String, history: List<AiMessage>, maxOutputTokens: Int) = JSONObject()
         .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
         .put("generationConfig", JSONObject().put("temperature", 0.3).put("maxOutputTokens", maxOutputTokens))
         .put("contents", JSONArray().apply {
-            history.takeLast(24).filter { it.role == "user" || it.role == "assistant" }.forEach {
-                put(JSONObject().put("role", if (it.role == "assistant") "model" else "user")
-                    .put("parts", JSONArray().put(JSONObject().put("text", serializedContent(it)))))
+            history.takeLast(24).filter { it.role == "user" || it.role == "assistant" }.forEach { message ->
+                val parts = JSONArray().put(JSONObject().put("text", serializedContent(message)))
+                message.attachments.take(8).forEach { a -> parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", a.mimeType).put("data", a.base64Data))) }
+                put(JSONObject().put("role", if (message.role == "assistant") "model" else "user").put("parts", parts))
             }
         })
+
+    fun supportsImageInput(provider: AiProvider): Boolean = provider in setOf(AiProvider.CHATGPT, AiProvider.CLAUDE, AiProvider.GEMINI)
 
     internal fun buildRequestHistory(history: List<AiMessage>, pageContext: String?): List<AiMessage> =
         if (!pageContext.isNullOrBlank() && history.lastOrNull()?.role == "user") {
@@ -325,4 +345,6 @@ object AiProviderClient {
     private const val MAX_PAGE_CONTEXT = 16_000
     private const val MAX_MESSAGE_CHARS = 8_000
     private const val MAX_RESPONSE_CHARS = 100_000
+    private const val MAX_ATTACHMENT_CHARS = 6 * 1024 * 1024
+    private val IMAGE_MIMES = setOf("image/jpeg", "image/png", "image/webp")
 }

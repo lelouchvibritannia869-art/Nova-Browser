@@ -11,7 +11,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 class BrowserAgentTaskCoordinator(
     private val planner: BrowserAgentPlanner,
     private val controlApi: BrowserAgentControlApi,
-    private val permissionPolicy: BrowserAgentPermissionPolicy = BrowserAgentPermissionPolicy
+    private val permissionPolicy: BrowserAgentPermissionPolicy = BrowserAgentPermissionPolicy,
+    private val checkpointStore: BrowserAgentCheckpointStore? = null
 ) {
     private data class Entry(
         @Volatile var task: BrowserAgentTask,
@@ -55,15 +56,23 @@ class BrowserAgentTaskCoordinator(
         val task = BrowserAgentTask(
             summary = plan.clarification ?: plan.summary,
             steps = frozenSteps,
-            status = if (plan.clarification != null) BrowserAgentTaskStatus.NEEDS_CLARIFICATION
-            else BrowserAgentTaskStatus.READY
+            status = if (plan.clarification != null) BrowserAgentTaskStatus.NEEDS_CLARIFICATION else BrowserAgentTaskStatus.READY,
+            userInstruction = instruction
         )
         tasks[task.id] = Entry(task, planningContext.mode, planningContext.tabId!!, planningContext.engineIdentity!!, normalPermission)
+        if (task.status == BrowserAgentTaskStatus.READY) checkpointStore?.save(task, planningContext.tabId!!, planningContext.mode)
         return task
     }
 
     fun getTask(taskId: String): BrowserAgentTask? = tasks[taskId]?.let { entry ->
         synchronized(entry) { entry.task }
+    }
+
+    fun restoreCheckpoint(context: BrowserAgentContext): BrowserAgentTask? {
+        if (context.mode != TabMode.NORMAL || !context.isActiveTab || !context.isSameEngine || context.tabId.isNullOrBlank() || context.engineIdentity == null) return null
+        val task = checkpointStore?.load(context.tabId) ?: return null
+        tasks[task.id] = Entry(task, context.mode, context.tabId, context.engineIdentity, NormalBrowserAgentPermission.BALANCED)
+        return task
     }
 
     fun prepareNextStep(
@@ -98,7 +107,29 @@ class BrowserAgentTaskCoordinator(
                 entry.pendingApprovalDocumentGeneration = null
                 entry.task = entry.task.copy(status = BrowserAgentTaskStatus.READY)
             }
-            val task = entry.task
+            var task = entry.task
+            if (task.requiresResumeObservation) {
+                if (task.replanCount >= MAX_REPLANS) return failCheckpoint(entry, "Nova reached its safe resume limit. No saved action was run.")
+                val observed = runCatching { controlApi.execute(BrowserAgentAction(type = BrowserAgentActionType.EXTRACT_PAGE_TEXT,
+                    description = "Verify page before resuming"), context, BrowserAgentCancellationSignal(entry.cancellationFlag)) }
+                    .getOrNull()?.takeIf { it.succeeded }?.details?.get("untrustedPageText")
+                if (entry.cancellationFlag.get()) { entry.task = task.copy(status = BrowserAgentTaskStatus.CANCELLED); checkpointStore?.clear(); return gate(BrowserAgentGateStatus.CANCELLED, entry.task) }
+                if (observed.isNullOrBlank()) return failCheckpoint(entry, "Nova could not verify the current page. No saved action was resumed.")
+                val refreshed = runCatching { planner.replan(task.userInstruction, task.completedActions, context, observed, AiRequestCancellation()) }
+                    .getOrElse { return failCheckpoint(entry, "Nova could not safely replan: ${it.message ?: "Planning failed."}") }
+                if (refreshed.clarification != null) {
+                    entry.task = task.copy(status = BrowserAgentTaskStatus.NEEDS_CLARIFICATION, summary = refreshed.clarification, requiresResumeObservation = false)
+                    checkpointStore?.save(entry.task, entry.boundTabId, entry.boundMode)
+                    return gate(BrowserAgentGateStatus.NEEDS_CLARIFICATION, entry.task, message = refreshed.clarification)
+                }
+                val remaining = refreshed.steps.take((MAX_ACTIONS - task.completedActions.size).coerceAtLeast(0))
+                task = task.copy(steps = task.completedActions + remaining, nextStepIndex = task.completedActions.size,
+                    status = if (remaining.isEmpty()) BrowserAgentTaskStatus.COMPLETED else BrowserAgentTaskStatus.READY,
+                    requiresResumeObservation = false, replanCount = task.replanCount + 1)
+                entry.task = task
+                if (task.status == BrowserAgentTaskStatus.COMPLETED) { checkpointStore?.clear(); return gate(BrowserAgentGateStatus.COMPLETED, task) }
+                checkpointStore?.save(task, entry.boundTabId, entry.boundMode)
+            }
             when (task.status) {
                 BrowserAgentTaskStatus.NEEDS_CLARIFICATION ->
                     return gate(BrowserAgentGateStatus.NEEDS_CLARIFICATION, task, message = task.summary)
@@ -119,6 +150,7 @@ class BrowserAgentTaskCoordinator(
                     entry.pendingApprovalToken = token
                     entry.pendingApprovalDocumentGeneration = context.documentGeneration
                     entry.task = task.copy(status = BrowserAgentTaskStatus.AWAITING_CONFIRMATION)
+                    checkpointStore?.save(entry.task, entry.boundTabId, entry.boundMode)
                     return gate(BrowserAgentGateStatus.NEEDS_CONFIRMATION, entry.task, action, token)
                 }
                 BrowserAgentPermissionDecision.ALLOW -> return executeOne(entry, action, context)
@@ -209,6 +241,7 @@ class BrowserAgentTaskCoordinator(
             entry.pendingApprovalToken = null
             entry.pendingApprovalDocumentGeneration = null
             entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
+            checkpointStore?.clear()
             return gate(BrowserAgentGateStatus.CANCELLED, entry.task, entry.task.currentAction)
         }
     }
@@ -223,8 +256,15 @@ class BrowserAgentTaskCoordinator(
             entry.pendingApprovalDocumentGeneration = null
             if (entry.actionInProgress) return entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
             entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
+            checkpointStore?.clear()
             return entry.task
         }
+    }
+
+    private fun failCheckpoint(entry: Entry, message: String): BrowserAgentStepGate {
+        entry.task = entry.task.copy(status = BrowserAgentTaskStatus.FAILED, failureMessage = message)
+        checkpointStore?.save(entry.task, entry.boundTabId, entry.boundMode)
+        return gate(BrowserAgentGateStatus.FAILED, entry.task, message = message)
     }
 
     private fun matchesBoundTarget(entry: Entry, context: BrowserAgentContext): Boolean =
@@ -252,6 +292,10 @@ class BrowserAgentTaskCoordinator(
             entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
             return gate(BrowserAgentGateStatus.CANCELLED, entry.task, action)
         }
+        if (entry.boundMode == TabMode.NORMAL && checkpointStore != null) {
+            try { checkpointStore.save(entry.task, entry.boundTabId, entry.boundMode, dispatching = true) }
+            catch (_: Exception) { return failCheckpoint(entry, "Secure checkpoint failed; Nova did not dispatch this action.") }
+        }
         entry.actionInProgress = true
         try {
             val signal = BrowserAgentCancellationSignal(entry.cancellationFlag)
@@ -273,19 +317,42 @@ class BrowserAgentTaskCoordinator(
                 ) result.copy(details = result.details + ("retryAllowed" to "false")) else result
                 entry.lastActionResult = recordedResult
                 entry.task = entry.task.copy(status = BrowserAgentTaskStatus.FAILED, failureMessage = recordedResult.message)
+                checkpointStore?.save(entry.task, entry.boundTabId, entry.boundMode)
                 return gate(BrowserAgentGateStatus.FAILED, entry.task, action, result = recordedResult, message = recordedResult.message)
             }
             entry.lastActionResult = null
             entry.retryCount = 0
+            val completed = entry.task.completedActions + action
             val nextIndex = entry.task.nextStepIndex + 1
-            val nextStatus = if (nextIndex >= entry.task.steps.size) BrowserAgentTaskStatus.COMPLETED
-            else BrowserAgentTaskStatus.READY
-            entry.task = entry.task.copy(nextStepIndex = nextIndex, status = nextStatus)
-            return gate(
-                if (nextStatus == BrowserAgentTaskStatus.COMPLETED) BrowserAgentGateStatus.COMPLETED
-                else BrowserAgentGateStatus.ACTION_EXECUTED,
-                entry.task, action, result = result
-            )
+            var remaining = entry.task.steps.drop(nextIndex)
+            var replanned = false
+            fun failAfterSuccessfulAction(message: String): BrowserAgentStepGate {
+                entry.task = entry.task.copy(nextStepIndex = nextIndex, completedActions = completed)
+                return failCheckpoint(entry, message)
+            }
+            if (remaining.isNotEmpty() && action.type in REPLAN_AFTER) {
+                if (entry.task.replanCount >= MAX_REPLANS) return failAfterSuccessfulAction("Nova reached its safe replanning limit. Remaining stale actions were stopped.")
+                val observation = runCatching { controlApi.execute(BrowserAgentAction(type = BrowserAgentActionType.EXTRACT_PAGE_TEXT,
+                    description = "Observe latest page before replanning"), context, signal) }.getOrNull()
+                    ?.takeIf { it.succeeded }?.details?.get("untrustedPageText")
+                if (observation.isNullOrBlank()) return failAfterSuccessfulAction("Nova could not verify the page after the last action. Remaining actions were stopped.")
+                if (entry.cancellationFlag.get()) { entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED); checkpointStore?.clear(); return gate(BrowserAgentGateStatus.CANCELLED, entry.task, action, result = result) }
+                val fresh = runCatching { planner.replan(entry.task.userInstruction, completed, context, observation, AiRequestCancellation()) }
+                    .getOrElse { return failAfterSuccessfulAction("Nova could not safely replan from the latest page: ${it.message ?: "Planning failed."}") }
+                if (fresh.clarification != null) {
+                    entry.task = entry.task.copy(steps = completed + remaining, nextStepIndex = completed.size, completedActions = completed,
+                        status = BrowserAgentTaskStatus.NEEDS_CLARIFICATION, summary = fresh.clarification, replanCount = entry.task.replanCount + 1)
+                    checkpointStore?.save(entry.task, entry.boundTabId, entry.boundMode)
+                    return gate(BrowserAgentGateStatus.NEEDS_CLARIFICATION, entry.task, action, result = result, message = fresh.clarification)
+                }
+                remaining = fresh.steps.take((MAX_ACTIONS - completed.size).coerceAtLeast(0)); replanned = true
+            }
+            val nextStatus = if (remaining.isEmpty()) BrowserAgentTaskStatus.COMPLETED else BrowserAgentTaskStatus.READY
+            entry.task = entry.task.copy(steps = completed + remaining, nextStepIndex = completed.size, completedActions = completed,
+                status = nextStatus, replanCount = entry.task.replanCount + if (replanned) 1 else 0)
+            if (nextStatus == BrowserAgentTaskStatus.COMPLETED) checkpointStore?.clear() else checkpointStore?.save(entry.task, entry.boundTabId, entry.boundMode)
+            return gate(if (nextStatus == BrowserAgentTaskStatus.COMPLETED) BrowserAgentGateStatus.COMPLETED else BrowserAgentGateStatus.ACTION_EXECUTED,
+                entry.task, action, result = result, message = if (replanned) "Page changed; Nova replanned remaining actions from fresh content." else null)
         } finally {
             entry.actionInProgress = false
         }
@@ -300,5 +367,10 @@ class BrowserAgentTaskCoordinator(
     private companion object {
         const val MAX_INSTRUCTION_LENGTH = 4_000
         const val MAX_PAGE_CONTEXT_LENGTH = 12_000
+        const val MAX_ACTIONS = 20
+        const val MAX_REPLANS = 10
+        val REPLAN_AFTER = setOf(BrowserAgentActionType.NAVIGATE, BrowserAgentActionType.SEARCH_WEB, BrowserAgentActionType.CLICK,
+            BrowserAgentActionType.TYPE_TEXT, BrowserAgentActionType.SCROLL, BrowserAgentActionType.GO_BACK,
+            BrowserAgentActionType.GO_FORWARD, BrowserAgentActionType.RELOAD, BrowserAgentActionType.SUBMIT_FORM)
     }
 }

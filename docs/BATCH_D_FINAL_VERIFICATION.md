@@ -5,7 +5,7 @@ Batch D is the final verification layer for the Batch A/B/C feature stack and Ph
 ## Automated checks
 
 - Android JVM unit tests and selected emulator instrumentation tests.
-- ABI-split debug and release APK generation; each release APK must remain at or below 250 MiB.
+- ABI-split debug and release APK generation; each release APK must remain at or below 300 MiB.
 - Shared Rust/core tests, repository structure checks, web checks, CodeQL and CodeRabbit review.
 - Linux/Windows desktop CI and macOS/iOS Simulator CI (the iOS artifact is an unsigned simulator build, not an App Store IPA).
 - Phase 1–12 acceptance-document consistency check and a credential-readiness report that never prints secret values.

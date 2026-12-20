@@ -76,6 +76,7 @@ class BrowserAgentRuntime internal constructor(
         coordinator.retryFailedAction(taskId, currentContext())
 
     fun cancelTask(taskId: String): BrowserAgentTask? = coordinator.cancelTask(taskId)
+    fun restoreCheckpoint(): BrowserAgentTask? = coordinator.restoreCheckpoint(currentContext())
 
     private companion object { const val MAX_PAGE_CONTEXT_LENGTH = 12_000 }
 }
@@ -109,7 +110,8 @@ object BrowserAgentRuntimeFactory {
             downloadFile = downloadFile,
             appControl = appControl
         )
-        val coordinator = BrowserAgentTaskCoordinator(AiBrowserAgentPlanner(context, providerProxy), controlApi)
+        val checkpoints = if (mode == TabMode.NORMAL) BrowserAgentCheckpointStore(context.applicationContext) else null
+        val coordinator = BrowserAgentTaskCoordinator(AiBrowserAgentPlanner(context, providerProxy), controlApi, checkpointStore = checkpoints)
         return BrowserAgentRuntime(tabId, mode, engine, isCurrentTarget, coordinator)
     }
 }

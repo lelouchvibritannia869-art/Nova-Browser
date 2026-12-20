@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 enum class BrowserAgentActionType(val requiresConfirmationInNormalMode: Boolean) {
     NAVIGATE(false), OPEN_TAB(false), CLOSE_TAB(true), SELECT_TAB(false), CLICK(true),
     TYPE_TEXT(true), SCROLL(false), GO_BACK(false), GO_FORWARD(false), RELOAD(false),
-    EXTRACT_PAGE_TEXT(false), SEARCH_WEB(false), SET_BROWSER_SETTING(true), ADD_BOOKMARK(false),
+    EXTRACT_PAGE_TEXT(false), FIND_IN_PAGE(false), CLEAR_FIND_IN_PAGE(false), SEARCH_WEB(false), SET_BROWSER_SETTING(true), ADD_BOOKMARK(false),
     DOWNLOAD_FILE(true), SUBMIT_FORM(true)
 }
 enum class BrowserAgentTaskStatus { READY, NEEDS_CLARIFICATION, AWAITING_CONFIRMATION, COMPLETED, CANCELLED, FAILED }
@@ -45,7 +45,11 @@ data class BrowserAgentTask(
     val steps: List<BrowserAgentAction>,
     val status: BrowserAgentTaskStatus,
     val nextStepIndex: Int = 0,
-    val failureMessage: String? = null
+    val failureMessage: String? = null,
+    val userInstruction: String = summary,
+    val completedActions: List<BrowserAgentAction> = emptyList(),
+    val replanCount: Int = 0,
+    val requiresResumeObservation: Boolean = false
 ) {
     val currentAction: BrowserAgentAction? get() = steps.getOrNull(nextStepIndex)
 }

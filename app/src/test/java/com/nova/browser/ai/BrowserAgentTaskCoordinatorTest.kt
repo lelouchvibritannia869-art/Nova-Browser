@@ -50,6 +50,59 @@ class BrowserAgentTaskCoordinatorTest {
         }
     }
 
+    @Test fun replansRemainingStepsFromFreshPageObservation() {
+        val original = BrowserAgentPlan("Navigate then click", listOf(
+            BrowserAgentAction(type = BrowserAgentActionType.NAVIGATE, description = "Open", arguments = mapOf("url" to "https://example.com")),
+            BrowserAgentAction(type = BrowserAgentActionType.CLICK, description = "Old target", arguments = mapOf("targetText" to "Old"))))
+        var observation = ""
+        val planner = object : BrowserAgentPlanner {
+            override fun plan(userInstruction: String, context: BrowserAgentContext) = original
+            override fun replan(originalInstruction: String, completedActions: List<BrowserAgentAction>, context: BrowserAgentContext,
+                latestPageObservation: String, cancellation: AiRequestCancellation): BrowserAgentPlan {
+                observation = latestPageObservation
+                assertEquals(1, completedActions.size)
+                return BrowserAgentPlan("Fresh plan", listOf(BrowserAgentAction(type = BrowserAgentActionType.SCROLL, description = "Scroll")))
+            }
+        }
+        val api = object : BrowserAgentControlApi {
+            override fun execute(action: BrowserAgentAction, context: BrowserAgentContext, cancellation: BrowserAgentCancellationSignal) =
+                if (action.type == BrowserAgentActionType.EXTRACT_PAGE_TEXT) BrowserAgentActionResult(true, "Observed", mapOf("untrustedPageText" to "Latest page state"))
+                else BrowserAgentActionResult(true, "Done")
+        }
+        val coordinator = BrowserAgentTaskCoordinator(planner, api)
+        val task = coordinator.startUserTask("Open and interact", context(TabMode.NORMAL))
+        assertEquals(BrowserAgentGateStatus.ACTION_EXECUTED, coordinator.prepareNextStep(task.id, context(TabMode.NORMAL)).status)
+        assertEquals("Latest page state", observation)
+        assertEquals(BrowserAgentActionType.SCROLL, coordinator.getTask(task.id)?.currentAction?.type)
+        assertEquals(1, coordinator.getTask(task.id)?.replanCount)
+    }
+
+    @Test fun replansRemainingStepsFromFreshPageObservation() {
+        val original = BrowserAgentPlan("Navigate then click", listOf(
+            BrowserAgentAction(type = BrowserAgentActionType.NAVIGATE, description = "Open", arguments = mapOf("url" to "https://example.com")),
+            BrowserAgentAction(type = BrowserAgentActionType.CLICK, description = "Old target", arguments = mapOf("targetText" to "Old"))))
+        var observation = ""
+        val planner = object : BrowserAgentPlanner {
+            override fun plan(userInstruction: String, context: BrowserAgentContext) = original
+            override fun replan(originalInstruction: String, completedActions: List<BrowserAgentAction>, context: BrowserAgentContext,
+                latestPageObservation: String, cancellation: AiRequestCancellation): BrowserAgentPlan {
+                observation = latestPageObservation; assertEquals(1, completedActions.size)
+                return BrowserAgentPlan("Fresh plan", listOf(BrowserAgentAction(type = BrowserAgentActionType.SCROLL, description = "Scroll")))
+            }
+        }
+        val api = object : BrowserAgentControlApi {
+            override fun execute(action: BrowserAgentAction, context: BrowserAgentContext, cancellation: BrowserAgentCancellationSignal) =
+                if (action.type == BrowserAgentActionType.EXTRACT_PAGE_TEXT) BrowserAgentActionResult(true, "Observed", mapOf("untrustedPageText" to "Latest page state"))
+                else BrowserAgentActionResult(true, "Done")
+        }
+        val coordinator = BrowserAgentTaskCoordinator(planner, api)
+        val task = coordinator.startUserTask("Open and interact", context(TabMode.NORMAL))
+        assertEquals(BrowserAgentGateStatus.ACTION_EXECUTED, coordinator.prepareNextStep(task.id, context(TabMode.NORMAL)).status)
+        assertEquals("Latest page state", observation)
+        assertEquals(BrowserAgentActionType.SCROLL, coordinator.getTask(task.id)?.currentAction?.type)
+        assertEquals(1, coordinator.getTask(task.id)?.replanCount)
+    }
+
     @Test fun approvalTokenCannotBeReused() {
         val api = RecordingControlApi()
         val coordinator = coordinator(api, oneStepPlan())
