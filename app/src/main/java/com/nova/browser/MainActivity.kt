@@ -176,6 +176,7 @@ class MainActivity : ComponentActivity() {
     private val pageGenerations = mutableMapOf<String, Long>()
     private var findDialogPageInvalidation: (() -> Unit)? = null
     private val activeAiRequests = java.util.concurrent.ConcurrentHashMap<String, AiRequestCancellation>()
+    private val activeBrowserAgentCancellations = java.util.concurrent.ConcurrentHashMap<String, () -> Unit>()
     private val aiTemporaryChatTabs = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private lateinit var browserContainer: FrameLayout
     private lateinit var browserChrome: LinearLayout
@@ -804,6 +805,7 @@ class MainActivity : ComponentActivity() {
         activeAiRequests[id]?.cancel()
         AiConversationGenerationRegistry.inFlightTabs.remove(id)
         if (pendingPageSummaryRequest?.tabId == id) pendingPageSummaryRequest = null
+        activeBrowserAgentCancellations.remove(id)?.invoke()
         if (closingMode != TabMode.NORMAL) aiConversations.clear(id, false)
         else runCatching { com.nova.browser.ai.BrowserAgentCheckpointStore(this).clear(id) }
         val next = tabManager.close(id)
@@ -1798,6 +1800,7 @@ class MainActivity : ComponentActivity() {
             activeAgentTaskId = null
             activeAgentCancelled = cancelled
             activeAgentPlanningCancellation = planningCancellation
+            activeBrowserAgentCancellations[tab.id] = { cancelActiveBrowserAgent() }
             cancelButton.isEnabled = true
             cancelButton.visibility = View.VISIBLE
             status.text = "Nova · Planning browser actions…"
@@ -1827,6 +1830,7 @@ class MainActivity : ComponentActivity() {
                     activeAgentTaskId = null
                     activeAgentCancelled = null
                     activeAgentPlanningCancellation = null
+                    activeBrowserAgentCancellations.remove(tab.id)
                 }
                 cancelButton.isEnabled = false
                 cancelButton.visibility = View.GONE
