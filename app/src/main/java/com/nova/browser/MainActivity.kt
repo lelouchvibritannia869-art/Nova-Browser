@@ -11,6 +11,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.pdf.PdfRenderer
+import android.speech.RecognizerIntent
+import android.util.Base64
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -77,6 +83,10 @@ import com.nova.browser.ai.AiProviderClient
 import com.nova.browser.ai.AiRequestCancellation
 import com.nova.browser.ai.AiProviderSettings
 import com.nova.browser.ai.AiImageGenerator
+import com.nova.browser.ai.AiAttachment
+import com.nova.browser.ai.AiPersistentMemoryRepository
+import com.nova.browser.ai.AiProviderModelDiscovery
+import com.nova.browser.ai.BrowserAgentTaskStatus
 import com.nova.browser.ai.BrowserAgentRequestIntent
 import com.nova.browser.ai.BrowserAgentRuntime
 import com.nova.browser.ai.BrowserAgentRuntimeFactory
@@ -107,6 +117,7 @@ import org.mozilla.geckoview.WebResponse
 import java.net.URI
 import java.net.URLEncoder
 import java.io.File
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -176,6 +187,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var tabButton: Button
     private lateinit var providerButton: Button
     private lateinit var filePicker: ActivityResultLauncher<Array<String>>
+    private lateinit var aiAttachmentPicker: ActivityResultLauncher<Array<String>>
+    private lateinit var aiVoiceLauncher: ActivityResultLauncher<Intent>
+    private val pendingAiAttachments = mutableListOf<AiAttachment>()
+    private var activeAiComposerInput: EditText? = null
+    private var activeAiAttachmentStatus: TextView? = null
     private lateinit var folderPicker: ActivityResultLauncher<Uri?>
     private var pendingFilePrompt: FilePrompt? = null
     private var pendingFileResult: GeckoResult<PromptResponse>? = null
@@ -198,6 +214,21 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         currentAddressSuggestions = emptyList()
         filePicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { completeFilePrompt(it) }
+        aiAttachmentPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            aiExecutor.execute {
+                val items = prepareAiAttachments(uris)
+                runOnUiThread {
+                    var used = pendingAiAttachments.sumOf { it.base64Data.length }
+                    items.forEach { item -> if (pendingAiAttachments.size < 8 && used + item.base64Data.length <= 12 * 1024 * 1024) { pendingAiAttachments += item; used += item.base64Data.length } }
+                    activeAiAttachmentStatus?.text = if (pendingAiAttachments.isEmpty()) "No attachments" else "${pendingAiAttachments.size} attachment(s) ready"
+                }
+            }
+        }
+        aiVoiceLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == android.app.Activity.RESULT_OK) result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { spoken ->
+                activeAiComposerInput?.let { input -> input.setText(listOf(input.text.toString().trim(), spoken).filter { it.isNotBlank() }.joinToString(" ")); input.setSelection(input.text.length) }
+            }
+        }
         folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { completeFolderPrompt(it) }
         vaultAuthLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == android.app.Activity.RESULT_OK) showPasswordVaultContents()
@@ -1225,9 +1256,45 @@ class MainActivity : ComponentActivity() {
             .setNegativeButton("Close", null).show()
     }
 
+    private fun prepareAiAttachments(uris: List<Uri>): List<AiAttachment> {
+        val output = mutableListOf<AiAttachment>()
+        uris.take(8).forEach { uri -> runCatching {
+            val name = uri.lastPathSegment?.substringAfterLast('/')?.take(80)?.ifBlank { null } ?: "Attachment"
+            val mime = contentResolver.getType(uri).orEmpty()
+            if (mime == "application/pdf") {
+                val fd = contentResolver.openFileDescriptor(uri, "r") ?: error("Could not open PDF.")
+                require(fd.statSize < 0 || fd.statSize <= 20L * 1024 * 1024) { "PDF exceeds 20 MB." }
+                fd.use { descriptor -> PdfRenderer(descriptor).use { pdf ->
+                    for (index in 0 until minOf(pdf.pageCount, 8 - output.size)) pdf.openPage(index).use { page ->
+                        val scale = minOf(1.5f, 1400f / maxOf(page.width, page.height).toFloat())
+                        val bitmap = Bitmap.createBitmap((page.width * scale).toInt().coerceAtLeast(1), (page.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY); output += encodeAiBitmap(bitmap, "$name · page ${index + 1}")
+                    }
+                } }
+            } else if (mime.startsWith("image/")) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Unsupported image." }
+                val sample = maxOf(1, maxOf(bounds.outWidth, bounds.outHeight) / 1800)
+                val bitmap = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) } ?: error("Could not read image.")
+                output += encodeAiBitmap(bitmap, name)
+            }
+        }.onFailure { error -> runOnUiThread { Toast.makeText(this, error.message ?: "Attachment failed", Toast.LENGTH_LONG).show() } } }
+        return output.take(8)
+    }
+    private fun encodeAiBitmap(source: Bitmap, name: String): AiAttachment {
+        val factor = minOf(1f, 1400f / maxOf(source.width, source.height).toFloat())
+        val bitmap = if (factor < 1f) Bitmap.createScaledBitmap(source, (source.width * factor).toInt().coerceAtLeast(1), (source.height * factor).toInt().coerceAtLeast(1), true) else source
+        val bytes = ByteArrayOutputStream().use { stream -> check(bitmap.compress(Bitmap.CompressFormat.JPEG, 78, stream)); stream.toByteArray() }
+        require(bytes.size <= 4 * 1024 * 1024) { "Compressed attachment exceeds 4 MB." }
+        bitmap.recycle(); if (bitmap !== source) source.recycle()
+        return AiAttachment("image/jpeg", Base64.encodeToString(bytes, Base64.NO_WRAP), name.take(100))
+    }
+
     private fun showAiAssistant() {
         val tab = tabManager.active() ?: return
         val conversations = aiConversations
+        val memoryRepository = AiPersistentMemoryRepository(this)
         val providerSettings = AiProviderSettings(this)
         val credentials = AiCredentialStore(this)
         val providers = AiProvider.values().toList()
@@ -1479,6 +1546,25 @@ class MainActivity : ComponentActivity() {
                 }.show()
         }
         fun currentProvider(): AiProvider = providers.getOrElse(providerSpinner.selectedItemPosition) { selectedProvider }
+        fun discoverProviderModels() {
+            if (tab.mode == TabMode.GUEST) { Toast.makeText(this, "Model discovery is blocked in Guest until provider requests use its verified Tor route.", Toast.LENGTH_LONG).show(); return }
+            val provider = currentProvider(); val key = credentials.getKey(provider)
+            if (key == null) { showAiKeyPrompt(provider); return }
+            usageStatusView?.text = "Discovering ${provider.label} models…"; usageStatusView?.visibility = View.VISIBLE
+            aiExecutor.execute {
+                val result = runCatching { AiProviderModelDiscovery.discover(provider, key) }
+                runOnUiThread {
+                    if (!dialog.isShowing) return@runOnUiThread
+                    result.onSuccess { models ->
+                        usageStatusView?.visibility = View.GONE
+                        AlertDialog.Builder(this@MainActivity).setTitle("${provider.label} models").setItems(models.toTypedArray()) { _, index ->
+                            val model = models[index]; providerSettings.save(provider, model); selectedProvider = provider
+                            providerSpinner.setSelection(providers.indexOf(provider).coerceAtLeast(0)); modelInput.setText(model); autoModel = false
+                        }.setNegativeButton("Close", null).show()
+                    }.onFailure { usageStatusView?.text = it.message ?: "Model discovery failed."; usageStatusView?.visibility = View.VISIBLE }
+                }
+            }
+        }
 
         fun runBrowserAgentPrompt(cleanPrompt: String) {
             // A new agent exchange supersedes any failed ordinary-chat turn. Keeping
@@ -1890,34 +1976,35 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            try {
-                aiExecutor.execute {
-                    try {
-                        if (cancelled.get() || planningCancellation.isCancelled) {
-                            runOnUiThread { finishAgent("Browser task cancelled during planning. No browser action was dispatched.") }
-                            return@execute
+            fun startFreshTask() { aiExecutor.execute {
+                try {
+                    if (cancelled.get() || planningCancellation.isCancelled) { runOnUiThread { finishAgent("Browser task cancelled during planning.") }; return@execute }
+                    val task = runtime.startUserTask(instruction, cancellation = planningCancellation)
+                    taskId.set(task.id); activeAgentTaskId = task.id
+                    if (cancelled.get()) { runtime.cancelTask(task.id); runOnUiThread { finishAgent("Browser task cancelled before the first action.") } }
+                    else { val first = runtime.prepareNextStep(task.id, NormalBrowserAgentPermission.BALANCED); runOnUiThread { showAgentGate(first) } }
+                } catch (error: Exception) { runOnUiThread { finishAgent("Could not plan browser task: ${error.message ?: "Planning failed."}") } }
+            } }
+            try { aiExecutor.execute {
+                try {
+                    if (cancelled.get() || planningCancellation.isCancelled) { runOnUiThread { finishAgent("Browser task cancelled during planning.") }; return@execute }
+                    val restored = runtime.restoreCheckpoint()
+                    if (restored == null) { startFreshTask(); return@execute }
+                    runOnUiThread {
+                        val uncertain = restored.status == BrowserAgentTaskStatus.FAILED
+                        val message = if (uncertain) "The previous action may have taken effect. Nova will not replay it. Check the page before starting again.\n\n${restored.failureMessage.orEmpty()}"
+                            else "Nova found a saved task: ${restored.summary}\nCompleted ${restored.completedActions.size} action(s). Nova will re-observe the page and rebuild the remaining plan before continuing."
+                        val builder = AlertDialog.Builder(this@MainActivity).setTitle(if (uncertain) "Saved task needs a fresh start" else "Resume saved task?").setMessage(message)
+                        if (!uncertain) builder.setPositiveButton("Resume") { _, _ ->
+                            if (cancelled.get()) { finishAgent("Task cancelled before resume."); return@setPositiveButton }
+                            taskId.set(restored.id); activeAgentTaskId = restored.id
+                            aiExecutor.execute { val gate = runtime.prepareNextStep(restored.id, NormalBrowserAgentPermission.BALANCED); runOnUiThread { showAgentGate(gate) } }
                         }
-                        val task = runtime.startUserTask(instruction, cancellation = planningCancellation)
-                        taskId.set(task.id)
-                        activeAgentTaskId = task.id
-                        if (cancelled.get()) {
-                            runtime.cancelTask(task.id)
-                            runOnUiThread { finishAgent("Browser task cancelled before the first browser action was dispatched.") }
-                        } else {
-                            val first = runtime.prepareNextStep(task.id, NormalBrowserAgentPermission.BALANCED)
-                            runOnUiThread { showAgentGate(first) }
-                        }
-                    } catch (error: Exception) {
-                        runOnUiThread {
-                            if (cancelled.get() || planningCancellation.isCancelled) {
-                                finishAgent("Browser task cancelled during planning. No browser action was dispatched.")
-                            } else finishAgent("Could not plan the browser task: ${error.message ?: "AI planning failed."}")
-                        }
+                        builder.setNegativeButton("Start new task") { _, _ -> runtime.cancelTask(restored.id); startFreshTask() }
+                            .setOnCancelListener { finishAgent("Saved task remains available for later.") }.show()
                     }
-                }
-            } catch (error: Exception) {
-                finishAgent("Could not start the browser task: ${error.message ?: "Unknown error."}")
-            }
+                } catch (error: Exception) { runOnUiThread { finishAgent("Could not restore saved task: ${error.message ?: "Unknown error."}") } }
+            } } catch (error: Exception) { finishAgent("Could not start browser task: ${error.message ?: "Unknown error."}") }
         }
 
         fun actionButton(title: String, click: () -> Unit): Button = Button(this).apply {
@@ -1940,7 +2027,8 @@ class MainActivity : ComponentActivity() {
             appendUserMessage: Boolean = true,
             providerOverride: AiProvider? = null,
             modelOverride: String? = null,
-            historyOverride: List<AiMessage>? = null
+            historyOverride: List<AiMessage>? = null,
+            attachments: List<AiAttachment> = emptyList()
         ) {
             if (!alreadyReserved && !AiConversationGenerationRegistry.inFlightTabs.add(tab.id)) {
                 Toast.makeText(this, "Wait for the current Nova AI request to finish", Toast.LENGTH_SHORT).show()
@@ -1951,7 +2039,11 @@ class MainActivity : ComponentActivity() {
                 if (pendingPageSummaryRequest === pageRequest) pendingPageSummaryRequest = null
                 return
             }
-            val cleanPrompt = prompt.trim().take(8_000)
+            if (attachments.isNotEmpty() && !AiProviderClient.supportsImageInput(providerOverride ?: currentProvider())) {
+                Toast.makeText(this, "Choose ChatGPT, Claude or Gemini for image/PDF input.", Toast.LENGTH_LONG).show()
+                AiConversationGenerationRegistry.inFlightTabs.remove(tab.id); return
+            }
+            val cleanPrompt = prompt.trim().take(8_000).ifBlank { if (attachments.isNotEmpty()) "Please analyze the attached image or document." else "" }
             if (cleanPrompt.isBlank()) {
                 AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
                 return
@@ -1985,7 +2077,11 @@ class MainActivity : ComponentActivity() {
             activeAiRequests.put(tab.id, cancellation)?.cancel()
             cancelButton.isEnabled = true
             cancelButton.visibility = View.VISIBLE
-            val historySnapshot = historyOverride ?: conversations.messages(tab.id, persistentHistory)
+            val baseHistory = historyOverride ?: conversations.messages(tab.id, persistentHistory)
+            val historySnapshot = if (attachments.isNotEmpty() && baseHistory.lastOrNull()?.role == "user")
+                baseHistory.dropLast(1) + baseHistory.last().copy(attachments = attachments.take(8)) else baseHistory
+            val memoryContext = if (tab.mode == TabMode.NORMAL && !incognito && persistentHistory) memoryRepository.memoryForPrompt() else null
+            val requestContext = listOfNotNull(pageContext, memoryContext).joinToString("\n\n").ifBlank { null }
             renderConversation()
             messageInput.text.clear()
             try {
@@ -1995,7 +2091,7 @@ class MainActivity : ComponentActivity() {
                             if (pageRequest != null && pendingPageSummaryRequest !== pageRequest) {
                                 throw IllegalStateException("The page or tab changed before Nova sent the summary. Please try again.")
                             }
-                            AiProviderClient.completeDetailed(provider, model, apiKey, historySnapshot, pageContext, cancellation)
+                            AiProviderClient.completeDetailed(provider, model, apiKey, historySnapshot, requestContext, cancellation)
                         }
                     } finally {
                         apiKey.fill('\u0000')
@@ -2153,7 +2249,20 @@ class MainActivity : ComponentActivity() {
         settingsPanel.addView(historyList!!)
         addDivider(settingsPanel)
         settingsPanel.addView(label("AVAILABLE FEATURES", 11f, colors()[4], true))
-        settingsPanel.addView(label("AI chat, page summarization, browser-agent actions and provider-specific image generation are available where supported. Tool integrations, voice, file/image attachments and long-term AI memory are not exposed as working controls yet.", 12f, colors()[4]))
+        settingsPanel.addView(label("AI chat, page summaries, browser tasks, image/PDF input, voice transcription and live model discovery are available. Saved memory is encrypted and opt-in.", 12f, colors()[4]))
+        settingsPanel.addView(chip("Discover provider models") { discoverProviderModels() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)))
+        addDivider(settingsPanel)
+        settingsPanel.addView(label("PERSISTENT AI MEMORY", 11f, colors()[4], true))
+        addSettingRow("Enable saved memory", "Only notes you explicitly save are retained. Used in Normal, non-temporary chats only.", memoryRepository.isEnabled()) { memoryRepository.setEnabled(it) }
+        settingsPanel.addView(chip("Edit saved memory") {
+            val editor = EditText(this).apply { minLines = 3; maxLines = 7; hint = "Write a note Nova may remember"; setText(memoryRepository.savedMemory().orEmpty()) }
+            AlertDialog.Builder(this).setTitle("Saved AI memory").setMessage("Encrypted on this device. Never inferred automatically from chat history.").setView(editor)
+                .setPositiveButton("Save") { _, _ -> runCatching { memoryRepository.saveUserAuthoredMemory(editor.text.toString()) }.onFailure { Toast.makeText(this, it.message ?: "Could not save", Toast.LENGTH_LONG).show() } }
+                .setNegativeButton("Cancel", null).show()
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)))
+        settingsPanel.addView(chip("Delete saved memory") {
+            AlertDialog.Builder(this).setMessage("Delete the encrypted saved note from this device?").setPositiveButton("Delete") { _, _ -> memoryRepository.clear() }.setNegativeButton("Cancel", null).show()
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)))
         addDivider(settingsPanel)
         settingsPanel.addView(label("PREFERENCES", 11f, colors()[4], true))
         addSettingRow("Temporary chat", "Not saved to chat history", incognito) { value ->
@@ -2195,34 +2304,62 @@ class MainActivity : ComponentActivity() {
         composerCard.addView(messageInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val composerControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         lateinit var plusButton: TextView
-        plusButton = chip("＋") { showAiKeyManager() }
+        plusButton = chip("＋") {
+            AlertDialog.Builder(this).setTitle("Add to Nova AI").setItems(arrayOf("Attach image or PDF", "Capture page screenshot", "Voice input", "Manage API keys")) { _, choice ->
+                when (choice) {
+                    0 -> aiAttachmentPicker.launch(arrayOf("image/*", "application/pdf"))
+                    1 -> runCatching {
+                        val view = browser.view; require(view.width > 0 && view.height > 0)
+                        val factor = minOf(1f, 1400f / maxOf(view.width, view.height).toFloat())
+                        val bitmap = Bitmap.createBitmap((view.width * factor).toInt().coerceAtLeast(1), (view.height * factor).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                        Canvas(bitmap).apply { scale(factor, factor); view.draw(this) }; encodeAiBitmap(bitmap, "Current page screenshot")
+                    }.onSuccess { item -> if (pendingAiAttachments.size < 8) pendingAiAttachments += item; activeAiAttachmentStatus?.text = "${pendingAiAttachments.size} attachment(s) ready" }
+                        .onFailure { Toast.makeText(this, it.message ?: "Screenshot failed", Toast.LENGTH_LONG).show() }
+                    2 -> runCatching { aiVoiceLauncher.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM); putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Nova")
+                    }) }.onFailure { Toast.makeText(this, "Speech input is unavailable", Toast.LENGTH_LONG).show() }
+                    3 -> showAiKeyManager()
+                }
+            }.show()
+        }
         composerControls.addView(plusButton, LinearLayout.LayoutParams(dp(38), dp(38)))
         modelButton = chip(if (autoModel) "Auto" else selectedProvider.label) { showProviderPicker() }
         composerControls.addView(modelButton!!, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)).apply { leftMargin = dp(6) })
         composerControls.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        val attachmentStatus = label("No attachments", 10f, colors()[4])
+        activeAiComposerInput = messageInput; activeAiAttachmentStatus = attachmentStatus
+        fun submitComposer() {
+            val attachments = pendingAiAttachments.toList()
+            val wasBusy = AiConversationGenerationRegistry.inFlightTabs.contains(tab.id)
+            runPrompt(messageInput.text.toString(), attachments = attachments)
+            if (!wasBusy && AiConversationGenerationRegistry.inFlightTabs.contains(tab.id)) { pendingAiAttachments.clear(); attachmentStatus.text = "No attachments" }
+        }
         val sendButton = TextView(this).apply {
             text = "↑"
             textSize = 25f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             background = rounded(Color.rgb(109, 75, 195), 24)
-            setOnClickListener { runPrompt(messageInput.text.toString()) }
+            setOnClickListener { submitComposer() }
         }
         composerControls.addView(sendButton, LinearLayout.LayoutParams(dp(42), dp(42)))
         composerCard.addView(composerControls)
         composer.addView(composerCard)
+        composer.addView(attachmentStatus)
         composer.addView(label("AI can make mistakes. Check important information.", 10f, colors()[4]).apply { gravity = Gravity.CENTER; setPadding(0, dp(5), 0, 0) })
         root.addView(composer)
 
+        var lastCatalogProvider = selectedProvider
         providerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 val provider = providers.getOrElse(position) { AiProvider.PERPLEXITY }
                 modelInput.setText(providerSettings.model(provider))
+                if (provider != lastCatalogProvider) { lastCatalogProvider = provider; credentials.getKey(provider)?.let { it.fill('\u0000'); discoverProviderModels() } }
             }
         }
         messageInput.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEND) { runPrompt(messageInput.text.toString()); true } else false
+            if (actionId == EditorInfo.IME_ACTION_SEND) { submitComposer(); true } else false
         }
         cancelButton.setOnClickListener {
             if (activeAgentRuntime != null) {
@@ -2299,6 +2436,7 @@ class MainActivity : ComponentActivity() {
             if (activeAiRequests[tab.id] != null) AiConversationGenerationRegistry.invalidate(tab.id)
             activeAiRequests[tab.id]?.cancel()
             if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
+            pendingAiAttachments.clear(); activeAiComposerInput = null; activeAiAttachmentStatus = null
         }
         dialog.show()
         dialog.window?.apply {
