@@ -18,5 +18,3 @@ The existing browser action surface covers HTTP(S) navigation and search, back/f
 ## Still not complete
 
 Dynamic re-planning after every observation, durable resumable checkpoints, long-term user memory, multimodal screenshot/PDF/voice understanding, automatic model discovery, generalized multi-source search, and additional engine-native controls remain unimplemented. Physical-device acceptance and live provider compatibility are also still required. This PR does not claim full human-equivalent browser control.
-
-Temporary line used to verify automatic Copilot code review on push.
