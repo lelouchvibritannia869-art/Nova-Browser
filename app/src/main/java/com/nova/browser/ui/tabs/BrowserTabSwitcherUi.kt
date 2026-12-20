@@ -18,13 +18,14 @@ import android.widget.TextView
 import androidx.appcompat.widget.PopupMenu
 import com.nova.browser.engine.BrowserTab
 import com.nova.browser.engine.BrowserTabManager
+import com.nova.browser.ui.CurrentValueProvider
 import com.nova.browser.engine.TabMode
 import com.nova.browser.data.BrowserSettingsRepository
 
 /** Owns the tab-switcher presentation; navigation and tab lifecycle remain in MainActivity. */
 internal class BrowserTabSwitcherUi(
     private val context: Context,
-    private val tabManager: BrowserTabManager,
+    private val tabManagerProvider: CurrentValueProvider<BrowserTabManager>,
     private val settings: BrowserSettingsRepository,
     private val dp: (Int) -> Int,
     private val simpleWatcher: (() -> Unit) -> TextWatcher,
@@ -96,7 +97,7 @@ internal class BrowserTabSwitcherUi(
         fun addTabCard(parent: LinearLayout, tab: BrowserTab, compact: Boolean) {
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL; setPadding(dp(9), dp(9), dp(9), dp(9))
-                background = rounded(surface, if (tab.id == tabManager.activeTabId) accent else border, 17)
+                background = rounded(surface, if (tab.id == tabManagerProvider.current().activeTabId) accent else border, 17)
                 isClickable = true; isFocusable = true
                 setOnClickListener { dialog.dismiss(); onSelectTab(tab.id) }
                 setOnLongClickListener { onShowTabActions(tab); true }
@@ -138,12 +139,12 @@ internal class BrowserTabSwitcherUi(
             val addressText = label(tab.url.removePrefix("https://").removePrefix("http://").take(42), 10f, muted); addressText.maxLines = 1; addressText.ellipsize = android.text.TextUtils.TruncateAt.END
             details.addView(name); details.addView(addressText)
             info.addView(details, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            if (tab.id == tabManager.activeTabId) info.addView(label("ACTIVE", 8f, accent, true))
+            if (tab.id == tabManagerProvider.current().activeTabId) info.addView(label("ACTIVE", 8f, accent, true))
             card.addView(info)
             parent.addView(card)
         }
         refreshTabs = refreshTabs@{
-            val count = tabManager.all().count { it.mode == selectedMode }
+            val count = tabManagerProvider.current().all().count { it.mode == selectedMode }
             val modeName = when (selectedMode) { TabMode.NORMAL -> "Normal"; TabMode.PRIVATE -> "Private"; TabMode.GUEST -> "Guest" }
             title.text = "Your tabs"
             subtitle.text = "$count ${if (count == 1) "tab" else "tabs"} · $modeName"
@@ -176,7 +177,7 @@ internal class BrowserTabSwitcherUi(
                 return@refreshTabs
             }
             val query = search.text.toString().trim().lowercase()
-            val rows = tabManager.all().filter { tab -> tab.mode == TabMode.NORMAL &&
+            val rows = tabManagerProvider.current().all().filter { tab -> tab.mode == TabMode.NORMAL &&
                 (query.isBlank() || tab.title.lowercase().contains(query) || tab.url.lowercase().contains(query))
             }.sortedByDescending { it.lastAccessedAt }
             if (rows.isEmpty()) {

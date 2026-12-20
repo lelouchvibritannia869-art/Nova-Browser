@@ -33,6 +33,7 @@ import com.nova.browser.data.NavigationHistoryRepository
 import com.nova.browser.data.ReadingListEntry
 import com.nova.browser.data.ReadingListRepository
 import com.nova.browser.engine.BrowserTabManager
+import com.nova.browser.ui.CurrentValueProvider
 import com.nova.browser.engine.TabMode
 
 /** Owns bookmarks, Reading List, history, and downloads presentation. */
@@ -43,7 +44,7 @@ internal class BrowserLibraryUi(
     private val history: NavigationHistoryRepository,
     private val downloads: DownloadRepository,
     private val settings: BrowserSettingsRepository,
-    private val tabManager: BrowserTabManager,
+    private val tabManagerProvider: CurrentValueProvider<BrowserTabManager>,
     private val currentUrl: () -> String,
     private val dp: (Int) -> Int,
     private val simpleWatcher: (() -> Unit) -> TextWatcher,
@@ -51,12 +52,13 @@ internal class BrowserLibraryUi(
     private val promptText: (String, String, (String) -> Unit) -> Unit
 ) {
     fun addCurrentBookmark() {
+        val pageUrl = currentUrl()
         val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
-        val title = EditText(context).apply { hint = "Bookmark title"; setText(currentUrl()) }
+        val title = EditText(context).apply { hint = "Bookmark title"; setText(pageUrl) }
         val folder = EditText(context).apply { hint = "Folder"; setText("Bookmarks") }
         box.addView(title); box.addView(folder)
         AlertDialog.Builder(context).setTitle("Save bookmark").setView(box).setPositiveButton("Save") { _, _ ->
-            val result = runCatching { bookmarks.add(currentUrl(), title.text.toString(), folder.text.toString()) }
+            val result = runCatching { bookmarks.add(pageUrl, title.text.toString(), folder.text.toString()) }
             val message = result.fold(
                 onSuccess = { saved -> if (saved == null) "Only HTTP(S) pages can be bookmarked" else "Bookmark saved" },
                 onFailure = { "Bookmark couldn't be saved. Please try again." }
@@ -110,12 +112,14 @@ internal class BrowserLibraryUi(
     }
 
     fun addCurrentToReadingList() {
-        if (tabManager.active()?.mode != TabMode.NORMAL) {
+        val activeTab = tabManagerProvider.current().active()
+        if (activeTab?.mode != TabMode.NORMAL) {
             Toast.makeText(context, "Reading List saves pages only from Normal tabs", Toast.LENGTH_LONG).show()
             return
         }
-        val title = tabManager.active()?.title?.takeIf { it.isNotBlank() } ?: currentUrl()
-        val message = runCatching { readingList.add(currentUrl(), title) }.fold(
+        val pageUrl = activeTab.url.takeIf { it.isNotBlank() } ?: currentUrl()
+        val title = activeTab.title.takeIf { it.isNotBlank() } ?: pageUrl
+        val message = runCatching { readingList.add(pageUrl, title) }.fold(
             onSuccess = { entry -> if (entry == null) "Only HTTP(S) pages can be saved" else "Saved to Reading List" },
             onFailure = { "Reading List couldn't be saved. Please try again." }
         )
@@ -123,7 +127,7 @@ internal class BrowserLibraryUi(
     }
 
     fun showReadingList() {
-        if (tabManager.active()?.mode != TabMode.NORMAL) {
+        if (tabManagerProvider.current().active()?.mode != TabMode.NORMAL) {
             Toast.makeText(context, "Reading List is unavailable in Private and Guest tabs", Toast.LENGTH_LONG).show()
             return
         }

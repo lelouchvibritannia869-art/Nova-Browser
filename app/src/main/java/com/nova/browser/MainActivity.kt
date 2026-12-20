@@ -5,6 +5,7 @@ import com.nova.browser.ui.navigation.BrowserFindInPageUi
 import com.nova.browser.ui.navigation.FindInPageInvalidationRegistry
 import com.nova.browser.ui.settings.BrowserQuickSettingsUi
 import com.nova.browser.ui.settings.BrowserDesktopModeAction
+import com.nova.browser.ui.CurrentValueProvider
 import com.nova.browser.ui.library.BrowserLibraryUi
 import com.nova.browser.ui.library.DownloadPresentationFormatter
 
@@ -1266,7 +1267,7 @@ class MainActivity : ComponentActivity() {
             context = this,
             settings = settings,
             isCefriumEngine = browser is CefriumBrowserEngine,
-            tabManager = tabManager,
+            tabManagerProvider = currentTabManagerProvider,
             desktopMode = desktopMode,
             dp = ::dp,
             actions = BrowserQuickSettingsUi.Actions(
@@ -2984,10 +2985,12 @@ class MainActivity : ComponentActivity() {
         if (currentAddressSuggestions.isNotEmpty() && address.hasFocus()) address.showDropDown() else address.dismissDropDown()
     }
 
+    private val currentTabManagerProvider by lazy { CurrentValueProvider { tabManager } }
+
     private fun showTabs() {
         BrowserTabSwitcherUi(
             context = this,
-            tabManager = tabManager,
+            tabManagerProvider = currentTabManagerProvider,
             settings = settings,
             dp = ::dp,
             simpleWatcher = ::simpleWatcher,
