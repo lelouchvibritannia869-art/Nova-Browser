@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 class GeckoBrowserEngine(
     context: Context,
-    privateMode: Boolean = false,
+    private val privateMode: Boolean = false,
     contextId: String? = null,
 ) : BrowserEngine {
     private val appContext = context.applicationContext
