@@ -48,6 +48,10 @@ class AiConversationRepository(context: Context) {
         }
     }
 
+    fun clearLiveAttachments(tabId: String) {
+        synchronized(lock(tabId)) { liveAttachments.remove(tabId) }
+    }
+
     fun clear(tabId: String, persistent: Boolean) {
         synchronized(lock(tabId)) {
             if (persistent) prefs.edit().remove(key(tabId)).apply() else ephemeral.remove(tabId)
