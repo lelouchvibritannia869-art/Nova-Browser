@@ -3,7 +3,7 @@
 ## Phase 3 — Advanced AI automation
 
 - Browser tasks remain explicitly started by the user. Nova does not schedule tasks, run in the background, or invent additional goals.
-- A research plan may visit up to four user-requested HTTP(S) sources within the existing 12-action task limit. It uses the same active tab and engine; each source is captured as untrusted page text.
+- A research plan may visit up to four user-requested HTTP(S) sources within the 20-action task limit. It uses the same active tab and engine; each source is captured as untrusted page text.
 - The final response is synthesized from all captured sources, not just the last page. It identifies source URLs, compares evidence, and reports conflicts or missing information instead of inventing facts.
 - The task dialog reports the current step, completed steps, and final result.
 - Form assistance can fill only visible, non-sensitive text fields using values explicitly supplied by the user. Form submission remains a separate action requiring confirmation.
