@@ -1,5 +1,14 @@
 package com.nova.browser
 
+import com.nova.browser.ui.tabs.BrowserTabSwitcherUi
+import com.nova.browser.ui.navigation.BrowserFindInPageUi
+import com.nova.browser.ui.navigation.FindInPageInvalidationRegistry
+import com.nova.browser.ui.settings.BrowserQuickSettingsUi
+import com.nova.browser.ui.settings.BrowserDesktopModeAction
+import com.nova.browser.ui.CurrentValueProvider
+import com.nova.browser.ui.library.BrowserLibraryUi
+import com.nova.browser.ui.library.DownloadPresentationFormatter
+
 import android.app.AlertDialog
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
@@ -21,8 +30,6 @@ import android.speech.RecognizerIntent
 import android.util.Base64
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
-import android.net.ConnectivityManager
-import android.net.Network
 import android.os.Bundle
 import android.content.res.Configuration
 import android.util.Rational
@@ -78,7 +85,6 @@ import com.nova.browser.data.BrowserSyncSnapshotCodec
 import com.nova.browser.data.RecoverableSyncCrypto
 import com.nova.browser.data.SyncCredentialStore
 import com.nova.browser.data.BrowserSyncScheduler
-import com.nova.browser.data.BrowserSyncSignals
 import com.nova.browser.ai.AiConversationRepository
 import com.nova.browser.ai.AiFailureKind
 import com.nova.browser.ai.AiProviderException
@@ -93,6 +99,8 @@ import com.nova.browser.ai.AiAttachment
 import com.nova.browser.ai.AiPersistentMemoryRepository
 import com.nova.browser.ai.AiProviderModelDiscovery
 import com.nova.browser.ai.BrowserAgentTaskStatus
+import com.nova.browser.ai.AiConversationGenerationRegistry
+import com.nova.browser.ai.BrowserAgentConfirmationFormatter
 import com.nova.browser.ai.BrowserAgentRequestIntent
 import com.nova.browser.ai.BrowserAgentRuntime
 import com.nova.browser.ai.BrowserAgentRuntimeFactory
@@ -127,39 +135,8 @@ import java.net.URLEncoder
 import java.io.File
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicBoolean
 
-private fun formatAgentActionForConfirmation(
-    action: com.nova.browser.ai.BrowserAgentAction,
-    currentPageUrl: String
-): String = buildString {
-    append("Current page: ").append(currentPageUrl.take(1_200)).append("\n")
-    append("Action: ").append(action.type.name).append("\n")
-    append(action.description.take(500))
-    action.arguments.toSortedMap().forEach { (key, value) ->
-        append("\n").append(key).append(": ").append(value.take(2_000))
-    }
-    if (action.type.name == "CLICK") {
-        append("\n\nImportant: this click may run website code, including submitting data or changing your account. Review the exact target before allowing it.")
-    }
-    if (action.type.name == "SUBMIT_FORM") {
-        append("\n\nImportant: submitting this form sends its entered values to the website and may create an account change, order, or other side effect. Review the form before allowing it.")
-    }
-    if (action.type.name == "DOWNLOAD_FILE") {
-        append("\n\nImportant: Android Download Manager performs a direct GET request and may follow HTTP redirects. Verify the source and destination before allowing this download.")
-    }
-}
-
-private fun isExplicitBrowserAgentRequest(prompt: String): Boolean = BrowserAgentRequestIntent.isExplicit(prompt)
-
-private object AiConversationGenerationRegistry {
-    val generations = ConcurrentHashMap<String, AtomicLong>()
-    val inFlightTabs = ConcurrentHashMap.newKeySet<String>()
-    fun generation(tabId: String): Long = generations.computeIfAbsent(tabId) { AtomicLong(0L) }.get()
-    fun invalidate(tabId: String): Long = generations.computeIfAbsent(tabId) { AtomicLong(0L) }.incrementAndGet()
-}
 
 class MainActivity : ComponentActivity() {
     private data class PageSummaryRequest(val tabId: String, val engine: BrowserEngine, val url: String)
@@ -189,7 +166,7 @@ class MainActivity : ComponentActivity() {
     private val engines = linkedMapOf<String, BrowserEngine>()
     private val invalidatedEngineIds = mutableSetOf<String>()
     private val pageGenerations = mutableMapOf<String, Long>()
-    private var findDialogPageInvalidation: (() -> Unit)? = null
+    private val findInPageInvalidationRegistry = FindInPageInvalidationRegistry()
     private val activeAiRequests = java.util.concurrent.ConcurrentHashMap<String, AiRequestCancellation>()
     private val activeBrowserAgentCancellations = java.util.concurrent.ConcurrentHashMap<String, () -> Unit>()
     private val aiTemporaryChatTabs = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -229,8 +206,7 @@ class MainActivity : ComponentActivity() {
     private var activeWorkspace = "Default"
     private var currentUrl = NOVA_HOME_URL
     private var splitSecondaryTabId: String? = null
-    private var homeConnectivityManager: ConnectivityManager? = null
-    private var homeConnectivityCallback: ConnectivityManager.NetworkCallback? = null
+    private var homeConnectivityMonitor: HomeConnectivityMonitor? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -281,17 +257,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun registerHomeConnectivityCallback() {
-        if (homeConnectivityCallback != null) return
-        val manager = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = dispatchHomeConnectivity()
-            override fun onLost(network: Network) = dispatchHomeConnectivity()
-            override fun onCapabilitiesChanged(network: Network, capabilities: android.net.NetworkCapabilities) = dispatchHomeConnectivity()
-        }
-        runCatching { manager.registerDefaultNetworkCallback(callback) }.onSuccess {
-            homeConnectivityManager = manager
-            homeConnectivityCallback = callback
-        }
+        if (homeConnectivityMonitor != null) return
+        homeConnectivityMonitor = HomeConnectivityMonitor(this, ::dispatchHomeConnectivity).also { it.start() }
     }
 
     private fun dispatchHomeConnectivity() {
@@ -305,11 +272,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun unregisterHomeConnectivityCallback() {
-        val manager = homeConnectivityManager
-        val callback = homeConnectivityCallback
-        if (manager != null && callback != null) runCatching { manager.unregisterNetworkCallback(callback) }
-        homeConnectivityManager = null
-        homeConnectivityCallback = null
+        homeConnectivityMonitor?.stop()
+        homeConnectivityMonitor = null
     }
 
     private fun buildBrowserUi() {
@@ -441,17 +405,11 @@ class MainActivity : ComponentActivity() {
 
     private fun contextIdFor(mode: TabMode): String? = EphemeralContextRegistry.contextId(mode)
 
-    private val browserSyncReceiver = object : android.content.BroadcastReceiver() {
-        override fun onReceive(context: android.content.Context?, intent: Intent?) {
-            refreshTabsAfterBrowserSync()
-        }
-    }
-    private var browserSyncReceiverRegistered = false
+    private var browserSyncReceiver: BrowserSyncReceiver? = null
 
     private fun registerBrowserSyncReceiver() {
-        val filter = android.content.IntentFilter(BrowserSyncSignals.ACTION_BROWSER_SYNC_APPLIED)
-        ContextCompat.registerReceiver(this, browserSyncReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        browserSyncReceiverRegistered = true
+        if (browserSyncReceiver != null) return
+        browserSyncReceiver = BrowserSyncReceiver(this, ::refreshTabsAfterBrowserSync).also { it.start() }
     }
 
     private fun refreshTabsAfterBrowserSync() {
@@ -615,7 +573,7 @@ class MainActivity : ComponentActivity() {
         } }
         engine.onPageStarted = { url -> runOnUiThread {
             pageGenerations[tab.id] = (pageGenerations[tab.id] ?: 0L) + 1L
-            if (tabManager.activeTabId == tab.id) findDialogPageInvalidation?.invoke()
+            if (tabManager.activeTabId == tab.id) findInPageInvalidationRegistry.invalidate()
             if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
             val tabState = tabManager.find(tab.id) ?: return@runOnUiThread
             val isNovaHome = url.startsWith("data:text/html;base64,")
@@ -1296,159 +1254,35 @@ class MainActivity : ComponentActivity() {
             }
     }
 
+    private val desktopModeAction by lazy {
+        BrowserDesktopModeAction(
+            updateStoredMode = { desktopMode = it },
+            applyToCurrentEngine = { browser.setDesktopMode(it) }
+        )
+    }
+
     private fun showQuickSettings() {
         if (!::browser.isInitialized || !::settings.isInitialized || !::browserContainer.isInitialized) return
-        val initial = settings.read()
-        val light = initial.homePageTheme.name == "LIGHT"
-        val surface = if (light) Color.WHITE else Color.rgb(36, 33, 44)
-        val foreground = if (light) Color.rgb(64, 56, 74) else Color.rgb(231, 225, 239)
-        val muted = if (light) Color.rgb(130, 123, 137) else Color.rgb(184, 177, 194)
-        val outline = if (light) Color.rgb(234, 230, 239) else Color.rgb(56, 51, 66)
-        val purple = Color.rgb(155, 134, 200)
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(5), dp(8), dp(5))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(surface)
-                cornerRadius = dp(15).toFloat()
-                setStroke(dp(1), outline)
-            }
-        }
-        val popup = PopupWindow(panel, dp(224), ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
-            isOutsideTouchable = true
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            elevation = dp(12).toFloat()
-        }
-        panel.addView(TextView(this).apply {
-            text = "Quick Settings"
-            textSize = 12f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(foreground)
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(3), 0, 0, dp(4))
-        }, LinearLayout.LayoutParams(-1, dp(26)))
-
-        fun addSetting(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean, Switch) -> Unit) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(3), 0, dp(1), 0)
-                minimumHeight = dp(30)
-            }
-            val title = TextView(this).apply {
-                text = label
-                textSize = 11.5f
-                includeFontPadding = false
-                setTextColor(if (enabled) foreground else muted)
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            row.addView(title, LinearLayout.LayoutParams(0, -1, 1f))
-            val toggle = Switch(this).apply {
-                isChecked = checked
-                isEnabled = enabled
-                showText = false
-                minWidth = dp(40)
-                minimumWidth = dp(40)
-                minimumHeight = dp(25)
-                scaleX = 0.82f
-                scaleY = 0.82f
-                thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
-                trackTintList = android.content.res.ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(purple, if (light) Color.rgb(205, 201, 211) else Color.rgb(91, 85, 101))
-                )
-            }
-            row.addView(toggle, LinearLayout.LayoutParams(dp(44), dp(30)))
-            toggle.contentDescription = label
-            val changeListener = android.widget.CompoundButton.OnCheckedChangeListener { _, value -> onChange(value, toggle) }
-            toggle.tag = changeListener
-            toggle.setOnCheckedChangeListener(changeListener)
-            row.alpha = if (enabled) 1f else 0.55f
-            panel.addView(row, LinearLayout.LayoutParams(-1, dp(30)))
-        }
-
-        fun restoreToggle(toggle: Switch, checked: Boolean) {
-            val listener = toggle.tag as? android.widget.CompoundButton.OnCheckedChangeListener
-            toggle.setOnCheckedChangeListener(null)
-            toggle.isChecked = checked
-            toggle.setOnCheckedChangeListener(listener)
-        }
-
-        fun applyPrivacySetting(toggle: Switch, transform: (com.nova.browser.data.BrowserSettings) -> com.nova.browser.data.BrowserSettings) {
-            val before = settings.read()
-            val after = runCatching { settings.update(transform) }.getOrElse {
-                restoreToggle(toggle, !toggle.isChecked)
-                Toast.makeText(this, "Setting could not be saved. Try again.", Toast.LENGTH_LONG).show()
-                return
-            }
-            if (after != before && !restartLiveSessionsForPrivacyChange { settings.update { before } }) {
-                val previousValue = when {
-                    after.trackingProtection != before.trackingProtection -> before.trackingProtection
-                    after.dataSaver != before.dataSaver -> before.dataSaver
-                    after.fingerprintingProtection != before.fingerprintingProtection -> before.fingerprintingProtection
-                    after.secureDnsEnabled != before.secureDnsEnabled -> before.secureDnsEnabled
-                    else -> before.oneVpnEnabled
-                }
-                restoreToggle(toggle, previousValue)
-                Toast.makeText(this, "Privacy setting was rolled back. Please retry.", Toast.LENGTH_LONG).show()
-            }
-        }
-
-        addSetting("Block ads and trackers", initial.trackingProtection) { value, toggle ->
-            applyPrivacySetting(toggle) { it.copy(trackingProtection = value) }
-        }
-        addSetting("Data Saver", initial.dataSaver, enabled = browser.type == EngineType.CEFRIUM) { value, toggle ->
-            applyPrivacySetting(toggle) { it.copy(dataSaver = value) }
-        }
-        addSetting("Reduce fingerprinting", initial.fingerprintingProtection) { value, toggle ->
-            applyPrivacySetting(toggle) { it.copy(fingerprintingProtection = value) }
-        }
-        addSetting("Use Secure DNS", initial.secureDnsEnabled) { value, toggle ->
-            applyPrivacySetting(toggle) { it.copy(secureDnsEnabled = value) }
-        }
-        addSetting("1VPN · Cefrium only", initial.oneVpnEnabled) { value, toggle ->
-            applyPrivacySetting(toggle) { it.copy(oneVpnEnabled = value) }
-        }
-        addSetting("Desktop site", desktopMode) { value, _ ->
-            desktopMode = value
-            browser.setDesktopMode(value)
-            Toast.makeText(this, if (value) "Desktop site enabled" else "Mobile site enabled", Toast.LENGTH_SHORT).show()
-        }
-
-        val divider = View(this).apply { setBackgroundColor(outline) }
-        panel.addView(divider, LinearLayout.LayoutParams(-1, dp(1)).apply {
-            topMargin = dp(4); bottomMargin = dp(3)
-        })
-        fun addLink(label: String, action: () -> Unit) {
-            val link = TextView(this).apply {
-                text = label
-                textSize = 11.5f
-                includeFontPadding = false
-                setTextColor(foreground)
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(3), 0, 0, 0)
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { popup.dismiss(); action() }
-                val selectable = android.util.TypedValue()
-                theme.resolveAttribute(android.R.attr.selectableItemBackground, selectable, true)
-                background = if (selectable.resourceId != 0) {
-                    androidx.core.content.ContextCompat.getDrawable(this@MainActivity, selectable.resourceId)
-                } else null
-            }
-            panel.addView(link, LinearLayout.LayoutParams(-1, dp(27)))
-        }
-        addLink("Nova Firewall") { showFirewallSettings() }
-        addLink("AI Assistant") { showAiAssistant() }
-        if (browser is CefriumBrowserEngine && tabManager.active()?.mode == TabMode.NORMAL) {
-            addLink("Site privacy settings") { showSitePrivacySettings() }
-        }
-        addLink("Downloads") { showDownloads() }
-        addLink("Bookmarks") { showBookmarks() }
-        if (tabManager.active()?.mode == TabMode.NORMAL) addLink("Reading list") { showReadingList() }
-        addLink("History") { showHistory() }
-        addLink("All settings") { showSettings() }
-        popup.showAtLocation(window.decorView, Gravity.TOP or Gravity.END, dp(12), dp(66))
+        BrowserQuickSettingsUi(
+            context = this,
+            settings = settings,
+            isCefriumEngine = browser is CefriumBrowserEngine,
+            tabManager = tabManager,
+            desktopMode = desktopMode,
+            dp = ::dp,
+            actions = BrowserQuickSettingsUi.Actions(
+                restartLiveSessionsForPrivacyChange = ::restartLiveSessionsForPrivacyChange,
+                setDesktopMode = desktopModeAction::setEnabled,
+                showFirewallSettings = ::showFirewallSettings,
+                showAiAssistant = ::showAiAssistant,
+                showSitePrivacySettings = ::showSitePrivacySettings,
+                showDownloads = ::showDownloads,
+                showBookmarks = ::showBookmarks,
+                showReadingList = ::showReadingList,
+                showHistory = ::showHistory,
+                showSettings = ::showSettings
+            )
+        ).show()
     }
 
     private fun showMenu(anchor: View) {
@@ -1545,140 +1379,20 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showFindInPage() {
+        if (!::browser.isInitialized) return
         val engine = browser
-        val tabId = tabManager.activeTabId
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(8), dp(8), dp(4))
-        }
-        val queryInput = EditText(this).apply {
-            hint = "Find on this page"
-            isSingleLine = true
-            imeOptions = EditorInfo.IME_ACTION_SEARCH
-            inputType = android.text.InputType.TYPE_CLASS_TEXT
-            setSelectAllOnFocus(false)
-            minHeight = dp(48)
-        }
-        val matchCount = TextView(this).apply {
-            text = "Enter text to find"
-            textSize = 12f
-            setPadding(dp(6), 0, dp(6), 0)
-            contentDescription = text
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }
-        fun findButton(label: String, description: String, click: () -> Unit) = Button(this).apply {
-            text = label
-            contentDescription = description
-            isAllCaps = false
-            minWidth = dp(48)
-            minimumWidth = dp(48)
-            minHeight = dp(48)
-            minimumHeight = dp(48)
-            setPadding(dp(4), 0, dp(4), 0)
-            setOnClickListener { click() }
-        }
-        val previousButton = findButton("↑", "Previous match") {}
-        val nextButton = findButton("↓", "Next match") {}
-        row.addView(queryInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(matchCount)
-        row.addView(previousButton)
-        row.addView(nextButton)
-
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Find in page")
-            .setView(row)
-            .setNegativeButton("Done", null)
-            .create()
-        var requestVersion = 0
-        var pendingSearch: Runnable? = null
-        var lastSubmittedQuery = ""
-        fun updateMatchCount(value: String) {
-            matchCount.text = value
-            matchCount.contentDescription = value
-        }
-        fun issueFind(query: String, forward: Boolean, newSearch: Boolean) {
-            val normalized = query.trim()
-            if (normalized.isEmpty()) {
-                requestVersion++
-                lastSubmittedQuery = ""
-                updateMatchCount("Enter text to find")
-                engine.clearFindInPage()
-                return
-            }
-            lastSubmittedQuery = normalized
-            val thisRequest = ++requestVersion
-            val thisPageGeneration = pageGenerations[tabId] ?: 0L
-            updateMatchCount("Searching…")
-            engine.findInPage(normalized, forward, newSearch) { result ->
-                runOnUiThread {
-                    if (thisRequest != requestVersion || thisPageGeneration != (pageGenerations[tabId] ?: 0L) ||
-                        !dialog.isShowing || browser !== engine || tabManager.activeTabId != tabId) return@runOnUiThread
-                    updateMatchCount(when {
-                        result == null -> "Search unavailable"
-                        result.totalMatches == 0 || result.activeMatch == 0 -> "No matches"
-                        result.totalMatches < 0 -> "Match ${result.activeMatch} · total unavailable"
-                        else -> "${result.activeMatch}/${result.totalMatches}"
-                    })
-                }
-            }
-        }
-        val pageInvalidation: () -> Unit = {
-            requestVersion++
-            pendingSearch?.let(queryInput::removeCallbacks)
-            lastSubmittedQuery = ""
-            engine.clearFindInPage()
-            updateMatchCount("Page changed · search again")
-        }
-        findDialogPageInvalidation = pageInvalidation
-        val watcher = object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) {
-                pendingSearch?.let(queryInput::removeCallbacks)
-                val query = s?.toString().orEmpty()
-                requestVersion++
-                if (query.isBlank()) {
-                    lastSubmittedQuery = ""
-                    updateMatchCount("Enter text to find")
-                    engine.clearFindInPage()
-                    return
-                }
-                val search = Runnable { issueFind(query, true, true) }
-                pendingSearch = search
-                queryInput.postDelayed(search, 220)
-            }
-        }
-        queryInput.addTextChangedListener(watcher)
-        queryInput.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_GO) {
-                pendingSearch?.let(queryInput::removeCallbacks)
-                issueFind(queryInput.text.toString(), true, true)
-                true
-            } else false
-        }
-        previousButton.setOnClickListener {
-            pendingSearch?.let(queryInput::removeCallbacks)
-            val query = queryInput.text.toString()
-            issueFind(query, false, query.trim() != lastSubmittedQuery)
-        }
-        nextButton.setOnClickListener {
-            pendingSearch?.let(queryInput::removeCallbacks)
-            val query = queryInput.text.toString()
-            issueFind(query, true, query.trim() != lastSubmittedQuery)
-        }
-        dialog.setOnDismissListener {
-            pendingSearch?.let(queryInput::removeCallbacks)
-            queryInput.removeTextChangedListener(watcher)
-            engine.clearFindInPage()
-            if (findDialogPageInvalidation === pageInvalidation) findDialogPageInvalidation = null
-        }
-        dialog.setOnShowListener {
-            queryInput.requestFocus()
-            (getSystemService(INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
-                ?.showSoftInput(queryInput, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
-        }
-        dialog.show()
+        val tabId = tabManager.activeTabId ?: return
+        BrowserFindInPageUi(
+            context = this,
+            engine = engine,
+            tabId = tabId,
+            currentPageGeneration = { pageGenerations[tabId] ?: 0L },
+            isCurrentEngine = { ::browser.isInitialized && browser === engine },
+            isActiveTab = { tabManager.activeTabId == tabId },
+            onPageInvalidationChanged = findInPageInvalidationRegistry::register,
+            clearPageInvalidation = findInPageInvalidationRegistry::clearIfCurrent,
+            dp = ::dp
+        ).show()
     }
 
     private fun showAiKeyManager() {
@@ -2351,7 +2065,7 @@ class MainActivity : ComponentActivity() {
                             .setView(android.widget.ScrollView(this@MainActivity).apply {
                                 isFillViewport = true
                                 addView(android.widget.TextView(this@MainActivity).apply {
-                                    text = formatAgentActionForConfirmation(action, tab.url)
+                                    text = BrowserAgentConfirmationFormatter.format(action, tab.url)
                                     textSize = 14f
                                     setPadding(dp(20), dp(12), dp(20), dp(12))
                                 }, ViewGroup.LayoutParams(
@@ -2550,7 +2264,7 @@ class MainActivity : ComponentActivity() {
                 return
             }
             usageStatusView?.visibility = View.GONE
-            if (pageRequest == null && isExplicitBrowserAgentRequest(cleanPrompt)) {
+            if (pageRequest == null && BrowserAgentRequestIntent.isExplicit(cleanPrompt)) {
                 if (attachments.isNotEmpty()) {
                     Toast.makeText(this, "Attachments are supported in AI chat, not browser-agent task execution yet.", Toast.LENGTH_LONG).show()
                     AiConversationGenerationRegistry.inFlightTabs.remove(tab.id); return
@@ -3271,229 +2985,20 @@ class MainActivity : ComponentActivity() {
         if (currentAddressSuggestions.isNotEmpty() && address.hasFocus()) address.showDropDown() else address.dismissDropDown()
     }
 
+    private val currentTabManagerProvider by lazy { CurrentValueProvider { tabManager } }
+
     private fun showTabs() {
-        val light = settings.read().homePageTheme.name == "LIGHT"
-        val page = if (light) Color.rgb(245, 244, 248) else Color.rgb(23, 21, 29)
-        val surface = if (light) Color.WHITE else Color.rgb(36, 33, 44)
-        val foreground = if (light) Color.rgb(64, 56, 74) else Color.rgb(231, 225, 239)
-        val muted = if (light) Color.rgb(130, 123, 137) else Color.rgb(184, 177, 194)
-        val accent = Color.rgb(155, 134, 200)
-        val border = if (light) Color.rgb(234, 230, 239) else Color.rgb(56, 51, 66)
-        val dialog = android.app.Dialog(this)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(14), dp(18), dp(14))
-            setBackgroundColor(page)
-        }
-        fun label(text: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
-            this.text = text; textSize = size; setTextColor(color)
-            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
-        }
-        fun control(text: String, description: String, onClick: () -> Unit) = TextView(this).apply {
-            this.text = text; contentDescription = description; textSize = 23f
-            gravity = Gravity.CENTER; setTextColor(accent)
-            setPadding(dp(8), 0, dp(8), 0); minWidth = dp(40); minHeight = dp(42)
-            setOnClickListener { onClick() }
-        }
-        var selectedMode = TabMode.NORMAL
-        var gridMode = true
-        var searchVisible = false
-        val search = EditText(this).apply {
-            hint = "Search tabs by title or address"; setSingleLine(true)
-            textSize = 14f; setTextColor(foreground); setHintTextColor(muted)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(surface); cornerRadius = dp(15).toFloat(); setStroke(dp(1), border)
-            }
-            visibility = View.GONE
-        }
-        val title = label("Your tabs", 23f, foreground, true)
-        val subtitle = label("", 12f, muted)
-        val headerText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(title); addView(subtitle) }
-        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        header.addView(headerText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
-        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(14), 0, dp(24)) }
-        scroll.addView(content)
-        val tabsBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(3), dp(3), dp(3), dp(3))
-            background = android.graphics.drawable.GradientDrawable().apply { setColor(surface); cornerRadius = dp(24).toFloat() }
-        }
-        val chipViews = linkedMapOf<TabMode, TextView>()
-        var refreshTabs: () -> Unit = {}
-        val searchRow = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val sectionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val sectionTitle = label("Normal browsing", 13f, muted, true)
-        sectionRow.addView(sectionTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val layoutToggle = control("▦", "Switch grid or list layout") { gridMode = !gridMode; refreshTabs() }
-        sectionRow.addView(layoutToggle)
-        fun rounded(color: Int, stroke: Int = color, radius: Int = 16) = android.graphics.drawable.GradientDrawable().apply {
-            setColor(color); cornerRadius = dp(radius).toFloat(); setStroke(dp(1), stroke)
-        }
-        fun addTabCard(parent: LinearLayout, tab: BrowserTab, compact: Boolean) {
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(dp(9), dp(9), dp(9), dp(9))
-                background = rounded(surface, if (tab.id == tabManager.activeTabId) accent else border, 17)
-                isClickable = true; isFocusable = true
-                setOnClickListener { dialog.dismiss(); selectTab(tab.id) }
-                setOnLongClickListener { showTabActions(tab); true }
-            }
-            if (!compact) {
-                val preview = FrameLayout(this).apply {
-                    background = rounded(if (light) Color.rgb(247, 245, 250) else Color.rgb(29, 26, 36), border, 11)
-                }
-                val host = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(9), dp(10), dp(8)) }
-                val previewTop = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                val dot = TextView(this).apply {
-                    text = tab.title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "N"
-                    textSize = 13f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-                    background = rounded(accent, accent, 8)
-                    layoutParams = LinearLayout.LayoutParams(dp(27), dp(27))
-                }
-                previewTop.addView(dot)
-                previewTop.addView(label("  NOVA", 10f, muted, true))
-                host.addView(previewTop)
-                val previewTitle = label(tab.title.take(48), 13f, foreground, true)
-                previewTitle.maxLines = 2
-                val previewUrl = label(tab.url.removePrefix("https://").removePrefix("http://").take(48), 10f, muted)
-                val spacer = View(this); host.addView(spacer, LinearLayout.LayoutParams(1, dp(9)))
-                host.addView(previewTitle); host.addView(previewUrl)
-                preview.addView(host, FrameLayout.LayoutParams(-1, -1))
-                val close = TextView(this).apply {
-                    text = "×"; textSize = 19f; gravity = Gravity.CENTER; setTextColor(muted)
-                    background = rounded(surface, border, 20)
-                    layoutParams = FrameLayout.LayoutParams(dp(28), dp(28), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(5), dp(5), 0) }
-                    setOnClickListener { closeTab(tab.id); refreshTabs() }
-                    contentDescription = "Close ${tab.title}"
-                }
-                preview.addView(close)
-                card.addView(preview, LinearLayout.LayoutParams(-1, dp(112)))
-            }
-            val info = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, 0) }
-            val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            val name = label(tab.title.ifBlank { "New tab" }, 13f, foreground, true); name.maxLines = 1; name.ellipsize = android.text.TextUtils.TruncateAt.END
-            val addressText = label(tab.url.removePrefix("https://").removePrefix("http://").take(42), 10f, muted); addressText.maxLines = 1; addressText.ellipsize = android.text.TextUtils.TruncateAt.END
-            details.addView(name); details.addView(addressText)
-            info.addView(details, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            if (tab.id == tabManager.activeTabId) info.addView(label("ACTIVE", 8f, accent, true))
-            card.addView(info)
-            parent.addView(card)
-        }
-        refreshTabs = refreshTabs@{
-            val count = tabManager.all().count { it.mode == selectedMode }
-            val modeName = when (selectedMode) { TabMode.NORMAL -> "Normal"; TabMode.PRIVATE -> "Private"; TabMode.GUEST -> "Guest" }
-            title.text = "Your tabs"
-            subtitle.text = "$count ${if (count == 1) "tab" else "tabs"} · $modeName"
-            sectionTitle.text = when (selectedMode) {
-                TabMode.NORMAL -> "Normal browsing"
-                TabMode.PRIVATE -> "Private browsing"
-                TabMode.GUEST -> "Guest browsing · Tor protected"
-            }
-            chipViews.forEach { (mode, chip) ->
-                val active = mode == selectedMode
-                chip.setTextColor(if (active) Color.WHITE else accent)
-                chip.background = rounded(if (active) accent else Color.TRANSPARENT, if (active) accent else Color.TRANSPARENT, 22)
-                chip.alpha = if (active) 1f else .92f
-            }
-            content.removeAllViews()
-            if (selectedMode != TabMode.NORMAL) {
-                val note = when (selectedMode) {
-                    TabMode.PRIVATE -> "Private browsing opens in its own GeckoView session. It does not use Tor, and its pages are not mixed with Normal tabs. Tap + to start a Private session."
-                    TabMode.GUEST -> "Guest browsing uses an isolated GeckoView session through Tor. If Tor is unavailable, Nova will not connect directly. Tap + to start a Guest session."
-                    else -> ""
-                }
-                val empty = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                    setPadding(dp(24), dp(44), dp(24), dp(44)); background = rounded(surface, border, 20)
-                }
-                empty.addView(label(if (selectedMode == TabMode.PRIVATE) "Private session" else "Guest session", 18f, foreground, true))
-                val message = label(note, 13f, muted); message.gravity = Gravity.CENTER; message.setPadding(0, dp(10), 0, 0)
-                empty.addView(message)
-                content.addView(empty, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-                return@refreshTabs
-            }
-            val query = search.text.toString().trim().lowercase()
-            val rows = tabManager.all().filter { tab -> tab.mode == TabMode.NORMAL &&
-                (query.isBlank() || tab.title.lowercase().contains(query) || tab.url.lowercase().contains(query))
-            }.sortedByDescending { it.lastAccessedAt }
-            if (rows.isEmpty()) {
-                val empty = label(if (query.isBlank()) "No normal tabs yet. Tap + to open one." else "No tabs match your search.", 14f, muted)
-                empty.gravity = Gravity.CENTER; empty.setPadding(dp(20), dp(54), dp(20), dp(54))
-                content.addView(empty)
-                return@refreshTabs
-            }
-            if (gridMode) {
-                rows.chunked(2).forEach { pair ->
-                    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
-                    pair.forEach { tab ->
-                        val holder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                        addTabCard(holder, tab, false)
-                        row.addView(holder, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            if (pair.indexOf(tab) == 0) rightMargin = dp(6) else leftMargin = dp(6)
-                            bottomMargin = dp(12)
-                        })
-                    }
-                    if (pair.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-                    content.addView(row)
-                }
-            } else {
-                rows.forEach { tab ->
-                    val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(12), dp(12), dp(12)); background = rounded(surface, border, 14); isClickable = true; setOnClickListener { dialog.dismiss(); selectTab(tab.id) } }
-                    val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                    val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                    info.addView(label(tab.title, 14f, foreground, true)); info.addView(label(tab.url.take(80), 11f, muted))
-                    line.addView(info, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                    val close = control("×", "Close ${tab.title}") { closeTab(tab.id); refreshTabs() }
-                    line.addView(close); row.addView(line)
-                    row.setOnLongClickListener { showTabActions(tab); true }
-                    content.addView(row, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(9) })
-                }
-            }
-        }
-        listOf(TabMode.NORMAL, TabMode.PRIVATE, TabMode.GUEST).forEach { mode ->
-            val chip = TextView(this).apply {
-                text = when (mode) { TabMode.NORMAL -> "Normal"; TabMode.PRIVATE -> "Private"; TabMode.GUEST -> "Guest" }
-                textSize = 12f; gravity = Gravity.CENTER; setPadding(dp(13), dp(10), dp(13), dp(10)); isClickable = true
-                setOnClickListener { selectedMode = mode; refreshTabs() }
-            }
-            chipViews[mode] = chip
-            tabsBar.addView(chip, LinearLayout.LayoutParams(0, dp(40), 1f))
-        }
-        header.addView(control("+", "Add tab") {
-            dialog.dismiss()
-            createTab(selectedMode, settings.read().homePage)
-        })
-        header.addView(control("⌕", "Search tabs") {
-            searchVisible = !searchVisible; search.visibility = if (searchVisible) View.VISIBLE else View.GONE
-            if (searchVisible) { search.requestFocus(); val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager; imm.showSoftInput(search, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }
-        })
-        val more = control("⋮", "More tab options") { }
-        more.setOnClickListener {
-            PopupMenu(this, more).apply {
-                menu.add(if (gridMode) "Switch to list view" else "Switch to grid view").setOnMenuItemClickListener { gridMode = !gridMode; refreshTabs(); true }
-                menu.add("Close tab switcher").setOnMenuItemClickListener { dialog.dismiss(); true }
-                show()
-            }
-        }
-        header.addView(more)
-        searchRow.addView(search)
-        search.addTextChangedListener(simpleWatcher { refreshTabs() })
-        root.addView(header)
-        root.addView(tabsBar, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(17) })
-        root.addView(searchRow, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
-        root.addView(sectionRow, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(15); bottomMargin = dp(8) })
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        dialog.setContentView(root)
-        dialog.setOnDismissListener { }
-        dialog.show()
-        dialog.window?.apply {
-            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(page))
-            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            statusBarColor = page; navigationBarColor = page
-            decorView.systemUiVisibility = if (light) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
-        }
-        refreshTabs()
+        BrowserTabSwitcherUi(
+            context = this,
+            tabManagerProvider = currentTabManagerProvider,
+            settings = settings,
+            dp = ::dp,
+            simpleWatcher = ::simpleWatcher,
+            onSelectTab = ::selectTab,
+            onCreateTab = ::createTab,
+            onCloseTab = ::closeTab,
+            onShowTabActions = ::showTabActions
+        ).show()
     }
 
     private fun showTabActions(tab: BrowserTab) {
@@ -3520,508 +3025,28 @@ class MainActivity : ComponentActivity() {
             .setNegativeButton("Cancel", null).show()
     }
 
-    private fun addCurrentBookmark() {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
-        val title = EditText(this).apply { hint = "Bookmark title"; setText(currentUrl) }
-        val folder = EditText(this).apply { hint = "Folder"; setText("Bookmarks") }
-        box.addView(title); box.addView(folder)
-        AlertDialog.Builder(this).setTitle("Save bookmark").setView(box).setPositiveButton("Save") { _, _ ->
-            val result = runCatching { bookmarks.add(currentUrl, title.text.toString(), folder.text.toString()) }
-            val message = result.fold(
-                onSuccess = { saved -> if (saved == null) "Only HTTP(S) pages can be bookmarked" else "Bookmark saved" },
-                onFailure = { "Bookmark couldn't be saved. Please try again." }
-            )
-            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-        }.setNegativeButton("Cancel", null).show()
-    }
+    private fun libraryUi() = BrowserLibraryUi(
+        context = this,
+        bookmarks = bookmarks,
+        readingList = readingList,
+        history = history,
+        downloads = downloads,
+        settings = settings,
+        tabManagerProvider = currentTabManagerProvider,
+        currentUrl = { currentUrl },
+        dp = ::dp,
+        simpleWatcher = ::simpleWatcher,
+        navigate = ::navigate,
+        promptText = ::promptText
+    )
 
-    private fun showBookmarks() {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(4)) }
-        val search = EditText(this).apply { hint = "Search bookmarks" }
-        val folder = Spinner(this)
-        val list = ListView(this)
-        val folders = bookmarks.folders()
-        folder.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, folders)
-        box.addView(search); box.addView(folder); box.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(360)))
-        var rows = emptyList<Bookmark>()
-        fun refresh() {
-            rows = bookmarks.search(search.text.toString(), folder.selectedItem?.toString())
-            list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_2, android.R.id.text1,
-                rows.map { "${it.title}\n${it.folder} · ${it.url}" })
-        }
-        search.addTextChangedListener(simpleWatcher { refresh() }); folder.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = refresh()
-        }
-        list.setOnItemClickListener { _, _, position, _ -> navigate(rows[position].url) }
-        list.setOnItemLongClickListener { _, _, position, _ -> showBookmarkActions(rows[position]); true }
-        AlertDialog.Builder(this).setTitle("Bookmarks").setView(box).setPositiveButton("Done", null)
-            .setNeutralButton("Add current") { _, _ -> addCurrentBookmark() }.show()
-        refresh()
-    }
-
-    private fun showBookmarkActions(bookmark: Bookmark) {
-        val actions = arrayOf("Open", "Rename", "Move to folder", "Delete")
-        AlertDialog.Builder(this).setTitle(bookmark.title).setItems(actions) { _, which -> when (which) {
-            0 -> navigate(bookmark.url)
-            1 -> promptText("Bookmark title", bookmark.title) { title -> performBookmarkEdit { bookmarks.updateTitle(bookmark.id, title) } }
-            2 -> promptText("Folder name", bookmark.folder) { folder -> performBookmarkEdit { bookmarks.moveToFolder(bookmark.id, folder) } }
-            3 -> AlertDialog.Builder(this).setMessage("Delete this bookmark?").setPositiveButton("Delete") { _, _ ->
-                performBookmarkEdit { bookmarks.remove(bookmark.id) }
-            }
-                .setNegativeButton("Cancel", null).show()
-        } }.show()
-    }
-
-    private fun performBookmarkEdit(action: () -> Unit) {
-        runCatching(action).onFailure {
-            Toast.makeText(this, "Bookmark edit wasn't saved. Please try again.", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun addCurrentToReadingList() {
-        if (tabManager.active()?.mode != TabMode.NORMAL) {
-            Toast.makeText(this, "Reading List saves pages only from Normal tabs", Toast.LENGTH_LONG).show()
-            return
-        }
-        val title = tabManager.active()?.title?.takeIf { it.isNotBlank() } ?: currentUrl
-        val message = runCatching { readingList.add(currentUrl, title) }.fold(
-            onSuccess = { entry -> if (entry == null) "Only HTTP(S) pages can be saved" else "Saved to Reading List" },
-            onFailure = { "Reading List couldn't be saved. Please try again." }
-        )
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-    }
-
-    private fun showReadingList() {
-        if (tabManager.active()?.mode != TabMode.NORMAL) {
-            Toast.makeText(this, "Reading List is unavailable in Private and Guest tabs", Toast.LENGTH_LONG).show()
-            return
-        }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(4))
-        }
-        val search = EditText(this).apply { hint = "Search Reading List" }
-        val unread = CheckBox(this).apply { text = "Unread only" }
-        val list = ListView(this)
-        val empty = TextView(this).apply {
-            text = "No saved pages. Use the menu to save an HTTP(S) page for later."
-            setPadding(dp(16), dp(20), dp(16), dp(20))
-            gravity = Gravity.CENTER
-        }
-        box.addView(search)
-        box.addView(unread)
-        box.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(360)))
-        box.addView(empty)
-        list.emptyView = empty
-        var rows = emptyList<ReadingListEntry>()
-        fun refresh() {
-            rows = readingList.search(search.text.toString(), unread.isChecked)
-            list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_2, android.R.id.text1,
-                rows.map { entry -> "${if (entry.isRead) "Read" else "Unread"} · ${entry.title}\n${entry.url}" })
-        }
-        search.addTextChangedListener(simpleWatcher { refresh() })
-        unread.setOnCheckedChangeListener { _, _ -> refresh() }
-        list.setOnItemClickListener { _, _, position, _ -> navigate(rows[position].url) }
-        list.setOnItemLongClickListener { _, _, position, _ ->
-            showReadingListActions(rows[position]) { refresh() }
-            true
-        }
-        AlertDialog.Builder(this).setTitle("Reading List").setView(box)
-            .setPositiveButton("Done", null)
-            .setNeutralButton("Save current") { _, _ -> addCurrentToReadingList() }
-            .show()
-        refresh()
-    }
-
-    private fun showReadingListActions(entry: ReadingListEntry, onChanged: () -> Unit) {
-        val toggleAction = if (entry.isRead) "Mark unread" else "Mark read"
-        AlertDialog.Builder(this).setTitle(entry.title)
-            .setItems(arrayOf("Open", toggleAction, "Remove from Reading List")) { _, which ->
-                when (which) {
-                    0 -> navigate(entry.url)
-                    1 -> runCatching { readingList.setRead(entry.id, !entry.isRead) }
-                        .onSuccess { onChanged() }
-                        .onFailure { Toast.makeText(this, "Reading List couldn't be updated.", Toast.LENGTH_LONG).show() }
-                    2 -> AlertDialog.Builder(this).setMessage("Remove this saved page?")
-                        .setPositiveButton("Remove") { _, _ ->
-                            runCatching { readingList.remove(entry.id) }
-                                .onSuccess { onChanged() }
-                                .onFailure { Toast.makeText(this, "Reading List couldn't be updated.", Toast.LENGTH_LONG).show() }
-                        }.setNegativeButton("Cancel", null).show()
-                }
-            }.show()
-    }
-
-    private fun showHistory() {
-        val dark = settings.read().darkMode
-        val background = Color.parseColor(if (dark) "#17151D" else "#F5F4F8")
-        val surface = Color.parseColor(if (dark) "#24212C" else "#FFFFFF")
-        val foreground = Color.parseColor(if (dark) "#E7E1EF" else "#40384A")
-        val muted = Color.parseColor(if (dark) "#B8B1C2" else "#827B89")
-        val divider = Color.parseColor(if (dark) "#393442" else "#E9E5EE")
-        val accent = Color.parseColor("#9B86C8")
-        val selectedBackground = Color.parseColor(if (dark) "#342D40" else "#F0EBF8")
-        val dialog = android.app.Dialog(this)
-        val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(background)
-            setPadding(dp(15), dp(8), dp(15), dp(8))
-        }
-        fun label(textValue: String, size: Float, color: Int, bold: Boolean = false) =
-            TextView(this).apply {
-                text = textValue
-                textSize = size
-                setTextColor(color)
-                if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
-                gravity = Gravity.CENTER_VERTICAL
-            }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), 0, 0, dp(5))
-        }
-        val title = label("History", 21f, foreground, true)
-        header.addView(title, LinearLayout.LayoutParams(0, dp(48), 1f))
-        val trashButton = Button(this).apply {
-            text = "🗑"
-            textSize = 18f
-            isAllCaps = false
-            minWidth = 0
-            minimumWidth = 0
-            setPadding(0, 0, 0, 0)
-            this.background = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
-            setTextColor(foreground)
-        }
-        val closeButton = Button(this).apply {
-            text = "×"
-            textSize = 26f
-            isAllCaps = false
-            minWidth = 0
-            minimumWidth = 0
-            setPadding(0, 0, 0, 0)
-            this.background = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
-            setTextColor(foreground)
-        }
-        header.addView(trashButton, LinearLayout.LayoutParams(dp(42), dp(44)))
-        header.addView(closeButton, LinearLayout.LayoutParams(dp(42), dp(44)))
-        page.addView(header)
-
-        val searchBox = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), 0, dp(10), 0)
-            this.background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(surface)
-                cornerRadius = dp(13).toFloat()
-                setStroke(dp(1), divider)
-            }
-        }
-        searchBox.addView(label("⌕", 21f, muted), LinearLayout.LayoutParams(dp(25), dp(42)))
-        val search = EditText(this).apply {
-            hint = "Search history"
-            textSize = 14f
-            setTextColor(foreground)
-            setHintTextColor(muted)
-            setSingleLine(true)
-            inputType = android.text.InputType.TYPE_CLASS_TEXT
-            this.background = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
-            setPadding(dp(3), 0, 0, 0)
-        }
-        searchBox.addView(search, LinearLayout.LayoutParams(0, dp(42), 1f))
-        page.addView(searchBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)).apply {
-            bottomMargin = dp(5)
-        })
-
-        val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
-        val rowsColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(rowsColumn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        page.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-
-        val selectedUrls = linkedSetOf<String>()
-        var visibleRows = emptyList<com.nova.browser.engine.NavigationRecord>()
-        val dateKey = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.getDefault())
-        val timeFormat = java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault())
-        val todayKey = dateKey.format(java.util.Date())
-        val yesterdayKey = dateKey.format(java.util.Date(System.currentTimeMillis() - 24L * 60L * 60L * 1000L))
-
-        fun refresh() {
-            rowsColumn.removeAllViews()
-            val query = search.text?.toString()?.trim().orEmpty()
-            visibleRows = history.search(query, 500)
-            title.text = if (selectedUrls.isEmpty()) "History" else "${selectedUrls.size} selected"
-            if (visibleRows.isEmpty()) {
-                rowsColumn.addView(label(if (query.isEmpty()) "No browsing history yet" else "No matching history", 13f, muted).apply {
-                    gravity = Gravity.CENTER
-                    setPadding(0, dp(42), 0, dp(42))
-                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(100)))
-                return
-            }
-            var previousGroup = ""
-            visibleRows.forEach { entry ->
-                val visited = java.util.Date(entry.visitedAt)
-                val key = if (entry.visitedAt > 0L) dateKey.format(visited) else "older"
-                val group = when (key) {
-                    todayKey -> "TODAY"
-                    yesterdayKey -> "YESTERDAY"
-                    "older" -> "OLDER"
-                    else -> java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(visited).uppercase()
-                }
-                if (group != previousGroup) {
-                    rowsColumn.addView(label(group, 10f, muted, true).apply {
-                        letterSpacing = 0.09f
-                        setPadding(dp(2), dp(11), 0, dp(5))
-                    }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(27)))
-                    previousGroup = group
-                }
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(5), 0, dp(3), 0)
-                    if (entry.url in selectedUrls) setBackgroundColor(selectedBackground)
-                }
-                val host = runCatching { java.net.URI(entry.url).host.orEmpty() }.getOrDefault("")
-                val favicon = label(host.firstOrNull()?.uppercaseChar()?.toString() ?: "•", 11f, accent, true).apply {
-                    gravity = Gravity.CENTER
-                    this.background = android.graphics.drawable.GradientDrawable().apply {
-                        setColor(selectedBackground)
-                        cornerRadius = dp(7).toFloat()
-                    }
-                }
-                row.addView(favicon, LinearLayout.LayoutParams(dp(25), dp(25)).apply { rightMargin = dp(9) })
-                row.addView(label(entry.url, 12f, foreground), LinearLayout.LayoutParams(0, dp(42), 1f))
-                row.addView(label(if (entry.visitedAt > 0L) timeFormat.format(visited) else "", 10f, muted).apply {
-                    gravity = Gravity.CENTER_VERTICAL or Gravity.RIGHT
-                })
-                row.setOnClickListener {
-                    if (selectedUrls.isNotEmpty()) {
-                        if (!selectedUrls.add(entry.url)) selectedUrls.remove(entry.url)
-                        refresh()
-                    } else navigate(entry.url)
-                }
-                row.setOnLongClickListener {
-                    if (!selectedUrls.add(entry.url)) selectedUrls.remove(entry.url)
-                    refresh()
-                    true
-                }
-                rowsColumn.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(43)))
-                rowsColumn.addView(View(this).apply { setBackgroundColor(divider) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
-            }
-        }
-
-        fun confirmDelete(message: String, action: () -> Boolean) {
-            AlertDialog.Builder(this)
-                .setTitle("Delete browsing history?")
-                .setMessage(message)
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Delete") { _, _ ->
-                    runCatching(action).onSuccess { saved ->
-                        if (saved) {
-                            selectedUrls.clear()
-                            refresh()
-                            Toast.makeText(this, "Browsing history deleted", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(this, "History couldn't be deleted. Please try again.", Toast.LENGTH_LONG).show()
-                        }
-                    }.onFailure {
-                        Toast.makeText(this, "History couldn't be deleted. Please try again.", Toast.LENGTH_LONG).show()
-                    }
-                }.show()
-        }
-
-        val rangePopupContent = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(10), dp(12), dp(9))
-            setBackground(android.graphics.drawable.GradientDrawable().apply {
-                setColor(surface)
-                cornerRadius = dp(15).toFloat()
-                setStroke(dp(1), divider)
-            })
-            elevation = dp(14).toFloat()
-        }
-        rangePopupContent.addView(label("Clear browsing history", 12f, foreground, true).apply {
-            setPadding(dp(3), dp(2), 0, dp(8))
-        })
-        val rangeOptions = listOf(
-            "Last 15 minutes" to 15L * 60_000L,
-            "Last hour" to 60L * 60_000L,
-            "Last 6 hours" to 6L * 60L * 60_000L,
-            "Last 12 hours" to 12L * 60L * 60_000L,
-            "Last 24 hours" to 24L * 60L * 60_000L,
-            "Last 1 week" to 7L * 24L * 60L * 60_000L,
-            "All time" to Long.MAX_VALUE
-        )
-        val radioGroup = android.widget.RadioGroup(this).apply { orientation = android.widget.RadioGroup.VERTICAL }
-        var selectedRange = rangeOptions[4]
-        rangeOptions.forEachIndexed { index, option ->
-            val radio = android.widget.RadioButton(this).apply {
-                text = option.first
-                textSize = 12f
-                setTextColor(foreground)
-                buttonTintList = android.content.res.ColorStateList.valueOf(accent)
-                id = View.generateViewId()
-                setPadding(dp(2), 0, 0, 0)
-            }
-            radioGroup.addView(radio, android.widget.RadioGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)))
-            if (index == 4) radio.isChecked = true
-            radio.setOnClickListener { selectedRange = option }
-        }
-        rangePopupContent.addView(radioGroup)
-        val popupButtons = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, 0)
-        }
-        val popupCancel = Button(this).apply { text = "Cancel"; isAllCaps = false; textSize = 11f; setTextColor(foreground) }
-        val popupDelete = Button(this).apply { text = "Delete"; isAllCaps = false; textSize = 11f; setTextColor(Color.WHITE); backgroundTintList = android.content.res.ColorStateList.valueOf(accent) }
-        popupButtons.addView(popupCancel)
-        popupButtons.addView(popupDelete)
-        rangePopupContent.addView(popupButtons)
-        val rangePopup = android.widget.PopupWindow(rangePopupContent, dp(220), ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
-            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-            isOutsideTouchable = true
-            elevation = dp(14).toFloat()
-        }
-        trashButton.setOnClickListener {
-            if (selectedUrls.isNotEmpty()) {
-                confirmDelete("Delete ${selectedUrls.size} selected history item(s)? Bookmarks and downloads will not be affected.") {
-                    history.removeAll(selectedUrls.toList())
-                }
-            } else if (!rangePopup.isShowing) {
-                rangePopup.showAsDropDown(trashButton, -dp(220) + trashButton.width, dp(2))
-            }
-        }
-        popupCancel.setOnClickListener { rangePopup.dismiss() }
-        popupDelete.setOnClickListener {
-            rangePopup.dismiss()
-            val cutoff = selectedRange.second
-            val description = selectedRange.first.lowercase()
-            confirmDelete("Delete history from $description? This cannot be undone.") {
-                if (cutoff == Long.MAX_VALUE) history.clear()
-                else {
-                    val threshold = System.currentTimeMillis() - cutoff
-                    history.removeVisitedSince(threshold)
-                }
-            }
-        }
-
-        val footer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), dp(7), dp(2), dp(2))
-        }
-        val count = label("Normal browsing history", 10f, muted)
-        footer.addView(count, LinearLayout.LayoutParams(0, dp(30), 1f))
-        val done = Button(this).apply {
-            text = "Done"
-            isAllCaps = false
-            textSize = 12f
-            setTextColor(Color.WHITE)
-            backgroundTintList = android.content.res.ColorStateList.valueOf(accent)
-            setOnClickListener { rangePopup.dismiss(); dialog.dismiss() }
-        }
-        footer.addView(done)
-        page.addView(footer)
-        search.addTextChangedListener(simpleWatcher { refresh() })
-        closeButton.setOnClickListener { rangePopup.dismiss(); dialog.dismiss() }
-        dialog.setContentView(page)
-        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background))
-        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        dialog.setOnDismissListener { rangePopup.dismiss() }
-        refresh()
-        dialog.show()
-        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-    }
-
-    private fun showDownloads() {
-        val scroll = ScrollView(this)
-        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
-        scroll.addView(column)
-        fun refresh() {
-            column.removeAllViews()
-            val items = downloads.all().sortedByDescending { it.createdAt }
-            if (items.isEmpty()) { column.addView(TextView(this).apply { text = "No downloads yet."; setPadding(dp(8), dp(16), dp(8), dp(16)) }); return }
-            items.forEach { record ->
-                val progress = downloads.progress(record)
-                val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(10), dp(8), dp(10)) }
-                val label = TextView(this).apply {
-                    text = "${record.title}\n${record.url}\n${downloadStatusLabel(progress)}"
-                    setTextColor(Color.WHITE); textSize = 13f
-                }
-                row.addView(label)
-                if (progress != null && progress.totalBytes > 0 && progress.status == DownloadManager.STATUS_RUNNING) {
-                    row.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                        max = 100; this.progress = progress.percent
-                    })
-                    row.addView(TextView(this).apply { text = "${progress.percent}% · ${formatBytes(progress.downloadedBytes)} / ${formatBytes(progress.totalBytes)}"; setTextColor(Color.LTGRAY) })
-                }
-                val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                val open = Button(this).apply { text = "Open"; isAllCaps = false; setOnClickListener { openDownload(record) } }
-                val activeTransfer = progress?.status == DownloadManager.STATUS_RUNNING ||
-                    progress?.status == DownloadManager.STATUS_PENDING || progress?.status == DownloadManager.STATUS_PAUSED
-                val cancel = Button(this).apply {
-                    text = if (activeTransfer) "Cancel" else "Remove from list"
-                    isAllCaps = false
-                    setOnClickListener {
-                        if (activeTransfer) {
-                            AlertDialog.Builder(this@MainActivity).setTitle("Cancel download?")
-                                .setMessage("Nova will re-check the transfer before canceling. If Android completes the download between that check and cancellation, the completed file may also be removed. Keep the download if you cannot risk losing it.")
-                                .setPositiveButton("Cancel transfer") { _, _ ->
-                                    when (downloads.cancelIfActive(record)) {
-                                        DownloadCancelResult.CANCELLED -> Toast.makeText(this@MainActivity, "Download cancelled", Toast.LENGTH_SHORT).show()
-                                        DownloadCancelResult.ALREADY_FINISHED -> {
-                                            downloads.removeRecord(record)
-                                            Toast.makeText(this@MainActivity, "Download had finished; its file was kept", Toast.LENGTH_LONG).show()
-                                        }
-                                        DownloadCancelResult.STOPPED, DownloadCancelResult.NOT_FOUND -> {
-                                            downloads.removeRecord(record)
-                                            Toast.makeText(this@MainActivity, "No active transfer was found; the file was not removed", Toast.LENGTH_LONG).show()
-                                        }
-                                        DownloadCancelResult.STILL_ACTIVE, DownloadCancelResult.UNKNOWN ->
-                                            Toast.makeText(this@MainActivity, "Android did not confirm cancellation; the transfer remains in the list", Toast.LENGTH_LONG).show()
-                                    }
-                                    refresh()
-                                }.setNegativeButton("Keep download", null).show()
-                        } else {
-                            downloads.removeRecord(record)
-                            refresh()
-                        }
-                    }
-                }
-                actions.addView(open, LinearLayout.LayoutParams(0, dp(42), 1f)); actions.addView(cancel, LinearLayout.LayoutParams(0, dp(42), 1f))
-                row.addView(actions); column.addView(row)
-                val divider = View(this).apply { setBackgroundColor(Color.DKGRAY) }
-                column.addView(divider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
-            }
-        }
-        refresh()
-        AlertDialog.Builder(this).setTitle("Downloads").setView(scroll).setPositiveButton("Done", null)
-            .setNeutralButton("Refresh", null).show().also { dialog ->
-                dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener { refresh() }
-            }
-    }
-
-    private fun downloadStatusLabel(progress: com.nova.browser.data.DownloadProgress?): String = when (progress?.status) {
-        DownloadManager.STATUS_PENDING -> "Queued"
-        DownloadManager.STATUS_RUNNING -> "Downloading"
-        DownloadManager.STATUS_PAUSED -> "Paused"
-        DownloadManager.STATUS_SUCCESSFUL -> "Completed"
-        DownloadManager.STATUS_FAILED -> "Failed (reason ${progress.reason})"
-        else -> "Status unavailable"
-    }
-    private fun formatBytes(value: Long): String = when {
-        value < 1024 -> "$value B"
-        value < 1024 * 1024 -> "%.1f KB".format(value / 1024.0)
-        else -> "%.1f MB".format(value / (1024.0 * 1024.0))
-    }
-    private fun openDownload(record: DownloadRecord) {
-        val uri = downloads.resolveContentUri(record)
-        if (uri == null) { Toast.makeText(this, "Download is not complete or file is unavailable", Toast.LENGTH_SHORT).show(); return }
-        runCatching { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, contentResolver.getType(uri) ?: "*/*")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
-            .onFailure { Toast.makeText(this, "No app can open this download", Toast.LENGTH_SHORT).show() }
-    }
-
+    private fun addCurrentBookmark() = libraryUi().addCurrentBookmark()
+    private fun showBookmarks() = libraryUi().showBookmarks()
+    private fun addCurrentToReadingList() = libraryUi().addCurrentToReadingList()
+    private fun showReadingList() = libraryUi().showReadingList()
+    private fun showHistory() = libraryUi().showHistory()
+    private fun showDownloads() = libraryUi().showDownloads()
+    private fun formatBytes(value: Long): String = DownloadPresentationFormatter.formatBytes(value)
 
     private fun openPasswordVault() {
         val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
@@ -5435,10 +4460,8 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         unregisterHomeConnectivityCallback()
         if (isFinishing) AutofillPageContext.clear(this)
-        if (browserSyncReceiverRegistered) {
-            runCatching { unregisterReceiver(browserSyncReceiver) }
-            browserSyncReceiverRegistered = false
-        }
+        browserSyncReceiver?.stop()
+        browserSyncReceiver = null
         if (::passwordVault.isInitialized) passwordVault.lock()
         persistTabs()
         pendingFilePrompt?.let { pending ->
