@@ -90,9 +90,20 @@ jobs:
           emulator-boot-timeout: 900
           disable-animations: true
           disable-spellchecker: true
-          script: ./gradlew --no-daemon :app:connectedDebugAndroidTest
-      - uses: actions/upload-artifact@v7
+          script: ./gradlew --no-daemon :app:connectedDebugAndroidTest --stacktrace --info
+      - name: Upload Android instrumentation test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nova-android-instrumentation-reports
+          path: |
+            app/build/reports/androidTests/connected/debug
+            app/build/outputs/androidTest-results/connected/debug
+          if-no-files-found: warn
+      - name: Upload debug APK artifact
+        if: always()
+        uses: actions/upload-artifact@v7
         with:
           name: nova-debug-apk-arm64
           path: app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
-          if-no-files-found: error
+          if-no-files-found: warn
