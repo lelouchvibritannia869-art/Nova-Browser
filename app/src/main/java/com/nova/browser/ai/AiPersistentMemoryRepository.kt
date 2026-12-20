@@ -8,8 +8,13 @@ class AiPersistentMemoryRepository(context: Context) {
     private val store = AiEncryptedStore(context, "memory.bin", "nova_ai_memory_v1")
     private val lock = Any()
     fun isEnabled() = synchronized(lock) { read().optBoolean("enabled", false) }
-    fun setEnabled(enabled: Boolean) = synchronized(lock) { write(read().put("enabled", enabled)) }
-    fun savedMemory(): String? = synchronized(lock) { read().optString("memory").takeIf { it.isNotBlank() } }
+    fun setEnabled(enabled: Boolean) = synchronized(lock) {
+        if (enabled) write(read().put("enabled", true)) else store.clear()
+    }
+    fun savedMemory(): String? = synchronized(lock) {
+        val data = read()
+        if (!data.optBoolean("enabled", false)) null else data.optString("memory").takeIf { it.isNotBlank() }
+    }
     fun saveUserAuthoredMemory(text: String) = synchronized(lock) {
         val clean = text.trim().take(4_000); require(clean.isNotBlank()) { "Enter a memory note." }
         val data = read(); require(data.optBoolean("enabled", false)) { "Enable AI memory before saving." }

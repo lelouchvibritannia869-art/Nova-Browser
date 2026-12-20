@@ -444,8 +444,34 @@ class BrowserAgentTaskCoordinator(
                     ?.takeIf { it.succeeded }?.details?.get("untrustedPageText")
                 if (observation.isNullOrBlank()) return failAfterSuccessfulAction("Nova could not verify the page after the last action. Remaining actions were stopped.")
                 if (entry.cancellationFlag.get()) { entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED); checkpointStore?.clear(); return gate(BrowserAgentGateStatus.CANCELLED, entry.task, action, result = result) }
-                val fresh = runCatching { planner.replan(entry.task.userInstruction, completed, observationContext, observation, AiRequestCancellation()) }
-                    .getOrElse { return failAfterSuccessfulAction("Nova could not safely replan from the latest page: ${it.message ?: "Planning failed."}") }
+                val replanCancellation = AiRequestCancellation()
+                entry.planningCancellation = replanCancellation
+                if (entry.cancellationFlag.get()) replanCancellation.cancel()
+                val fresh = try {
+                    planner.replan(entry.task.userInstruction, completed, observationContext, observation, replanCancellation)
+                } catch (error: Exception) {
+                    if (entry.cancellationFlag.get() || replanCancellation.isCancelled) {
+                        entry.task = entry.task.copy(
+                            nextStepIndex = nextIndex,
+                            completedActions = completed,
+                            status = BrowserAgentTaskStatus.CANCELLED
+                        )
+                        checkpointStore?.clear()
+                        return gate(BrowserAgentGateStatus.CANCELLED, entry.task, action, result = result)
+                    }
+                    return failAfterSuccessfulAction("Nova could not safely replan from the latest page: ${error.message ?: "Planning failed."}")
+                } finally {
+                    if (entry.planningCancellation === replanCancellation) entry.planningCancellation = null
+                }
+                if (entry.cancellationFlag.get() || replanCancellation.isCancelled) {
+                    entry.task = entry.task.copy(
+                        nextStepIndex = nextIndex,
+                        completedActions = completed,
+                        status = BrowserAgentTaskStatus.CANCELLED
+                    )
+                    checkpointStore?.clear()
+                    return gate(BrowserAgentGateStatus.CANCELLED, entry.task, action, result = result)
+                }
                 if (fresh.clarification != null) {
                     entry.task = entry.task.copy(steps = completed + remaining, nextStepIndex = completed.size, completedActions = completed,
                         status = BrowserAgentTaskStatus.NEEDS_CLARIFICATION, summary = fresh.clarification, replanCount = entry.task.replanCount + 1)

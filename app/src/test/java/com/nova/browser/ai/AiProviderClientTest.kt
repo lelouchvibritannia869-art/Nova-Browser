@@ -91,6 +91,16 @@ class AiProviderClientTest {
     }
 
     @Test
+    fun providerResponseIsBoundedWhileReading() {
+        assertEquals("small response", AiProviderClient.readBounded(java.io.StringReader("small response")))
+        val oversized = runCatching {
+            AiProviderClient.readBounded(java.io.StringReader("x".repeat(100_001)))
+        }.exceptionOrNull()
+        assertTrue(oversized is AiProviderException)
+        assertEquals(AiFailureKind.INVALID_RESPONSE, (oversized as AiProviderException).kind)
+    }
+
+    @Test
     fun completionParserCombinesAllTextBlocksForSupportedProtocols() {
         val cancellation = AiRequestCancellation()
         val anthropic = AiProviderClient.parseCompletionResult(

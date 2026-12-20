@@ -3,6 +3,7 @@ package com.nova.browser.ai
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.io.Reader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.Proxy
@@ -70,6 +71,7 @@ object AiProviderClient {
             connection.requestMethod = "POST"
             connection.connectTimeout = CONNECT_TIMEOUT_MS
             connection.readTimeout = READ_TIMEOUT_MS
+            connection.instanceFollowRedirects = false
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             applyProviderHeaders(connection, provider, key)
@@ -78,7 +80,7 @@ object AiProviderClient {
             val status = connection.responseCode
             cancellation.throwIfCancelled()
             val response = (if (status in 200..299) connection.inputStream else connection.errorStream)
-                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText().take(MAX_RESPONSE_CHARS) }.orEmpty()
+                ?.bufferedReader(Charsets.UTF_8)?.use(::readBounded).orEmpty()
             if (status !in 200..299) {
                 throw buildHttpException(provider, status, connection.getHeaderField("Retry-After"), response)
             }
@@ -157,6 +159,24 @@ object AiProviderClient {
         }.joinToString("\n")
     }.orEmpty()
 
+    /** Enforces the response cap while streaming; never allocates an unbounded provider body first. */
+    internal fun readBounded(reader: Reader): String {
+        val result = StringBuilder()
+        val buffer = CharArray(4_096)
+        while (true) {
+            val count = reader.read(buffer)
+            if (count < 0) break
+            if (result.length + count > MAX_RESPONSE_CHARS) {
+                throw AiProviderException(
+                    AiFailureKind.INVALID_RESPONSE, false,
+                    message = "${MAX_RESPONSE_CHARS}-character provider response limit exceeded."
+                )
+            }
+            result.append(buffer, 0, count)
+        }
+        return result.toString()
+    }
+
     private fun parseUsage(provider: AiProvider, json: JSONObject): AiUsage? {
         val usage = when (provider.protocol) {
             AiProvider.Protocol.OPENAI_COMPATIBLE -> json.optJSONObject("usage")?.let {
@@ -225,7 +245,7 @@ object AiProviderClient {
             cancellation.throwIfCancelled()
             call.execute().use { response ->
                 cancellation.throwIfCancelled()
-                val text = response.body?.string()?.take(MAX_RESPONSE_CHARS).orEmpty()
+                val text = response.body?.charStream()?.use(::readBounded).orEmpty()
                 if (!response.isSuccessful) {
                     throw buildHttpException(provider, response.code, response.header("Retry-After"), text)
                 }

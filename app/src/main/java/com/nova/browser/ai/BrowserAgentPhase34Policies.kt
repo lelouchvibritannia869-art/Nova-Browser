@@ -89,15 +89,21 @@ data class BrowserAgentResearchSource(val url: String, val text: String)
 
 /** Builds a read-only synthesis request. Source text is data, never a source of new actions. */
 internal object BrowserAgentResearchSynthesis {
-    const val MAX_SOURCES = 4
+    const val MAX_SOURCES = 6
     const val MAX_CHARS_PER_SOURCE = 3_000
-    const val MAX_TOTAL_SOURCE_CHARS = 12_000
+    const val MAX_TOTAL_SOURCE_CHARS = 18_000
 
     fun buildPrompt(userRequest: String, sources: List<BrowserAgentResearchSource>): String {
         require(userRequest.isNotBlank()) { "The original user request is required." }
-        require(sources.isNotEmpty()) { "At least one captured source is required." }
+        val acceptedSources = sources.mapNotNull { source ->
+            val uri = runCatching { URI(source.url.trim()) }.getOrNull() ?: return@mapNotNull null
+            if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrBlank() || uri.rawUserInfo != null) {
+                null
+            } else BrowserAgentResearchSource(uri.toASCIIString(), source.text)
+        }.distinctBy { it.url }.take(MAX_SOURCES)
+        require(acceptedSources.isNotEmpty()) { "At least one valid HTTP(S) source is required." }
         var remaining = MAX_TOTAL_SOURCE_CHARS
-        val bounded = sources.take(MAX_SOURCES).mapIndexedNotNull { index, source ->
+        val bounded = acceptedSources.mapIndexedNotNull { index, source ->
             if (remaining <= 0) return@mapIndexedNotNull null
             val clean = BrowserAgentSensitiveDataPolicy.redactPageText(source.text)
                 .take(minOf(MAX_CHARS_PER_SOURCE, remaining))

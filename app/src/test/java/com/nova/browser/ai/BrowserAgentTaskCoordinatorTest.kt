@@ -77,6 +77,51 @@ class BrowserAgentTaskCoordinatorTest {
         assertEquals(1, coordinator.getTask(task.id)?.replanCount)
     }
 
+    @Test fun cancellationStopsProviderRequestDuringDynamicReplanning() {
+        val replanStarted = CountDownLatch(1)
+        val original = BrowserAgentPlan("Navigate then click", listOf(
+            BrowserAgentAction(type = BrowserAgentActionType.NAVIGATE, description = "Open", arguments = mapOf("url" to "https://example.com")),
+            BrowserAgentAction(type = BrowserAgentActionType.CLICK, description = "Old target", arguments = mapOf("targetText" to "Old"))
+        ))
+        val planner = object : BrowserAgentPlanner {
+            override fun plan(userInstruction: String, context: BrowserAgentContext) = original
+            override fun replan(
+                originalInstruction: String,
+                completedActions: List<BrowserAgentAction>,
+                context: BrowserAgentContext,
+                latestPageObservation: String,
+                cancellation: AiRequestCancellation
+            ): BrowserAgentPlan {
+                replanStarted.countDown()
+                while (!cancellation.isCancelled) Thread.sleep(5)
+                cancellation.throwIfCancelled()
+                return BrowserAgentPlan("Should not be accepted", emptyList(), "Cancelled")
+            }
+        }
+        val api = object : BrowserAgentControlApi {
+            override fun execute(action: BrowserAgentAction, context: BrowserAgentContext,
+                cancellation: BrowserAgentCancellationSignal): BrowserAgentActionResult =
+                if (action.type == BrowserAgentActionType.EXTRACT_PAGE_TEXT) {
+                    BrowserAgentActionResult(true, "Observed", mapOf("untrustedPageText" to "Fresh page"))
+                } else BrowserAgentActionResult(true, "Navigation completed")
+        }
+        val coordinator = BrowserAgentTaskCoordinator(planner, api)
+        val task = coordinator.startUserTask("Open and inspect", context(TabMode.NORMAL))
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val running = pool.submit<BrowserAgentStepGate> {
+                coordinator.prepareNextStep(task.id, context(TabMode.NORMAL))
+            }
+            assertTrue(replanStarted.await(2, TimeUnit.SECONDS))
+            coordinator.cancelTask(task.id)
+            val result = running.get(2, TimeUnit.SECONDS)
+            assertEquals(BrowserAgentGateStatus.CANCELLED, result.status)
+            assertEquals(BrowserAgentTaskStatus.CANCELLED, coordinator.getTask(task.id)?.status)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
     @Test fun approvalTokenCannotBeReused() {
         val api = RecordingControlApi()
         val coordinator = coordinator(api, oneStepPlan())

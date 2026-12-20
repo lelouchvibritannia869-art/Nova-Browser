@@ -32,7 +32,12 @@ internal class AiEncryptedStore(context: Context, private val name: String, priv
             catch (_: Exception) { java.nio.file.Files.move(temp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
         } finally { temp.delete() }
     }
-    @Synchronized fun clear() { file.delete() }
+    /** Deletes the encryption key as well as ciphertext so cleared data cannot be recovered. */
+    @Synchronized fun clear() {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
+        if (file.exists()) check(file.delete()) { "Could not delete encrypted AI data." }
+    }
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(alias, null) as? SecretKey)?.let { return it }

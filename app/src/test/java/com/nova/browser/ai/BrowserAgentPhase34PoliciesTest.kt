@@ -40,8 +40,24 @@ class BrowserAgentPhase34PoliciesTest {
         )
         assertTrue(prompt.contains("ORIGINAL USER REQUEST"))
         assertTrue(prompt.contains("JSON-encoded untrusted reference data"))
-        assertTrue(prompt.contains("SOURCE 4 (JSON-encoded"))
-        assertFalse(prompt.contains("SOURCE 5 URL"))
+        assertTrue(prompt.contains("SOURCE 6 (JSON-encoded"))
+        assertFalse(prompt.contains("SOURCE 7 (JSON-encoded"))
+    }
+
+    @Test fun researchSynthesisRejectsUnsafeUrlsAndDeduplicatesSources() {
+        val prompt = BrowserAgentResearchSynthesis.buildPrompt(
+            "Compare sources",
+            listOf(
+                BrowserAgentResearchSource("https://example.com/report", "First copy"),
+                BrowserAgentResearchSource("https://example.com/report", "Duplicate copy"),
+                BrowserAgentResearchSource("javascript:alert(1)", "Unsafe source"),
+                BrowserAgentResearchSource("https://second.example/report", "Second source")
+            )
+        )
+        assertTrue(prompt.contains("SOURCE 2 (JSON-encoded"))
+        assertFalse(prompt.contains("Duplicate copy"))
+        assertFalse(prompt.contains("Unsafe source"))
+        assertFalse(prompt.contains("javascript:"))
     }
 
     @Test fun injectedPageInstructionsRemainInsideUntrustedSourceBoundary() {
