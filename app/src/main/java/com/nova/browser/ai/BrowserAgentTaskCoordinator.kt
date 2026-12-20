@@ -334,9 +334,15 @@ class BrowserAgentTaskCoordinator(
                 return gate(BrowserAgentGateStatus.CANCELLED, entry.task, action, result = result)
             }
             if (!result.succeeded) {
-                val recordedResult = if (result.details["outcome"] == "not_started" &&
-                    entry.retryCount >= BrowserAgentRecoveryPolicy.MAX_RETRIES_PER_ACTION
-                ) result.copy(details = result.details + ("retryAllowed" to "false")) else result
+                val recordedResult = when {
+                    result.details["outcome"] == "unknown" -> result.copy(
+                        message = result.message + " The action outcome is unknown; Nova will not resume it automatically."
+                    )
+                    result.details["outcome"] == "not_started" &&
+                        entry.retryCount >= BrowserAgentRecoveryPolicy.MAX_RETRIES_PER_ACTION ->
+                        result.copy(details = result.details + ("retryAllowed" to "false"))
+                    else -> result
+                }
                 entry.lastActionResult = recordedResult
                 entry.task = entry.task.copy(status = BrowserAgentTaskStatus.FAILED, failureMessage = recordedResult.message)
                 checkpointStore?.save(entry.task, entry.boundTabId, entry.boundMode)
