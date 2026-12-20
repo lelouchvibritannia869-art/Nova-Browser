@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "25"
@@ -33,7 +33,7 @@ jobs:
         run: cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 build --release -p nova-core
       - name: Validate Gradle Wrapper
         uses: gradle/actions/wrapper-validation@v4
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - name: Build ABI-split release APKs
         run: ./gradlew --no-daemon :app:assembleRelease
       - name: Detect signing configuration
@@ -70,22 +70,22 @@ jobs:
             "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose "$signed"
             rm "$apk"
           done
-      - name: Enforce 250 MiB per-APK size budget
+      - name: Enforce 250 MB per-APK size budget
         shell: bash
         run: |
           set -euo pipefail
-          max_bytes=$((250 * 1024 * 1024))
+          max_bytes=$((250 * 1000 * 1000))
           mapfile -t apks < <(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print | sort)
           if (( ${#apks[@]} == 0 )); then echo "::error::No release APKs were produced."; exit 1; fi
           for apk in "${apks[@]}"; do
             size_bytes="$(stat -c '%s' "$apk")"
-            size_mib="$(awk -v n="$size_bytes" 'BEGIN { printf "%.2f", n / 1048576 }')"
-            echo "$apk: $size_mib MiB ($size_bytes bytes)"
-            if (( size_bytes > max_bytes )); then echo "::error::$apk exceeds the 250 MiB APK limit."; exit 1; fi
+            size_mb="$(awk -v n="$size_bytes" 'BEGIN { printf "%.2f", n / 1000000 }')"
+            echo "$apk: $size_mb MB"
+            if (( size_bytes > max_bytes )); then echo "::error::$apk exceeds the 250 MB APK limit."; exit 1; fi
           done
       - name: Create SHA-256 release manifest
         run: find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: nova-android-release-${{ steps.signing.outputs.signed }}
           path: |

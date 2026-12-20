@@ -46,7 +46,7 @@ jobs:
                   "PHASE_STATUS.md must contain each Phase 1–12 row exactly once; "
                   f"missing={missing}, duplicates={duplicates}, unexpected={unexpected}"
               )
-          for token, source in [("250 MiB", acceptance), ("BrowserStack", acceptance), ("VPN", roadmap), ("Private/Guest", acceptance)]:
+          for token, source in [("250 MB", acceptance), ("BrowserStack", acceptance), ("VPN", roadmap), ("Private/Guest", acceptance)]:
               if token not in source:
                   raise SystemExit(f"Acceptance record is missing required disclosure: {token}")
           for token in ["automated", "physical-device", "BrowserStack", "signing"]:
@@ -65,8 +65,6 @@ jobs:
     steps:
       - name: Report external credential readiness
         env:
-          BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
-          BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -75,12 +73,7 @@ jobs:
         run: |
           set -euo pipefail
           report() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
-          if [[ -n "$BROWSERSTACK_USERNAME" && -n "$BROWSERSTACK_ACCESS_KEY" ]]; then
-            report "- BrowserStack credentials: configured (smoke run still required)."
-          else
-            report "- BrowserStack credentials: BLOCKED — add BROWSERSTACK_USERNAME and BROWSERSTACK_ACCESS_KEY."
-            echo "::warning::BrowserStack smoke cannot run until both repository secrets are configured."
-          fi
+          report "- BrowserStack: optional and not used; GitHub Actions emulator instrumentation is the automated smoke path."
           if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEY_ALIAS" && -n "$ANDROID_KEYSTORE_PASSWORD" && -n "$ANDROID_KEY_PASSWORD" ]]; then
             report "- Android signing credentials: configured (signed artifact verification still required)."
           else

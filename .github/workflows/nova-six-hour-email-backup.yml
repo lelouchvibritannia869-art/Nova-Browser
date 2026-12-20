@@ -20,7 +20,7 @@ jobs:
       GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
     steps:
       - name: Check out latest Nova source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: rebuild/android-foundation
           fetch-depth: 1

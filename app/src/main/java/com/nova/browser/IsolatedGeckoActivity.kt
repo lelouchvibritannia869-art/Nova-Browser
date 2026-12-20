@@ -147,6 +147,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        AutofillPageContext.clear(this)
         mode = runCatching { TabMode.valueOf(intent.getStringExtra(EXTRA_MODE) ?: "PRIVATE") }
             .getOrDefault(TabMode.PRIVATE)
         if (mode != TabMode.PRIVATE && mode != TabMode.GUEST) { finish(); return }
@@ -416,6 +417,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     pageLoading = true
                     loadedPageUrl = url
                     loadedPageGeneration += 1L
+                    agentEngineAdapter?.onPageStarted?.invoke(url)
                     runOnUiThread {
                         findDialogPageInvalidation?.invoke()
                         address.setText(url)
@@ -424,11 +426,22 @@ class IsolatedGeckoActivity : ComponentActivity() {
                 }
                 override fun onPageStop(session: GeckoSession, success: Boolean) {
                     pageLoading = false
+                    val finishedUrl = loadedPageUrl
+                    if (success) agentEngineAdapter?.onPageFinished?.invoke(finishedUrl)
+                    else agentEngineAdapter?.onPageError?.invoke(finishedUrl)
                 }
             }
             next.contentDelegate = object : GeckoSession.ContentDelegate {
                 override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
                     handleExternalResponse(response)
+                }
+
+                override fun onTitleChange(session: GeckoSession, title: String) {
+                    if (title.startsWith(NovaHomePage.BEST_SCORE_TITLE_PREFIX)) {
+                        title.removePrefix(NovaHomePage.BEST_SCORE_TITLE_PREFIX).toIntOrNull()
+                            ?.takeIf { it in 0..1_000_000_000 }
+                            ?.let { NovaHomePage.saveBestScore(this@IsolatedGeckoActivity, it) }
+                    }
                 }
             }
             next.navigationDelegate = object : GeckoSession.NavigationDelegate {
@@ -500,7 +513,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private fun homeUrl(): String {
         val saved = settings.read()
         return if (saved.homePage.isBlank() || saved.homePage == "nova://home" || saved.homePage == "about:home")
-            NovaHomePage.dataUri(saved.searchProvider, saved.homePageTheme) else saved.homePage
+            NovaHomePage.dataUri(saved.searchProvider, saved.homePageTheme, NovaHomePage.bestScore(this), NovaHomePage.isOffline(this)) else saved.homePage
     }
 
     private fun navigate(input: String) {
@@ -513,7 +526,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
             return
         }
         val saved = settings.read()
-        val generatedHome = NovaHomePage.dataUri(saved.searchProvider, saved.homePageTheme)
+        val generatedHome = NovaHomePage.dataUri(saved.searchProvider, saved.homePageTheme, NovaHomePage.bestScore(this), NovaHomePage.isOffline(this))
         val resolved = when {
             raw == "about:home" || raw == "nova://home" -> raw
             raw == generatedHome -> generatedHome
