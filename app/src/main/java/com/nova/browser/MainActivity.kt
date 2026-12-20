@@ -1236,14 +1236,6 @@ class MainActivity : ComponentActivity() {
         var incognito = tab.mode != TabMode.NORMAL || aiTemporaryChatTabs.contains(tab.id)
         var persistentHistory = tab.mode == TabMode.NORMAL && !incognito
         var autoModel = true
-        var selectedEffort = "Medium"
-        val toolStates = linkedMapOf(
-            "Web search" to true,
-            "Data analysis" to false,
-            "Image generation" to true,
-            "Connected apps" to false,
-            "Projects & workspaces" to true
-        )
         val dialog = android.app.Dialog(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1307,7 +1299,6 @@ class MainActivity : ComponentActivity() {
         }
         var selectedProvider = providerSettings.provider()
         var modelButton: TextView? = null
-        var effortButton: TextView? = null
         var historyExpanded = false
         var historyList: LinearLayout? = null
         var lastFailedPrompt: String? = null
@@ -1487,18 +1478,6 @@ class MainActivity : ComponentActivity() {
                         }.setNegativeButton("Cancel", null).show()
                 }.show()
         }
-        fun showEffortPicker() {
-            val values = arrayOf("Low", "Medium", "Hard", "Extra Hard", "Max")
-            AlertDialog.Builder(this).setTitle("Reasoning effort")
-                .setSingleChoiceItems(values, values.indexOf(selectedEffort)) { d, index ->
-                    selectedEffort = values[index]
-                    d.dismiss()
-                    effortButton?.text = selectedEffort
-                    Toast.makeText(this, "Effort preference saved for this chat. Provider support varies.", Toast.LENGTH_SHORT).show()
-                    renderConversation()
-                }.setNegativeButton("Close", null).show()
-        }
-
         fun currentProvider(): AiProvider = providers.getOrElse(providerSpinner.selectedItemPosition) { selectedProvider }
 
         fun runBrowserAgentPrompt(cleanPrompt: String) {
@@ -2173,14 +2152,10 @@ class MainActivity : ComponentActivity() {
         }
         settingsPanel.addView(historyList!!)
         addDivider(settingsPanel)
-        settingsPanel.addView(label("TOOLS", 11f, colors()[4], true))
-        toolStates.forEach { (name, initial) ->
-            addSettingRow(name, if (name == "Web search") "Uses a provider that supports web search" else "Availability depends on connected provider support", initial) { toolStates[name] = it }
-        }
+        settingsPanel.addView(label("AVAILABLE FEATURES", 11f, colors()[4], true))
+        settingsPanel.addView(label("AI chat, page summarization, browser-agent actions and provider-specific image generation are available where supported. Tool integrations, voice, file/image attachments and long-term AI memory are not exposed as working controls yet.", 12f, colors()[4]))
         addDivider(settingsPanel)
         settingsPanel.addView(label("PREFERENCES", 11f, colors()[4], true))
-        addSettingRow("Memory", "Provider and conversation memory settings", true) { toolStates["Memory"] = it }
-        addSettingRow("Voice", "Voice features when available", false) { toolStates["Voice"] = it }
         addSettingRow("Temporary chat", "Not saved to chat history", incognito) { value ->
             incognito = value
             updatePersistentMode()
@@ -2220,20 +2195,10 @@ class MainActivity : ComponentActivity() {
         composerCard.addView(messageInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val composerControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         lateinit var plusButton: TextView
-        plusButton = chip("＋") {
-            PopupMenu(this, plusButton).apply {
-                menu.add("Photos").setOnMenuItemClickListener { Toast.makeText(this@MainActivity, "Image attachments are not supported in the current AI chat yet.", Toast.LENGTH_SHORT).show(); true }
-                menu.add("Files").setOnMenuItemClickListener { Toast.makeText(this@MainActivity, "File attachments are not supported in the current AI chat yet.", Toast.LENGTH_SHORT).show(); true }
-                menu.add("Camera").setOnMenuItemClickListener { Toast.makeText(this@MainActivity, "Camera attachments are not supported in the current AI chat yet.", Toast.LENGTH_SHORT).show(); true }
-                menu.add("Connectors / API keys").setOnMenuItemClickListener { showAiKeyManager(); true }
-                show()
-            }
-        }
+        plusButton = chip("＋") { showAiKeyManager() }
         composerControls.addView(plusButton, LinearLayout.LayoutParams(dp(38), dp(38)))
         modelButton = chip(if (autoModel) "Auto" else selectedProvider.label) { showProviderPicker() }
         composerControls.addView(modelButton!!, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)).apply { leftMargin = dp(6) })
-        effortButton = chip(selectedEffort) { showEffortPicker() }
-        composerControls.addView(effortButton!!, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)).apply { leftMargin = dp(5) })
         composerControls.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         val sendButton = TextView(this).apply {
             text = "↑"
