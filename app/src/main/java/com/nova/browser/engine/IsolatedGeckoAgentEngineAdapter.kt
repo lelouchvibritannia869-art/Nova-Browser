@@ -26,6 +26,8 @@ class IsolatedGeckoAgentEngineAdapter(
     }
 
     override val type: EngineType = EngineType.GECKO
+    override val supportsStopLoading: Boolean get() = true
+    override val supportsDesktopMode: Boolean get() = true
     override val documentGeneration: Long get() = runCatching(documentGenerationProvider).getOrDefault(0L)
     override var onPageStarted: ((String) -> Unit)? = null
     override var onPageError: ((String?) -> Unit)? = null
@@ -53,6 +55,15 @@ class IsolatedGeckoAgentEngineAdapter(
 
     override fun reload() {
         check(isSessionAvailable()) { "The isolated Gecko session or its protected route is unavailable." }
+        session.reload()
+    }
+
+    override fun stopLoading(): Boolean = isSessionAvailable() && runCatching { session.stop(); true }.getOrDefault(false)
+
+    override fun setDesktopMode(enabled: Boolean) {
+        check(isSessionAvailable()) { "The isolated Gecko session or protected route is unavailable." }
+        session.settings.setUserAgentMode(if (enabled) org.mozilla.geckoview.GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else org.mozilla.geckoview.GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
+        session.settings.setViewportMode(if (enabled) org.mozilla.geckoview.GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else org.mozilla.geckoview.GeckoSessionSettings.VIEWPORT_MODE_MOBILE)
         session.reload()
     }
 

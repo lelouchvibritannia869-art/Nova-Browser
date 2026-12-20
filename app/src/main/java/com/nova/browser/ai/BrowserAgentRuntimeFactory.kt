@@ -20,7 +20,8 @@ class BrowserAgentRuntime internal constructor(
 
     fun currentContext(): BrowserAgentContext {
         val current = runCatching(isCurrentTarget).getOrDefault(false)
-        return BrowserAgentContext(mode, current, current, tabId, engine, engine.documentGeneration)
+        return BrowserAgentContext(mode, current, current, tabId, engine, engine.documentGeneration,
+            supportsStopLoading = engine.supportsStopLoading, supportsDesktopMode = engine.supportsDesktopMode)
     }
 
     /** Call only when the explicit user request needs the current page as reference data. */

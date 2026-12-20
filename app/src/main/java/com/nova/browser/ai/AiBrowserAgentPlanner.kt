@@ -39,12 +39,16 @@ class AiBrowserAgentPlanner(context: Context, private val providerProxy: () -> P
                 BrowserAgentActionType.RELOAD, BrowserAgentActionType.SEARCH_WEB, BrowserAgentActionType.EXTRACT_PAGE_TEXT,
                 BrowserAgentActionType.FIND_IN_PAGE, BrowserAgentActionType.CLEAR_FIND_IN_PAGE,
                 BrowserAgentActionType.CLICK, BrowserAgentActionType.TYPE_TEXT, BrowserAgentActionType.SCROLL,
-                BrowserAgentActionType.SUBMIT_FORM, BrowserAgentActionType.DOWNLOAD_FILE
+                BrowserAgentActionType.SUBMIT_FORM, BrowserAgentActionType.SCROLL_TO_TOP,
+                BrowserAgentActionType.SCROLL_TO_BOTTOM, BrowserAgentActionType.SCROLL_TO_ELEMENT, BrowserAgentActionType.DOWNLOAD_FILE
             ).let { base ->
                 if (context.mode == TabMode.NORMAL) base + listOf(
                     BrowserAgentActionType.OPEN_TAB, BrowserAgentActionType.CLOSE_TAB, BrowserAgentActionType.SELECT_TAB,
                     BrowserAgentActionType.SET_BROWSER_SETTING, BrowserAgentActionType.ADD_BOOKMARK
                 ) else base
+            }.let { base ->
+                base + (if (context.supportsStopLoading) listOf(BrowserAgentActionType.STOP_LOADING) else emptyList()) +
+                    (if (context.supportsDesktopMode) listOf(BrowserAgentActionType.SET_DESKTOP_MODE) else emptyList())
             }.joinToString(", ") { it.name }
             val prompt = """
                 Create a browser task plan for this explicit user request.
@@ -65,6 +69,10 @@ class AiBrowserAgentPlanner(context: Context, private val providerProxy: () -> P
                 - CLICK: exactly one of selector or targetText
                 - TYPE_TEXT: exactly one of selector or fieldLabel, plus text; prefer a fieldLabel shown in page data
                 - SCROLL: direction (up or down), optional pixels from 100 to 1200
+                - SCROLL_TO_TOP, SCROLL_TO_BOTTOM: no arguments; move the active document viewport only
+                - SCROLL_TO_ELEMENT: exactly one of selector or targetText; scroll to one visible element without activating it
+                - SET_DESKTOP_MODE: enabled (true or false); affects only this tab, requires approval and must be the final action
+                - STOP_LOADING: no arguments; stop the current navigation if supported by the active engine; must be the final action
                 - SUBMIT_FORM: selector for the specific form
                 - DOWNLOAD_FILE: url (absolute HTTP(S) URL only), optional title; GET only, no POST or credentials; this must be the final action
                 - OPEN_TAB (Normal mode only): url (absolute HTTP(S) URL), optional title; opens a background tab without changing the active task tab

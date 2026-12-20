@@ -20,6 +20,32 @@ class BrowserAgentPlanParserTest {
         assertEquals(BrowserAgentActionType.DOWNLOAD_FILE, plan.steps.single().type)
         assertEquals("https://example.com/report.pdf", plan.steps.single().arguments["url"])
     }
+    @Test fun parsesNewSafeEngineActions() {
+        val plan = BrowserAgentPlanParser.parse(
+            """{"summary":"Adjust page","steps":[{"action":"SCROLL_TO_TOP","description":"Move to top"},{"action":"SET_DESKTOP_MODE","description":"Use desktop layout","arguments":{"enabled":"true"}},{"action":"STOP_LOADING","description":"Stop loading"}]}"""
+        )
+        assertEquals(listOf(BrowserAgentActionType.SCROLL_TO_TOP, BrowserAgentActionType.SET_DESKTOP_MODE, BrowserAgentActionType.STOP_LOADING), plan.steps.map { it.type })
+        assertEquals("true", plan.steps[1].arguments["enabled"])
+    }
+
+    @Test fun parsesScrollToElementWithOneTarget() {
+        val plan = BrowserAgentPlanParser.parse(
+            """{"summary":"Find pricing","steps":[{"action":"SCROLL_TO_ELEMENT","description":"Move to pricing","arguments":{"targetText":"Pricing"}}]}"""
+        )
+        assertEquals(BrowserAgentActionType.SCROLL_TO_ELEMENT, plan.steps.single().type)
+        assertEquals("Pricing", plan.steps.single().arguments["targetText"])
+    }
+
+    @Test fun desktopModeChangeMustBeTerminal() {
+        val invalid = """{"summary":"Switch then scroll","steps":[{"action":"SET_DESKTOP_MODE","description":"Desktop","arguments":{"enabled":"true"}},{"action":"SCROLL","description":"Scroll"}]}"""
+        assertThrows(IllegalArgumentException::class.java) { BrowserAgentPlanParser.parse(invalid) }
+    }
+
+    @Test fun engineActionsThatChangeTheDocumentMustBeTerminal() {
+        val invalid = """{"summary":"Stop then continue","steps":[{"action":"STOP_LOADING","description":"Stop"},{"action":"SCROLL","description":"Scroll"}]}"""
+        assertThrows(IllegalArgumentException::class.java) { BrowserAgentPlanParser.parse(invalid) }
+    }
+
     @Test fun acceptsClarificationWithoutExecutableSteps() {
         val plan = BrowserAgentPlanParser.parse(
             """{"summary":"Which site?","clarification":"Tell me the website","steps":[]}"""

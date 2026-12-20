@@ -68,6 +68,7 @@ class CefriumBrowserEngine(
     private val browserContext = activity.applicationContext
     override val view: View get() = browser.surfaceContainer
     override val type: EngineType = EngineType.CEFRIUM
+    override val supportsDesktopMode: Boolean get() = true
     override val documentGeneration: Long get() = documentGenerationCounter.get()
     override var onPageStarted: ((String) -> Unit)? = null
     override var onPageFinished: ((String) -> Unit)? = null

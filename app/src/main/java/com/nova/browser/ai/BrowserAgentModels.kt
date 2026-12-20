@@ -7,8 +7,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 enum class BrowserAgentActionType(val requiresConfirmationInNormalMode: Boolean) {
     NAVIGATE(false), OPEN_TAB(false), CLOSE_TAB(true), SELECT_TAB(false), CLICK(true),
     TYPE_TEXT(true), SCROLL(false), GO_BACK(false), GO_FORWARD(false), RELOAD(false),
-    EXTRACT_PAGE_TEXT(false), FIND_IN_PAGE(false), CLEAR_FIND_IN_PAGE(false), SEARCH_WEB(false), SET_BROWSER_SETTING(true), ADD_BOOKMARK(false),
-    DOWNLOAD_FILE(true), SUBMIT_FORM(true)
+    EXTRACT_PAGE_TEXT(false), FIND_IN_PAGE(false), CLEAR_FIND_IN_PAGE(false), SEARCH_WEB(false),
+    STOP_LOADING(false), SET_DESKTOP_MODE(true), SCROLL_TO_TOP(false), SCROLL_TO_BOTTOM(false), SCROLL_TO_ELEMENT(false),
+    SET_BROWSER_SETTING(true), ADD_BOOKMARK(false), DOWNLOAD_FILE(true), SUBMIT_FORM(true)
 }
 enum class BrowserAgentTaskStatus { READY, NEEDS_CLARIFICATION, AWAITING_CONFIRMATION, COMPLETED, CANCELLED, FAILED }
 enum class BrowserAgentTaskOrigin { USER }
@@ -26,7 +27,9 @@ data class BrowserAgentContext(
     val isSameEngine: Boolean,
     val tabId: String? = null,
     val engineIdentity: Any? = null,
-    val documentGeneration: Long = 0L
+    val documentGeneration: Long = 0L,
+    val supportsStopLoading: Boolean = false,
+    val supportsDesktopMode: Boolean = false
 )
 class BrowserAgentCancellationSignal internal constructor(private val cancelled: AtomicBoolean) {
     fun isCancelled(): Boolean = cancelled.get()

@@ -86,6 +86,10 @@ class BrowserAgentPhase34PoliciesTest {
     @Test fun appControlActionsHaveExpectedConfirmationRequirements() {
         assertTrue(BrowserAgentActionType.CLOSE_TAB.requiresConfirmationInNormalMode)
         assertTrue(BrowserAgentActionType.SET_BROWSER_SETTING.requiresConfirmationInNormalMode)
+        assertTrue(BrowserAgentActionType.SET_DESKTOP_MODE.requiresConfirmationInNormalMode)
+        assertFalse(BrowserAgentActionType.STOP_LOADING.requiresConfirmationInNormalMode)
+        assertFalse(BrowserAgentActionType.SCROLL_TO_TOP.requiresConfirmationInNormalMode)
+        assertFalse(BrowserAgentActionType.SCROLL_TO_BOTTOM.requiresConfirmationInNormalMode)
         assertFalse(BrowserAgentActionType.OPEN_TAB.requiresConfirmationInNormalMode)
         assertFalse(BrowserAgentActionType.SELECT_TAB.requiresConfirmationInNormalMode)
         assertFalse(BrowserAgentActionType.ADD_BOOKMARK.requiresConfirmationInNormalMode)

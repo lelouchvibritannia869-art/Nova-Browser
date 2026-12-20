@@ -45,8 +45,9 @@ internal object BrowserAgentPlanParser {
             BrowserAgentAction(type = actionType, description = description, arguments = arguments)
         }
         require(steps.isNotEmpty() || clarification != null) { "The AI planner returned no actions and no clarification request." }
-        require(steps.dropLast(1).none { it.type == BrowserAgentActionType.SELECT_TAB || it.type == BrowserAgentActionType.DOWNLOAD_FILE }) {
-            "Tab selection and downloads must be the final task action."
+        require(steps.dropLast(1).none { it.type in setOf(BrowserAgentActionType.SELECT_TAB, BrowserAgentActionType.DOWNLOAD_FILE,
+                BrowserAgentActionType.SET_DESKTOP_MODE, BrowserAgentActionType.STOP_LOADING) }) {
+            "Tab selection, downloads, desktop-mode changes and stop-loading must be the final task action."
         }
         require(clarification == null || steps.isEmpty()) { "A clarification request cannot be mixed with executable actions." }
         return BrowserAgentPlan(summary, steps, clarification)

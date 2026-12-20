@@ -48,6 +48,8 @@ class GeckoBrowserEngine(
     private var session = GeckoSession(sessionSettings)
     override val view = GeckoView(context)
     override val type = EngineType.GECKO
+    override val supportsStopLoading: Boolean get() = true
+    override val supportsDesktopMode: Boolean get() = true
 
     private val pageReaderOwnerId = UUID.randomUUID().toString()
     private val documentGenerationCounter = AtomicLong(0L)
@@ -269,6 +271,7 @@ class GeckoBrowserEngine(
     override fun goBack() = session.goBack()
     override fun goForward() = session.goForward()
     override fun reload() = session.reload()
+    override fun stopLoading(): Boolean = if (closed) false else runCatching { session.stop(); true }.getOrDefault(false)
 
     override fun findInPage(query: String?, forward: Boolean, isNewSearch: Boolean, callback: (FindInPageResult?) -> Unit) {
         if (closed) {

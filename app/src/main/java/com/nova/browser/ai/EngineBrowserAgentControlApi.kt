@@ -70,6 +70,22 @@ class EngineBrowserAgentControlApi(
                 dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) { engine.goForward(); succeeded("Went forward one page.") }
             BrowserAgentActionType.RELOAD ->
                 dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) { engine.reload(); succeeded("Reloaded the current page.") }
+            BrowserAgentActionType.STOP_LOADING -> {
+                if (!engine.supportsStopLoading) return failed("The active engine does not support native stop-loading.")
+                dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) {
+                    if (engine.stopLoading()) succeeded("Stopped the current page load.")
+                    else failed("The active engine could not stop the current load.")
+                }
+            }
+            BrowserAgentActionType.SET_DESKTOP_MODE -> {
+                if (!engine.supportsDesktopMode) return failed("The active engine does not support desktop-site mode.")
+                val enabled = action.arguments["enabled"]?.toBooleanStrictOrNull()
+                    ?: return failed("Desktop mode must be explicitly set to true or false.")
+                dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) {
+                    engine.setDesktopMode(enabled)
+                    succeeded(if (enabled) "Requested desktop-site mode for this tab." else "Requested mobile-site mode for this tab.")
+                }
+            }
             BrowserAgentActionType.EXTRACT_PAGE_TEXT -> readPageText(target, context, cancellation)
             BrowserAgentActionType.FIND_IN_PAGE -> findInPage(target, action, context, cancellation)
             BrowserAgentActionType.CLEAR_FIND_IN_PAGE -> dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) {
@@ -78,6 +94,9 @@ class EngineBrowserAgentControlApi(
             BrowserAgentActionType.CLICK,
             BrowserAgentActionType.TYPE_TEXT,
             BrowserAgentActionType.SCROLL,
+            BrowserAgentActionType.SCROLL_TO_TOP,
+            BrowserAgentActionType.SCROLL_TO_BOTTOM,
+            BrowserAgentActionType.SCROLL_TO_ELEMENT,
             BrowserAgentActionType.SUBMIT_FORM -> performPageAction(target, action, context, cancellation)
             BrowserAgentActionType.DOWNLOAD_FILE -> {
                 val url = action.arguments["url"].orEmpty().trim()
@@ -231,6 +250,11 @@ class EngineBrowserAgentControlApi(
                 BrowserPageActionType.SCROLL,
                 direction = action.arguments["direction"],
                 pixels = action.arguments["pixels"]?.toIntOrNull() ?: 500
+            )
+            BrowserAgentActionType.SCROLL_TO_TOP -> BrowserPageAction(BrowserPageActionType.SCROLL, direction = "top")
+            BrowserAgentActionType.SCROLL_TO_BOTTOM -> BrowserPageAction(BrowserPageActionType.SCROLL, direction = "bottom")
+            BrowserAgentActionType.SCROLL_TO_ELEMENT -> BrowserPageAction(
+                BrowserPageActionType.SCROLL_TO_ELEMENT, selector = action.arguments["selector"], targetText = action.arguments["targetText"]
             )
             BrowserAgentActionType.SUBMIT_FORM -> BrowserPageAction(
                 BrowserPageActionType.SUBMIT_FORM,
