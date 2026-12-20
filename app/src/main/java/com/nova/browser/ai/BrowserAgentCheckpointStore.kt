@@ -35,6 +35,7 @@ class BrowserAgentCheckpointStore(context: Context) {
     @Synchronized fun clear(tabId: String) = storeFor(tabId).clear()
     private fun taskJson(t: BrowserAgentTask) = JSONObject().put("id", t.id).put("summary", t.summary).put("instruction", t.userInstruction)
         .put("status", t.status.name).put("next", t.nextStepIndex).put("failure", t.failureMessage).put("replans", t.replanCount)
+        .put("normalPermission", t.normalPermission.name)
         .put("steps", actionsJson(t.steps)).put("done", actionsJson(t.completedActions))
         .put("sources", JSONArray().apply { t.researchSources.take(6).forEach { put(JSONObject().put("url", it.url.take(1_000)).put("text", it.text.take(3_000))) } })
     private fun parseTask(j: JSONObject): BrowserAgentTask {
@@ -42,6 +43,8 @@ class BrowserAgentCheckpointStore(context: Context) {
         return BrowserAgentTask(id = j.getString("id"), summary = j.getString("summary"), steps = steps, status = status,
             nextStepIndex = j.optInt("next").coerceIn(0, steps.size), failureMessage = j.optString("failure").takeIf { it.isNotBlank() && it != "null" },
             userInstruction = j.optString("instruction"), completedActions = parseActions(j.optJSONArray("done") ?: JSONArray()), replanCount = j.optInt("replans").coerceIn(0, 10),
+            normalPermission = runCatching { NormalBrowserAgentPermission.valueOf(j.optString("normalPermission")) }
+                .getOrDefault(NormalBrowserAgentPermission.BALANCED),
             researchSources = (j.optJSONArray("sources") ?: JSONArray()).let { array ->
                 (0 until minOf(array.length(), 6)).mapNotNull { index -> array.optJSONObject(index)?.let { source ->
                     val url = source.optString("url").take(1_000)

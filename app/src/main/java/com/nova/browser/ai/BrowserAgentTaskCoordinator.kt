@@ -59,7 +59,8 @@ class BrowserAgentTaskCoordinator(
             summary = plan.clarification ?: plan.summary,
             steps = frozenSteps,
             status = if (plan.clarification != null) BrowserAgentTaskStatus.NEEDS_CLARIFICATION else BrowserAgentTaskStatus.READY,
-            userInstruction = instruction
+            userInstruction = instruction,
+            normalPermission = normalPermission
         )
         tasks[task.id] = Entry(task, planningContext.mode, planningContext.tabId!!, planningContext.engineIdentity!!, normalPermission)
         if (task.status == BrowserAgentTaskStatus.READY) checkpointStore?.save(task, planningContext.tabId!!, planningContext.mode)
@@ -73,7 +74,7 @@ class BrowserAgentTaskCoordinator(
     fun restoreCheckpoint(context: BrowserAgentContext): BrowserAgentTask? {
         if (context.mode != TabMode.NORMAL || !context.isActiveTab || !context.isSameEngine || context.tabId.isNullOrBlank() || context.engineIdentity == null) return null
         val task = checkpointStore?.load(context.tabId) ?: return null
-        tasks[task.id] = Entry(task, context.mode, context.tabId, context.engineIdentity, NormalBrowserAgentPermission.BALANCED)
+        tasks[task.id] = Entry(task, context.mode, context.tabId, context.engineIdentity, task.normalPermission)
         return task
     }
 
@@ -103,6 +104,10 @@ class BrowserAgentTaskCoordinator(
         val resumeTask = synchronized(entry) {
             if (normalPermission == NormalBrowserAgentPermission.CONFIRM_EVERY_ACTION) {
                 entry.normalPermission = NormalBrowserAgentPermission.CONFIRM_EVERY_ACTION
+                entry.task = entry.task.copy(normalPermission = NormalBrowserAgentPermission.CONFIRM_EVERY_ACTION)
+                if (runCatching { checkpointStore?.save(entry.task, entry.boundTabId, entry.boundMode) }.isFailure) {
+                    return failCheckpoint(entry, "Nova could not persist the strict approval setting. No action was run.")
+                }
             }
             if (entry.task.status == BrowserAgentTaskStatus.COMPLETED) {
                 return gate(BrowserAgentGateStatus.COMPLETED, entry.task)
@@ -125,6 +130,30 @@ class BrowserAgentTaskCoordinator(
                 entry.pendingApprovalToken = null
                 entry.pendingApprovalDocumentGeneration = null
                 entry.task = entry.task.copy(status = BrowserAgentTaskStatus.READY)
+            }
+            if (entry.task.requiresResumeObservation &&
+                entry.normalPermission == NormalBrowserAgentPermission.CONFIRM_EVERY_ACTION) {
+                if (context.isOneVpnEnabled) {
+                    return failCheckpoint(entry, "AI page observation is disabled while 1VPN is active. No saved action was resumed.")
+                }
+                val saved = entry.task
+                val observationAction = BrowserAgentAction(
+                    type = BrowserAgentActionType.EXTRACT_PAGE_TEXT,
+                    description = "Read the current page to safely resume this task",
+                    arguments = mapOf(INTERNAL_REPLAN_OBSERVATION_ARGUMENT to "true")
+                )
+                val completed = saved.completedActions
+                val remaining = saved.steps.drop(saved.nextStepIndex)
+                entry.task = saved.copy(
+                    steps = completed + observationAction + remaining,
+                    nextStepIndex = completed.size,
+                    completedActions = completed,
+                    requiresResumeObservation = false,
+                    status = BrowserAgentTaskStatus.READY
+                )
+                if (runCatching { checkpointStore?.save(entry.task, entry.boundTabId, entry.boundMode) }.isFailure) {
+                    return failCheckpoint(entry, "Nova could not persist the approved page-observation checkpoint. No action was run.")
+                }
             }
             val task = entry.task
             if (!task.requiresResumeObservation) null
@@ -226,9 +255,6 @@ class BrowserAgentTaskCoordinator(
         }
 
         synchronized(entry) {
-            if (normalPermission == NormalBrowserAgentPermission.CONFIRM_EVERY_ACTION) {
-                entry.normalPermission = NormalBrowserAgentPermission.CONFIRM_EVERY_ACTION
-            }
             if (entry.task.status == BrowserAgentTaskStatus.COMPLETED) return gate(BrowserAgentGateStatus.COMPLETED, entry.task)
             if (entry.actionInProgress) {
                 return gate(BrowserAgentGateStatus.ACTION_IN_PROGRESS, entry.task,
