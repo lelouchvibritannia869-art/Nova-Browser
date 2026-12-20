@@ -46,7 +46,7 @@ jobs:
                   "PHASE_STATUS.md must contain each Phase 1–12 row exactly once; "
                   f"missing={missing}, duplicates={duplicates}, unexpected={unexpected}"
               )
-          for token, source in [("250 MiB", acceptance), ("BrowserStack", acceptance), ("VPN", roadmap), ("Private/Guest", acceptance)]:
+          for token, source in [("300 MiB", acceptance), ("BrowserStack", acceptance), ("VPN", roadmap), ("Private/Guest", acceptance)]:
               if token not in source:
                   raise SystemExit(f"Acceptance record is missing required disclosure: {token}")
           for token in ["automated", "physical-device", "BrowserStack", "signing"]:
