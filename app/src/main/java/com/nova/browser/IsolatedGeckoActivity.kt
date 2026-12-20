@@ -458,8 +458,11 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     if (closing || isFinishing || isDestroyed) return@runOnUiThread
                     if (!ready) {
                         runtimeStarted = false
+                        agentEngineAdapter = null
                         session = null
                         GeckoFirewallBridge.unregisterSession(next)
+                        GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
+                        GeckoPageReaderBridge.unregisterSession(next)
                         runCatching { web.releaseSession() }
                         runCatching { next.close() }
                         runCatching { created.shutdown() }
