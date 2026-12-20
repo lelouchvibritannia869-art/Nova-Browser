@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+reviews:
+  profile: "assertive"
+  high_level_summary: true
+  review_status: true
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+  path_instructions:
+    - path: "app/src/main/java/com/nova/browser/**/*.kt"
+      instructions: |
+        Preserve Nova's engine and profile boundaries: normal tabs prefer Cefrium when eligible; Private and Guest use GeckoView-only isolated profiles. Do not suggest shared cookies, storage, or permission parity across engines. Check Android lifecycle cleanup, UI-thread use, callback cancellation, and fail-closed privacy behavior. Do not recommend fake toggles or placeholder implementations.
+    - path: "app/src/main/java/com/nova/browser/ai/**/*.kt"
+      instructions: |
+        Preserve explicit user confirmation for browser-agent side effects, per-tab request isolation, bounded prompt context, and safe handling of secrets and attachments. Flag any path that bypasses confirmation or mixes tab histories.
+    - path: "app/src/test/**/*.kt"
+      instructions: |
+        Prefer deterministic behavioral tests over source-string assertions. Cover state transitions, invalidation, boundary conditions, and failure paths where practical.
+    - path: "tools/**/*.py"
+      instructions: |
+        Check path safety, deterministic output, Python syntax, and pruning of generated build directories before traversal.

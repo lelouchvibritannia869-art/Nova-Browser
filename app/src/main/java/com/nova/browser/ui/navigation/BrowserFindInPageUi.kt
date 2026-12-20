@@ -1,6 +1,7 @@
 package com.nova.browser.ui.navigation
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.text.Editable
 import android.text.TextWatcher
@@ -8,7 +9,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
-import android.widget.AlertDialog
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
