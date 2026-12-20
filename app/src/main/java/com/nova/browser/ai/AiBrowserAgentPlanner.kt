@@ -121,7 +121,8 @@ class AiBrowserAgentPlanner(context: Context, private val providerProxy: () -> P
     }
 
     private companion object {
-        const val MAX_INSTRUCTION_LENGTH = 4_000
+        // Replanning adds bounded completed-action context to an already validated 4,000-char user request.
+        const val MAX_INSTRUCTION_LENGTH = 12_000
         const val MAX_PAGE_CONTEXT_LENGTH = 12_000
         const val MAX_PLAN_STEPS = 20
         // A full 20-action JSON plan can be several times larger than a normal chat answer.
