@@ -28,6 +28,7 @@ internal class BrowserFindInPageUi(
     private val dp: (Int) -> Int
 ) {
     fun show() {
+        val sessionGuard = FindInPageSessionGuard(currentPageGeneration, isCurrentEngine, isActiveTab)
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -93,8 +94,8 @@ internal class BrowserFindInPageUi(
             updateMatchCount("Searching…")
             engine.findInPage(normalized, forward, newSearch) { result ->
                 context.runOnUiThread {
-                    if (thisRequest != requestVersion || thisPageGeneration != (currentPageGeneration()) ||
-                        !dialog.isShowing || !isCurrentEngine() || !isActiveTab()) return@runOnUiThread
+                    if (thisRequest != requestVersion || !sessionGuard.isCurrent(thisPageGeneration) ||
+                        !dialog.isShowing) return@runOnUiThread
                     updateMatchCount(when {
                         result == null -> "Search unavailable"
                         result.totalMatches == 0 || result.activeMatch == 0 -> "No matches"

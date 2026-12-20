@@ -14,17 +14,14 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.nova.browser.data.BrowserSettings
 import com.nova.browser.data.BrowserSettingsRepository
-import com.nova.browser.engine.BrowserEngine
-import com.nova.browser.engine.CefriumBrowserEngine
 import com.nova.browser.engine.BrowserTabManager
-import com.nova.browser.engine.EngineType
 import com.nova.browser.engine.TabMode
 
 /** Owns the compact quick-settings popup; policy/session restarts remain in MainActivity. */
 internal class BrowserQuickSettingsUi(
     private val context: Activity,
     private val settings: BrowserSettingsRepository,
-    private val browser: BrowserEngine,
+    private val isCefriumEngine: Boolean,
     private val tabManager: BrowserTabManager,
     private val desktopMode: Boolean,
     private val dp: (Int) -> Int,
@@ -142,7 +139,7 @@ internal class BrowserQuickSettingsUi(
         addSetting("Block ads and trackers", initial.trackingProtection) { value, toggle ->
             applyPrivacySetting(toggle) { it.copy(trackingProtection = value) }
         }
-        addSetting("Data Saver", initial.dataSaver, enabled = browser.type == EngineType.CEFRIUM) { value, toggle ->
+        addSetting("Data Saver", initial.dataSaver, enabled = isCefriumEngine) { value, toggle ->
             applyPrivacySetting(toggle) { it.copy(dataSaver = value) }
         }
         addSetting("Reduce fingerprinting", initial.fingerprintingProtection) { value, toggle ->
@@ -156,7 +153,6 @@ internal class BrowserQuickSettingsUi(
         }
         addSetting("Desktop site", desktopMode) { value, _ ->
             actions.setDesktopMode(value)
-            browser.setDesktopMode(value)
             Toast.makeText(context, if (value) "Desktop site enabled" else "Mobile site enabled", Toast.LENGTH_SHORT).show()
         }
 
@@ -185,7 +181,7 @@ internal class BrowserQuickSettingsUi(
         }
         addLink("Nova Firewall") { actions.showFirewallSettings() }
         addLink("AI Assistant") { actions.showAiAssistant() }
-        if (browser is CefriumBrowserEngine && tabManager.active()?.mode == TabMode.NORMAL) {
+        if (isCefriumEngine && tabManager.active()?.mode == TabMode.NORMAL) {
             addLink("Site privacy settings") { actions.showSitePrivacySettings() }
         }
         addLink("Downloads") { actions.showDownloads() }

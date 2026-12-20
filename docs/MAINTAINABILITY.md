@@ -50,9 +50,13 @@ The existing `ai/`, `data/`, `engine/` and `security/` packages are valid starti
 The browser Activity now delegates these cohesive responsibilities to focused components:
 
 - `ui/tabs/BrowserTabSwitcherUi.kt` owns tab-switcher presentation and receives tab actions through callbacks.
+  The component is created when the switcher opens so it always receives the current tab manager after browser sync.
 - `ui/navigation/BrowserFindInPageUi.kt` owns the find-in-page dialog and stale-search invalidation; engine and tab identity checks are supplied by the Activity.
+  `FindInPageSessionGuard` and `FindInPageInvalidationRegistry` isolate page/engine/tab freshness and callback ownership for unit testing.
 - `ui/settings/BrowserQuickSettingsUi.kt` owns the compact quick-settings popup; privacy-session restart and navigation actions remain injected from the Activity.
+  Desktop-mode changes are routed back through an Activity action that resolves the current engine at click time.
 - `ui/library/BrowserLibraryUi.kt` owns bookmarks, Reading List, history, and downloads presentation; repositories, navigation, URL state, and prompt helpers are injected.
+  It is created per action so browser-sync tab-manager replacement is observed immediately.
 - `HomeConnectivityMonitor` and `BrowserSyncReceiver` own Android callback/receiver registration and cleanup.
 - `ai/AiConversationGenerationRegistry` and `ai/BrowserAgentConfirmationFormatter` keep request-generation state and confirmation formatting outside the Activity.
 

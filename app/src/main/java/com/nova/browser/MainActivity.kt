@@ -2,7 +2,9 @@ package com.nova.browser
 
 import com.nova.browser.ui.tabs.BrowserTabSwitcherUi
 import com.nova.browser.ui.navigation.BrowserFindInPageUi
+import com.nova.browser.ui.navigation.FindInPageInvalidationRegistry
 import com.nova.browser.ui.settings.BrowserQuickSettingsUi
+import com.nova.browser.ui.settings.BrowserDesktopModeAction
 import com.nova.browser.ui.library.BrowserLibraryUi
 import com.nova.browser.ui.library.DownloadPresentationFormatter
 
@@ -163,7 +165,7 @@ class MainActivity : ComponentActivity() {
     private val engines = linkedMapOf<String, BrowserEngine>()
     private val invalidatedEngineIds = mutableSetOf<String>()
     private val pageGenerations = mutableMapOf<String, Long>()
-    private var findDialogPageInvalidation: (() -> Unit)? = null
+    private val findInPageInvalidationRegistry = FindInPageInvalidationRegistry()
     private val activeAiRequests = java.util.concurrent.ConcurrentHashMap<String, AiRequestCancellation>()
     private val activeBrowserAgentCancellations = java.util.concurrent.ConcurrentHashMap<String, () -> Unit>()
     private val aiTemporaryChatTabs = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -570,7 +572,7 @@ class MainActivity : ComponentActivity() {
         } }
         engine.onPageStarted = { url -> runOnUiThread {
             pageGenerations[tab.id] = (pageGenerations[tab.id] ?: 0L) + 1L
-            if (tabManager.activeTabId == tab.id) findDialogPageInvalidation?.invoke()
+            if (tabManager.activeTabId == tab.id) findInPageInvalidationRegistry.invalidate()
             if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
             val tabState = tabManager.find(tab.id) ?: return@runOnUiThread
             val isNovaHome = url.startsWith("data:text/html;base64,")
@@ -1251,18 +1253,25 @@ class MainActivity : ComponentActivity() {
             }
     }
 
+    private val desktopModeAction by lazy {
+        BrowserDesktopModeAction(
+            updateStoredMode = { desktopMode = it },
+            applyToCurrentEngine = { browser.setDesktopMode(it) }
+        )
+    }
+
     private fun showQuickSettings() {
         if (!::browser.isInitialized || !::settings.isInitialized || !::browserContainer.isInitialized) return
         BrowserQuickSettingsUi(
             context = this,
             settings = settings,
-            browser = browser,
+            isCefriumEngine = browser is CefriumBrowserEngine,
             tabManager = tabManager,
             desktopMode = desktopMode,
             dp = ::dp,
             actions = BrowserQuickSettingsUi.Actions(
                 restartLiveSessionsForPrivacyChange = ::restartLiveSessionsForPrivacyChange,
-                setDesktopMode = { desktopMode = it },
+                setDesktopMode = desktopModeAction::setEnabled,
                 showFirewallSettings = ::showFirewallSettings,
                 showAiAssistant = ::showAiAssistant,
                 showSitePrivacySettings = ::showSitePrivacySettings,
@@ -1379,8 +1388,8 @@ class MainActivity : ComponentActivity() {
             currentPageGeneration = { pageGenerations[tabId] ?: 0L },
             isCurrentEngine = { ::browser.isInitialized && browser === engine },
             isActiveTab = { tabManager.activeTabId == tabId },
-            onPageInvalidationChanged = { findDialogPageInvalidation = it },
-            clearPageInvalidation = { callback -> if (findDialogPageInvalidation === callback) findDialogPageInvalidation = null },
+            onPageInvalidationChanged = findInPageInvalidationRegistry::register,
+            clearPageInvalidation = findInPageInvalidationRegistry::clearIfCurrent,
             dp = ::dp
         ).show()
     }
@@ -2975,7 +2984,7 @@ class MainActivity : ComponentActivity() {
         if (currentAddressSuggestions.isNotEmpty() && address.hasFocus()) address.showDropDown() else address.dismissDropDown()
     }
 
-    private val tabSwitcherUi by lazy {
+    private fun showTabs() {
         BrowserTabSwitcherUi(
             context = this,
             tabManager = tabManager,
@@ -2986,10 +2995,8 @@ class MainActivity : ComponentActivity() {
             onCreateTab = ::createTab,
             onCloseTab = ::closeTab,
             onShowTabActions = ::showTabActions
-        )
+        ).show()
     }
-
-    private fun showTabs() = tabSwitcherUi.show()
 
     private fun showTabActions(tab: BrowserTab) {
         val actions = arrayOf("Switch to tab", "Rename tab", "Set group", "Move to workspace", "Close tab")
@@ -3015,29 +3022,27 @@ class MainActivity : ComponentActivity() {
             .setNegativeButton("Cancel", null).show()
     }
 
-    private val libraryUi by lazy {
-        BrowserLibraryUi(
-            context = this,
-            bookmarks = bookmarks,
-            readingList = readingList,
-            history = history,
-            downloads = downloads,
-            settings = settings,
-            tabManager = tabManager,
-            currentUrl = { currentUrl },
-            dp = ::dp,
-            simpleWatcher = ::simpleWatcher,
-            navigate = ::navigate,
-            promptText = ::promptText
-        )
-    }
+    private fun libraryUi() = BrowserLibraryUi(
+        context = this,
+        bookmarks = bookmarks,
+        readingList = readingList,
+        history = history,
+        downloads = downloads,
+        settings = settings,
+        tabManager = tabManager,
+        currentUrl = { currentUrl },
+        dp = ::dp,
+        simpleWatcher = ::simpleWatcher,
+        navigate = ::navigate,
+        promptText = ::promptText
+    )
 
-    private fun addCurrentBookmark() = libraryUi.addCurrentBookmark()
-    private fun showBookmarks() = libraryUi.showBookmarks()
-    private fun addCurrentToReadingList() = libraryUi.addCurrentToReadingList()
-    private fun showReadingList() = libraryUi.showReadingList()
-    private fun showHistory() = libraryUi.showHistory()
-    private fun showDownloads() = libraryUi.showDownloads()
+    private fun addCurrentBookmark() = libraryUi().addCurrentBookmark()
+    private fun showBookmarks() = libraryUi().showBookmarks()
+    private fun addCurrentToReadingList() = libraryUi().addCurrentToReadingList()
+    private fun showReadingList() = libraryUi().showReadingList()
+    private fun showHistory() = libraryUi().showHistory()
+    private fun showDownloads() = libraryUi().showDownloads()
     private fun formatBytes(value: Long): String = DownloadPresentationFormatter.formatBytes(value)
 
     private fun openPasswordVault() {

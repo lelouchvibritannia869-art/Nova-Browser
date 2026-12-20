@@ -531,7 +531,7 @@ internal class BrowserLibraryUi(
             }
     }
 
-    private private fun downloadStatusLabel(progress: DownloadProgress?): String = when (progress?.status) {
+    private fun downloadStatusLabel(progress: DownloadProgress?): String = when (progress?.status) {
         DownloadManager.STATUS_PENDING -> "Queued"
         DownloadManager.STATUS_RUNNING -> "Downloading"
         DownloadManager.STATUS_PAUSED -> "Paused"
