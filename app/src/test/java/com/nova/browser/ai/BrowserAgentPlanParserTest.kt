@@ -21,11 +21,19 @@ class BrowserAgentPlanParserTest {
         assertEquals("https://example.com/report.pdf", plan.steps.single().arguments["url"])
     }
     @Test fun parsesNewSafeEngineActions() {
-        val plan = BrowserAgentPlanParser.parse(
-            """{"summary":"Adjust page","steps":[{"action":"SCROLL_TO_TOP","description":"Move to top"},{"action":"SET_DESKTOP_MODE","description":"Use desktop layout","arguments":{"enabled":"true"}},{"action":"STOP_LOADING","description":"Stop loading"}]}"""
+        val scrollPlan = BrowserAgentPlanParser.parse(
+            """{"summary":"Move to top","steps":[{"action":"SCROLL_TO_TOP","description":"Move to top"}]}"""
         )
-        assertEquals(listOf(BrowserAgentActionType.SCROLL_TO_TOP, BrowserAgentActionType.SET_DESKTOP_MODE, BrowserAgentActionType.STOP_LOADING), plan.steps.map { it.type })
-        assertEquals("true", plan.steps[1].arguments["enabled"])
+        val desktopPlan = BrowserAgentPlanParser.parse(
+            """{"summary":"Use desktop layout","steps":[{"action":"SET_DESKTOP_MODE","description":"Use desktop layout","arguments":{"enabled":"true"}}]}"""
+        )
+        val stopPlan = BrowserAgentPlanParser.parse(
+            """{"summary":"Stop loading","steps":[{"action":"STOP_LOADING","description":"Stop loading"}]}"""
+        )
+        assertEquals(BrowserAgentActionType.SCROLL_TO_TOP, scrollPlan.steps.single().type)
+        assertEquals(BrowserAgentActionType.SET_DESKTOP_MODE, desktopPlan.steps.single().type)
+        assertEquals("true", desktopPlan.steps.single().arguments["enabled"])
+        assertEquals(BrowserAgentActionType.STOP_LOADING, stopPlan.steps.single().type)
     }
 
     @Test fun parsesScrollToElementWithOneTarget() {
