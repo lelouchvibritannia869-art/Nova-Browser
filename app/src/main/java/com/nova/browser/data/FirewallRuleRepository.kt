@@ -145,7 +145,7 @@ class FirewallRuleRepository(context: Context) {
         private const val RULES_FILE = "nova_firewall_rules.json"
         private const val RULES_LOCK_FILE = "nova_firewall_rules.lock"
         private const val MAX_RULES = 250
-        private const val MAX_FILE_CHARS = 64 * 1024
+        private const val MAX_FILE_CHARS = 128 * 1024
         private const val REFRESH_INTERVAL_NANOS = 1_000_000_000L
         private val LOCK = Any()
         @Volatile private var loaded = false

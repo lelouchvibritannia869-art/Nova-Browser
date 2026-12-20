@@ -30,6 +30,7 @@ import java.net.URLConnection
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.net.URI
@@ -69,7 +70,9 @@ class CefriumBrowserEngine(
     private val firewallRuleRepository = FirewallRuleRepository(browserContext)
     override val view: View get() = browser.surfaceContainer
     override val type: EngineType = EngineType.CEFRIUM
+    override val documentGeneration: Long get() = documentGenerationCounter.get()
     override var onPageStarted: ((String) -> Unit)? = null
+    override var onPageFinished: ((String) -> Unit)? = null
     override var onPageError: ((String?) -> Unit)? = null
     override var onTitleChanged: ((String) -> Unit)? = null
     override var onInternalNavigation: ((String) -> Boolean)? = null
@@ -83,6 +86,7 @@ class CefriumBrowserEngine(
     @Volatile private var offlineSnapshotId: String? = null
     @Volatile private var currentPageUrl = ""
     private val currentPageBytes = AtomicLong(0L)
+    private val documentGenerationCounter = AtomicLong(0L)
     private val currentPageBlockedRequests = AtomicInteger(0)
     private val resourceOwners = ConcurrentHashMap<String, String>()
     @Volatile private var captureState: CaptureState? = null
@@ -107,6 +111,7 @@ class CefriumBrowserEngine(
     @Volatile private var mediaPlaying = false
     @Volatile private var safeGetNavigation = true
     private val completedDownloadIds = ConcurrentHashMap.newKeySet<Int>()
+    @Volatile private var findResultCallback: ((FindInPageResult?) -> Unit)? = null
 
     private val mediaPoll = object : Runnable {
         override fun run() {
@@ -198,13 +203,7 @@ class CefriumBrowserEngine(
                 val source = chunk.asReadOnlyBuffer()
                 val size = source.remaining()
                 if (size <= 0) return
-                val total = state.bufferedBytes.addAndGet(size.toLong())
-                if (total > MAX_CAPTURE_BYTES) {
-                    state.overflow = true
-                    state.buffers.clear()
-                    state.resources.clear()
-                    return
-                }
+                state.bufferedBytes.addAndGet(size.toLong())
                 val bytes = ByteArray(size)
                 source.get(bytes)
                 val output = state.buffers.computeIfAbsent(normalizedUrl) { ByteArrayOutputStream() }
@@ -304,11 +303,13 @@ class CefriumBrowserEngine(
                 }
                 if (networkRoute != BrowserNetworkRoute.DIRECT &&
                     (protectedRouteFailed || BrowserNetworkRoutingPolicy.blocksLoopbackDestination(networkRoute, request.url))) return true
-                if (request.isForMainFrame && offlineSnapshotId == null && BrowserFirewallRuntimeState.isEnabled() &&
-                    BrowserFirewallPolicy.shouldBlock(request.url, firewallRuleRepository.rulesForRequest(), firewallRuleRepository.hasUsablePolicy())) {
-                    BrowserFirewallRuntimeState.recordCustomRuleBlock(browserContext)
-                    onPageError?.invoke(request.url)
-                    return true
+                if (request.isForMainFrame && offlineSnapshotId == null && BrowserFirewallRuntimeState.isEnabled()) {
+                    val firewallPolicy = firewallRuleRepository.policySnapshot()
+                    if (BrowserFirewallPolicy.shouldBlock(request.url, firewallPolicy.rules, firewallPolicy.available)) {
+                        BrowserFirewallRuntimeState.recordCustomRuleBlock(browserContext)
+                        onPageError?.invoke(request.url)
+                        return true
+                    }
                 }
                 if (request.isForMainFrame && (networkRoute == BrowserNetworkRoute.DIRECT || networkRoute == BrowserNetworkRoute.ONE_VPN)) {
                     val host = runCatching { URI(request.url).host }.getOrNull()
@@ -338,6 +339,7 @@ class CefriumBrowserEngine(
             }
             override fun onLoadStart(browser: CefriumBrowser, url: String) {
                 if (url.isNotBlank()) {
+                    documentGenerationCounter.incrementAndGet()
                     currentPageUrl = url.substringBefore('#')
                     resourceOwners.clear()
                     currentPageBytes.set(0L)
@@ -353,6 +355,7 @@ class CefriumBrowserEngine(
             }
             override fun onLoadingStateChanged(browser: CefriumBrowser, loading: Boolean, canGoBack: Boolean, canGoForward: Boolean) {
                 if (!loading) {
+                    browser.url.orEmpty().takeIf { it.isNotBlank() }?.let { onPageFinished?.invoke(it) }
                     scheduleCaptureFinish()
                     val bytes = currentPageBytes.get()
                     val blocked = currentPageBlockedRequests.get()
@@ -364,6 +367,11 @@ class CefriumBrowserEngine(
         browser.setOnTitleChangedListener { title ->
             if (!title.isNullOrBlank()) onTitleChanged?.invoke(title)
         }
+        browser.setOnFindResultListener(object : CefriumBrowser.OnFindResultListener {
+            override fun onFindResult(activeMatch: Int, totalMatches: Int) {
+                findResultCallback?.invoke(FindInPageResult(activeMatch, totalMatches))
+            }
+        })
 
         browser.setDownloadClient(object : CefriumDownloadClient {
             override fun onBeforeDownload(
@@ -548,7 +556,7 @@ class CefriumBrowserEngine(
         captureState = null
         if (!state.mainFrameSucceeded || state.overflow || state.resources[state.targetUrl] == null) {
             val reason = when {
-                state.overflow -> "The page exceeded the offline capture limits (24 MB or 512 resources)"
+                state.overflow -> "The page exceeded the offline capture resource-count limit (512 resources)"
                 !state.mainFrameSucceeded -> "The page did not finish loading successfully"
                 else -> "The main page response was not captured; try reloading and saving again"
             }
@@ -559,9 +567,48 @@ class CefriumBrowserEngine(
         val record = offlineSnapshots.saveSnapshot(state.targetUrl, state.title, state.resources.values.toList(), complete)
         onOfflineCaptureFinished?.invoke(record, if (record == null) "The offline archive could not be verified or saved" else null)
     }
-    override fun extractPageText(callback: (String?) -> Unit) {
+    override fun extractPageText(callback: (String?) -> Unit) = extractPageContent(false, callback)
+
+    override fun extractAgentPageContext(callback: (String?) -> Unit) = extractPageContent(true, callback)
+
+    private fun extractPageContent(includeFieldHints: Boolean, callback: (String?) -> Unit) {
         if (closed) { callback(null); return }
-        val script = "JSON.stringify({title:document.title||'',text:(document.body&&document.body.innerText||'').slice(0,14000)})"
+        val includeHints = if (includeFieldHints) "true" else "false"
+        val script = """
+            JSON.stringify((() => {
+                const includeFieldHints = $includeHints;
+                const visible = el => {
+                    const style = getComputedStyle(el);
+                    const rect = el.getBoundingClientRect();
+                    return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+                };
+                const labelOf = el => (el.labels ? Array.from(el.labels).map(label => (label.innerText || '').trim()).filter(Boolean).join(' ') : '') || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.name || el.id || '';
+                const sensitive = el => /password|token|secret|cvv|cvc|cc-(number|csc|exp|name|type)|card.?number|credit.?card|one-time-code|verification|auth.?code|security.?code|passcode|pin.?code|mfa|2fa|otp|authenticator/i.test([el.name, el.id, el.autocomplete, el.getAttribute('aria-label'), el.getAttribute('placeholder'), labelOf(el)].join(' '));
+                const textEntry = el => el.isContentEditable || el.tagName.toLowerCase() === 'textarea' ||
+                    (el.tagName.toLowerCase() === 'input' && ['text','search','email','url','tel'].includes(String(el.type || 'text').toLowerCase()));
+                const fields = includeFieldHints ? Array.from(document.querySelectorAll('input,textarea,[contenteditable]'))
+                    .filter(el => visible(el) && textEntry(el) && !sensitive(el) && !el.disabled && !el.readOnly)
+                    .map(el => { const label = labelOf(el); return label ? label + ' (' + (el.type || (el.isContentEditable ? 'editable' : el.tagName.toLowerCase())) + ')' : null; })
+                    .filter(Boolean).slice(0, 40) : [];
+                const visibleText = [];
+                const walk = (node, editable = false) => {
+                    if (node.nodeType === Node.TEXT_NODE) { if (!editable && node.nodeValue) visibleText.push(node.nodeValue); return; }
+                    if (node.nodeType !== Node.ELEMENT_NODE) return;
+                    const el = node, tag = el.tagName.toLowerCase();
+                    if (['script','style','noscript','template','input','textarea','select','option'].includes(tag)) return;
+                    if (el.hidden || el.getAttribute('aria-hidden') === 'true') return;
+                    const style = getComputedStyle(el);
+                    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || Number(style.opacity) === 0) return;
+                    const isEditable = editable || el.isContentEditable || (el.hasAttribute('contenteditable') && el.getAttribute('contenteditable') !== 'false');
+                    for (const child of el.childNodes) walk(child, isEditable);
+                    if (['p','div','li','br','section','article','h1','h2','h3','h4','tr'].includes(tag)) visibleText.push('\n');
+                };
+                if (document.body) walk(document.body);
+                const body = visibleText.join('').replace(/[\t\r ]+/g,' ').replace(/\n{3,}/g,'\n\n').trim();
+                const fieldText = fields.length ? '\n\nVisible editable fields:\n' + fields.join('\n') : '';
+                return {title: (document.title || '').slice(0, 300), text: body.slice(0, 7600) + fieldText.slice(0, 3800)};
+            })())
+        """.trimIndent()
         runCatching {
             browser.evaluateJavaScript(script, ValueCallback { raw ->
                 val decoded = runCatching { JSONTokener(raw.orEmpty()).nextValue() }.getOrNull()
@@ -577,9 +624,64 @@ class CefriumBrowserEngine(
         }.onFailure { callback(null) }
     }
 
+    override fun performPageAction(
+        action: BrowserPageAction,
+        callback: (BrowserPageActionResult) -> Unit
+    ): () -> Unit {
+        val normalizedAction = action.normalized()
+        val validation = BrowserPageActionValidator.validate(normalizedAction)
+        if (validation != null) {
+            callback(BrowserPageActionResult(false, validation))
+            return {}
+        }
+        val cancelled = AtomicBoolean(false)
+        handler.post {
+            if (cancelled.get()) return@post
+            if (closed || !active || browser.isClosed()) {
+                callback(BrowserPageActionResult(false, "The target page is not the active browser tab."))
+                return@post
+            }
+            val pageUrl = runCatching { browser.url.orEmpty() }.getOrDefault("")
+            val isHttpPage = runCatching {
+                val uri = URI(pageUrl)
+                uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()
+            }.getOrDefault(false)
+            if (!isHttpPage) {
+                callback(BrowserPageActionResult(false, "Page actions are available only on HTTP(S) pages."))
+                return@post
+            }
+            runCatching {
+                browser.evaluateJavaScript(
+                    BrowserPageActionScripts.build(normalizedAction),
+                    ValueCallback { raw ->
+                        if (!cancelled.get()) callback(BrowserPageActionScripts.parseResult(raw))
+                    }
+                )
+            }.onFailure {
+                if (!cancelled.get()) callback(BrowserPageActionResult(false, "The page action could not be dispatched."))
+            }
+        }
+        return { cancelled.set(true) }
+    }
+
     override fun goBack() { safeGetNavigation = false; if (browser.canGoBack()) browser.goBack() }
     override fun goForward() { safeGetNavigation = false; if (browser.canGoForward()) browser.goForward() }
     override fun reload() { safeGetNavigation = false; browser.reload() }
+
+    override fun findInPage(query: String?, forward: Boolean, isNewSearch: Boolean, callback: (FindInPageResult?) -> Unit) {
+        val text = query?.trim().orEmpty()
+        if (text.isEmpty() || closed || browser.isClosed()) {
+            callback(null)
+            return
+        }
+        findResultCallback = callback
+        browser.find(text, forward, false, !isNewSearch)
+    }
+
+    override fun clearFindInPage() {
+        findResultCallback = null
+        if (!closed && !browser.isClosed()) browser.stopFinding(true)
+    }
 
     override fun canSafelyHandoffCurrentPage(): Boolean {
         if (!safeGetNavigation || browser.isClosed()) return false
@@ -642,6 +744,7 @@ class CefriumBrowserEngine(
         handler.removeCallbacks(finishCaptureRunnable)
         captureState = null
         resourceOwners.clear()
+        findResultCallback = null
         if (closed) return
         handler.removeCallbacksAndMessages(null)
         mediaPlaying = false
@@ -717,7 +820,6 @@ class CefriumBrowserEngine(
               } catch (_) { return false; }
             })();
         """.trimIndent()
-        const val MAX_CAPTURE_BYTES = 24L * 1024L * 1024L
         const val MAX_CAPTURE_RESOURCES = 512
         const val MEDIA_PLAYING_SCRIPT =
             "Array.from(document.querySelectorAll('video,audio')).some(m => !m.paused && !m.ended && m.readyState >= 2)"

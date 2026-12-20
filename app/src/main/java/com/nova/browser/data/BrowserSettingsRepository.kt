@@ -4,7 +4,14 @@ import android.content.Context
 
 enum class HomePageTheme(val label: String) {
     KALI_DRAGON("Kali black dragon"), MIDNIGHT("Midnight"), LIGHT("Light");
-    companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: KALI_DRAGON }
+    companion object {
+        fun from(value: String?): HomePageTheme = when (value) {
+            // Both legacy dark choices render the same homepage palette. Keep old
+            // preferences readable while normalizing them to the sole dark option.
+            MIDNIGHT.name -> KALI_DRAGON
+            else -> entries.firstOrNull { it.name == value } ?: KALI_DRAGON
+        }
+    }
 }
 
 enum class SearchProvider(val label: String, val template: String) {

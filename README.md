@@ -113,6 +113,8 @@ docs/                Architecture and roadmap
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [Roadmap](docs/ROADMAP.md)
+- [Product decisions](docs/PRODUCT_DECISIONS.md)
+- [Phase 2 browser feature audit](docs/PHASE2_OPERA_FEATURES.md)
 - [Changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)

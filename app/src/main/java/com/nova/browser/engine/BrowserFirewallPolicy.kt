@@ -17,8 +17,7 @@ object BrowserFirewallPolicy {
         if (scheme != "http" && scheme != "https") return false
         // If the first policy load failed, do not silently treat a missing rule set as allow-all.
         if (!policyAvailable) return true
-        val rawHost = uri.host ?: return false
-        val host = com.nova.browser.data.FirewallRuleRepository.normalizeDomain(rawHost) ?: return false
+        val host = requestHost(uri) ?: return false
         val matching = rules.asSequence()
             .filter { host == it.host || host.endsWith(".${it.host}") }
             .maxByOrNull { it.host.length }

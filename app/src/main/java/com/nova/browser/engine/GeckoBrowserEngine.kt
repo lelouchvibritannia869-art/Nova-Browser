@@ -18,6 +18,7 @@ import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 class GeckoBrowserEngine(
     context: Context,
@@ -52,6 +53,8 @@ class GeckoBrowserEngine(
     override val type = EngineType.GECKO
 
     private val pageReaderOwnerId = UUID.randomUUID().toString()
+    private val documentGenerationCounter = AtomicLong(0L)
+    override val documentGeneration: Long get() = documentGenerationCounter.get()
     private var lastUrl: String? = null
     @Volatile private var pendingFirewallLoad: String? = null
     @Volatile private var firewallBridgeFailed = false
@@ -66,6 +69,7 @@ class GeckoBrowserEngine(
     var onExternalResponse: ((WebResponse) -> Unit)? = null
     override var onPageError: ((String?) -> Unit)? = null
     override var onPageStarted: ((String) -> Unit)? = null
+    override var onPageFinished: ((String) -> Unit)? = null
     override var onTitleChanged: ((String) -> Unit)? = null
     override var onInternalNavigation: ((String) -> Boolean)? = null
     var onFilePrompt: ((FilePrompt) -> GeckoResult<PromptResponse>?)? = null
@@ -134,6 +138,10 @@ class GeckoBrowserEngine(
         target.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
                 publishCurrentUrl(url)
+            }
+
+            override fun onPageStop(session: GeckoSession, success: Boolean) {
+                if (success) lastUrl?.takeIf { it.isNotBlank() }?.let { onPageFinished?.invoke(it) }
             }
 
             override fun onSessionStateChange(
@@ -227,6 +235,7 @@ class GeckoBrowserEngine(
     private fun publishCurrentUrl(url: String) {
         if (url.isBlank() || url == "about:blank") return
         lastUrl = url
+        documentGenerationCounter.incrementAndGet()
         onPageStarted?.invoke(url)
     }
 
@@ -255,14 +264,72 @@ class GeckoBrowserEngine(
         val requestedUrl = lastUrl.orEmpty()
         if (closed) callback(null) else GeckoPageReaderBridge.request(
             runtime, session, requestedUrl, pageReaderOwnerId,
-            isStillCurrent = { !closed && lastUrl == requestedUrl },
+            isStillCurrent = { !closed && active && lastUrl == requestedUrl },
             callback = callback
         )
+    }
+
+    override fun extractAgentPageContext(callback: (String?) -> Unit) {
+        val requestedUrl = lastUrl.orEmpty()
+        val requestedGeneration = documentGeneration
+        if (closed || !active) callback(null) else GeckoPageReaderBridge.requestAgentPageContext(
+            runtime, session, requestedUrl, pageReaderOwnerId,
+            isStillCurrent = { !closed && active && lastUrl == requestedUrl && documentGeneration == requestedGeneration },
+            callback = callback
+        )
+    }
+
+    override fun performPageAction(
+        action: BrowserPageAction,
+        callback: (BrowserPageActionResult) -> Unit
+    ): () -> Unit {
+        val normalizedAction = action.normalized()
+        val validation = BrowserPageActionValidator.validate(normalizedAction)
+        if (validation != null) { callback(BrowserPageActionResult(false, validation)); return {} }
+        if (closed || !active) {
+            callback(BrowserPageActionResult(false, "The target page is not the active browser tab."))
+            return {}
+        }
+        val requestedUrl = lastUrl.orEmpty()
+        if (!requestedUrl.startsWith("https://") && !requestedUrl.startsWith("http://")) {
+            callback(BrowserPageActionResult(false, "Page actions are available only on HTTP(S) pages."))
+            return {}
+        }
+        return GeckoPageReaderBridge.requestAgentAction(
+            runtime, session, requestedUrl, pageReaderOwnerId,
+            isStillCurrent = { !closed && active && lastUrl == requestedUrl },
+            action = normalizedAction
+        ) { raw -> callback(BrowserPageActionScripts.parseResult(raw)) }
     }
 
     override fun goBack() = session.goBack()
     override fun goForward() = session.goForward()
     override fun reload() = session.reload()
+
+    override fun findInPage(query: String?, forward: Boolean, isNewSearch: Boolean, callback: (FindInPageResult?) -> Unit) {
+        if (closed) {
+            callback(null)
+            return
+        }
+        val text = query?.trim().orEmpty()
+        if (isNewSearch && text.isEmpty()) {
+            callback(null)
+            return
+        }
+        val finder = session.finder
+        finder.displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL
+        val flags = if (forward) GeckoSession.FINDER_FIND_FORWARD else GeckoSession.FINDER_FIND_BACKWARDS
+        runCatching {
+            finder.find(if (isNewSearch) text else null, flags).accept(
+                { result -> callback(result?.let { FindInPageResult(it.current, it.total) }) },
+                { callback(null) }
+            )
+        }.onFailure { callback(null) }
+    }
+
+    override fun clearFindInPage() {
+        if (!closed) runCatching { session.finder.clear() }
+    }
 
     private fun applyDesktopMode(target: GeckoSession) {
         target.settings.setUserAgentMode(

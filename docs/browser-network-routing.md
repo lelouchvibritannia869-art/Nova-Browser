@@ -4,14 +4,14 @@
 
 | Browser mode | Engine/profile | Route |
 | --- | --- | --- |
-| Regular tabs, VPN off | Cefrium default profile | Direct |
-| Regular tabs, VPN on | Cefrium default profile | Official 1VPN HTTPS proxy |
-| Private tabs | GeckoView private session | Direct; separate from the regular-tab VPN switch |
-| Guest mode | Cefrium incognito profile | Orbot SOCKS5 at 127.0.0.1:9050 (Tor only) |
+| Normal tabs, 1VPN off | Cefrium by default; GeckoView may be selected | Direct |
+| Normal tabs, 1VPN on | Cefrium default profile | Official 1VPN HTTPS proxy |
+| Private mode | Isolated GeckoView profile | Direct; separate from the 1VPN switch |
+| Guest mode | Isolated GeckoView profile | Embedded Tor SOCKS proxy; no direct fallback |
 
 The 1VPN switch is a browser setting. It does not route Nova account sync, email authentication, or other Android app services. When enabled, regular tabs are pinned to Cefrium because GeckoView does not expose a supported profile proxy API.
 
-Guest mode is deliberately pinned to Cefrium's in-memory incognito profile because its profile-level SOCKS5 proxy can be applied before the first navigation. Guest mode is blocked until Orbot's local SOCKS listener accepts a connection. If Orbot disconnects later, the fixed proxy fails closed; Nova does not fall back to a direct connection. Closing the last Guest browser releases the in-memory profile.
+Private and Guest launch in a dedicated GeckoView process after the normal engines are closed. Each mode has a separate temporary profile and storage context. Guest mode waits for the embedded Guardian Project Tor service, verifies a Tor exit through that service's SOCKS port, and only then starts GeckoView with remote DNS through SOCKS. If Tor is unavailable or lost, Nova does not switch Guest traffic to a direct route. Private mode is direct and does not start Tor.
 
 Both proxied profiles disable WebRTC UDP that would bypass the proxy. This reduces IP leaks from WebRTC, but it does not turn the 1VPN proxy into a device-wide VPN. Engine component updates and Android-level services are outside the browser profile route.
 
@@ -19,18 +19,13 @@ Both proxied profiles disable WebRTC UDP that would bypass the proxy. This reduc
 
 Nova uses the public free Singapore proxy nodes published by the official 1VPN browser extension and refreshes the host list from https://1vpn.org/api/get_proxy_servers/. Proxy authentication is answered only for a hostname in the official free-node allowlist. The initial official fallback node is installed before the first page navigation; the dynamic list refresh runs in the background. A proxy failure is surfaced to the user, and fixed-proxy mode has no direct fallback.
 
-## Tor / Orbot setup
+## Guest Tor setup
 
-1. Install Orbot from the official Tor Project distribution.
-2. Open Orbot and connect it.
-3. Wait until Orbot reports Connected.
-4. Return to Nova and create a Guest tab.
-
-Nova verifies that the Orbot package is installed, completes a local SOCKS5 handshake at 127.0.0.1:9050, and requests the Tor Project check endpoint through that SOCKS route. Guest mode is created only when the TLS-validated response explicitly reports `IsTor: true`. If any check fails, Nova offers to open or install Orbot and does not create the Guest tab.
+The app bundles Guardian Project's Tor service library. Nova waits for its service status and SOCKS port, then checks a Tor exit through that exact SOCKS listener before opening Guest GeckoView. Guest mode remains unavailable if startup or verification fails; there is no direct fallback.
 
 ## Validation still required
 
-Run an Android device test with Orbot connected/disconnected, check the public IP from regular tabs with 1VPN on/off, confirm Guest mode resolves DNS through Tor, verify no direct fallback when either proxy is stopped, and test WebRTC leak protection. These checks require a real device and are not claimed as completed by the source change alone.
+Run an Android device test with Guest Tor starting, stopping and reconnecting; check the public IP from Normal tabs with 1VPN on/off; confirm Guest DNS resolves through Tor; and verify no direct fallback after Tor is stopped. Test WebRTC behavior on the pinned GeckoView version. These checks require a real device and are not claimed as completed by source inspection alone. Nova does not claim Tor Browser equivalence, system-wide VPN protection, or complete DNS/WebRTC anonymity.
 
 
 ## Ephemeral session memory

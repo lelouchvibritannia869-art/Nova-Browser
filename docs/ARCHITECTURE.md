@@ -41,7 +41,7 @@ The opt-in Data Saver blocks IMAGE, MEDIA and PREFETCH resources on Cefrium Norm
 
 ## Privacy and engine-specific behavior
 
-GeckoView provides native tracking/fingerprinting controls and DoH-first or strict resolver modes. Cefrium uses EasyList/YouTube filtering, JavaScript GPC signals, best-effort JavaScript entropy reduction and automatic/strict secure-DNS modes. Cefrium does not attach Sec-GPC to every request and its fingerprinting controls are not equivalent to GeckoView native protection. Nova does not currently provide a system-wide VPN or Tor routing.
+GeckoView provides native tracking/fingerprinting controls and DoH-first or strict resolver modes. Cefrium uses EasyList/YouTube filtering, JavaScript GPC signals, best-effort JavaScript entropy reduction and automatic/strict secure-DNS modes. Cefrium does not attach Sec-GPC to every request and its fingerprinting controls are not equivalent to GeckoView native protection. Tor is used only by Android Guest mode: its isolated GeckoView runtime receives a Tor SOCKS configuration after TorService reports ready and a Tor-exit check succeeds. If Tor is lost, Guest has no direct fallback. Private mode uses a direct GeckoView route. 1VPN remains a browser-scoped HTTPS proxy for regular Cefrium tabs; Nova does not provide Android-wide VPNService or Tor routing for Normal/Private modes.
 
 ## Platform limits
 

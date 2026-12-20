@@ -1,9 +1,17 @@
 package com.nova.browser.ai
 
 import com.nova.browser.engine.TabMode
+import java.net.InetSocketAddress
+import java.net.Proxy
 
-/** Prevent provider traffic from Guest pages whose browser route is Tor-only. */
+/** Guest provider traffic is permitted only when the caller supplies its verified Tor SOCKS route. */
 internal object AiProviderRequestPolicy {
-    fun canSend(mode: TabMode, isActiveTab: Boolean, isSameEngine: Boolean): Boolean =
-        mode != TabMode.GUEST && isActiveTab && isSameEngine
+    fun isLocalTorSocksProxy(proxy: Proxy?): Boolean {
+        if (proxy?.type() != Proxy.Type.SOCKS) return false
+        val address = proxy.address() as? InetSocketAddress ?: return false
+        return address.port in 1..65_535 && address.address?.isLoopbackAddress == true
+    }
+
+    fun canSend(mode: TabMode, isActiveTab: Boolean, isSameEngine: Boolean, hasTorProxy: Boolean = false): Boolean =
+        isActiveTab && isSameEngine && (mode != TabMode.GUEST || hasTorProxy)
 }

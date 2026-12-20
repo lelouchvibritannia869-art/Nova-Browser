@@ -59,6 +59,24 @@ class OfflineSnapshotRepositoryInstrumentedTest {
     }
 
     @Test
+    fun savesOfflineArchiveLargerThanFormerTwentyFourMegabyteCeiling() {
+        val repo = repository()
+        val pageUrl = "https://offline-${UUID.randomUUID()}.example/large.html"
+        val body = ByteArray(25 * 1024 * 1024) { (it % 251).toByte() }
+        val record = repo.saveSnapshot(
+            pageUrl,
+            "Large offline page",
+            listOf(OfflineCapturedResource(pageUrl, "text/html", 200, body)),
+            complete = true
+        )
+
+        assertNotNull(record)
+        assertTrue(record!!.byteCount > 24L * 1024L * 1024L)
+        assertTrue(repo.verifySnapshot(record.id))
+        assertTrue(repo.remove(record.id))
+    }
+
+    @Test
     fun refusesUnsafeOrIncompleteMainDocumentArchives() {
         val repo = repository()
         val token = UUID.randomUUID().toString()
@@ -93,4 +111,27 @@ class OfflineSnapshotRepositoryInstrumentedTest {
         assertFalse(repo.verifySnapshot(saved.id))
         assertTrue(repo.remove(saved.id))
     }
+    @Test
+    fun ignoresMetadataPointingOutsideTheManagedArchiveDirectory() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val outside = File(context.filesDir, "not-a-nova-archive.novaarchive").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val id = UUID.randomUUID().toString()
+        val record = org.json.JSONObject()
+            .put("id", id)
+            .put("originalUrl", "https://example.com/")
+            .put("title", "Untrusted metadata")
+            .put("archivePath", outside.absolutePath)
+            .put("sha256", "0".repeat(64))
+            .put("createdAt", System.currentTimeMillis())
+            .put("byteCount", outside.length())
+            .put("resourceCount", 1)
+            .put("hasNoKnownGaps", false)
+        context.getSharedPreferences("nova_offline_snapshots", Context.MODE_PRIVATE)
+            .edit().putString("items", org.json.JSONArray().put(record).toString()).commit()
+
+        assertTrue(repository().all().isEmpty())
+        assertTrue(outside.exists())
+        outside.delete()
+    }
+
 }

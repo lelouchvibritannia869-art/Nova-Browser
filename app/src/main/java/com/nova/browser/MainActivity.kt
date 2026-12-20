@@ -50,6 +50,8 @@ import com.nova.browser.data.Bookmark
 import com.nova.browser.data.BookmarkRepository
 import com.nova.browser.data.FirewallRuleRepository
 import com.nova.browser.data.FirewallRuleAction
+import com.nova.browser.data.ReadingListEntry
+import com.nova.browser.data.ReadingListRepository
 import com.nova.browser.data.BrowserSettingsRepository
 import com.nova.browser.data.DownloadRecord
 import com.nova.browser.data.DownloadRepository
@@ -68,6 +70,8 @@ import com.nova.browser.data.SyncCredentialStore
 import com.nova.browser.data.BrowserSyncScheduler
 import com.nova.browser.data.BrowserSyncSignals
 import com.nova.browser.ai.AiConversationRepository
+import com.nova.browser.ai.AiFailureKind
+import com.nova.browser.ai.AiProviderException
 import com.nova.browser.ai.AiCredentialStore
 import com.nova.browser.ai.AiMessage
 import com.nova.browser.ai.AiProvider
@@ -75,6 +79,12 @@ import com.nova.browser.ai.AiProviderClient
 import com.nova.browser.ai.AiRequestCancellation
 import com.nova.browser.ai.AiProviderSettings
 import com.nova.browser.ai.AiImageGenerator
+import com.nova.browser.ai.BrowserAgentRequestIntent
+import com.nova.browser.ai.BrowserAgentRuntime
+import com.nova.browser.ai.BrowserAgentRuntimeFactory
+import com.nova.browser.ai.BrowserAgentGateStatus
+import com.nova.browser.ai.BrowserAgentStepGate
+import com.nova.browser.ai.NormalBrowserAgentPermission
 import com.nova.browser.data.NewsFeedRepository
 import com.nova.browser.data.TabRepository
 import com.nova.browser.engine.BrowserTab
@@ -105,6 +115,29 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicBoolean
 
+private fun formatAgentActionForConfirmation(
+    action: com.nova.browser.ai.BrowserAgentAction,
+    currentPageUrl: String
+): String = buildString {
+    append("Current page: ").append(currentPageUrl.take(1_200)).append("\n")
+    append("Action: ").append(action.type.name).append("\n")
+    append(action.description.take(500))
+    action.arguments.toSortedMap().forEach { (key, value) ->
+        append("\n").append(key).append(": ").append(value.take(2_000))
+    }
+    if (action.type.name == "CLICK") {
+        append("\n\nImportant: this click may run website code, including submitting data or changing your account. Review the exact target before allowing it.")
+    }
+    if (action.type.name == "SUBMIT_FORM") {
+        append("\n\nImportant: submitting this form sends its entered values to the website and may create an account change, order, or other side effect. Review the form before allowing it.")
+    }
+    if (action.type.name == "DOWNLOAD_FILE") {
+        append("\n\nImportant: Android Download Manager performs a direct GET request and may follow HTTP redirects. Verify the source and destination before allowing this download.")
+    }
+}
+
+private fun isExplicitBrowserAgentRequest(prompt: String): Boolean = BrowserAgentRequestIntent.isExplicit(prompt)
+
 private object AiConversationGenerationRegistry {
     val generations = ConcurrentHashMap<String, AtomicLong>()
     val inFlightTabs = ConcurrentHashMap.newKeySet<String>()
@@ -119,6 +152,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var browser: BrowserEngine
     private lateinit var history: NavigationHistoryRepository
     private lateinit var bookmarks: BookmarkRepository
+    private lateinit var readingList: ReadingListRepository
     private lateinit var settings: BrowserSettingsRepository
     private lateinit var downloads: DownloadRepository
     private lateinit var passwordVault: PasswordVaultRepository
@@ -131,6 +165,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var tabRepository: TabRepository
     private lateinit var tabManager: BrowserTabManager
     private val engines = linkedMapOf<String, BrowserEngine>()
+    private val pageGenerations = mutableMapOf<String, Long>()
+    private var findDialogPageInvalidation: (() -> Unit)? = null
     private val activeAiRequests = java.util.concurrent.ConcurrentHashMap<String, AiRequestCancellation>()
     private val aiTemporaryChatTabs = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private lateinit var browserContainer: FrameLayout
@@ -147,6 +183,7 @@ class MainActivity : ComponentActivity() {
     private var pendingFilePrompt: FilePrompt? = null
     private var pendingFileResult: GeckoResult<PromptResponse>? = null
     private val downloadExecutor = Executors.newSingleThreadExecutor()
+    private val agentDownloadExecutor = Executors.newSingleThreadExecutor()
     private val accountExecutor = Executors.newSingleThreadExecutor()
     private val aiExecutor = Executors.newSingleThreadExecutor()
     private val aiImageExecutor = Executors.newSingleThreadExecutor()
@@ -171,6 +208,7 @@ class MainActivity : ComponentActivity() {
         }
         history = NavigationHistoryRepository(this)
         bookmarks = BookmarkRepository(this)
+        readingList = ReadingListRepository(this)
         settings = BrowserSettingsRepository(this)
         downloads = DownloadRepository(this)
         passwordVault = PasswordVaultRepository(this)
@@ -451,6 +489,8 @@ class MainActivity : ComponentActivity() {
             }
         } }
         engine.onPageStarted = { url -> runOnUiThread {
+            pageGenerations[tab.id] = (pageGenerations[tab.id] ?: 0L) + 1L
+            if (tabManager.activeTabId == tab.id) findDialogPageInvalidation?.invoke()
             if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
             val tabState = tabManager.find(tab.id) ?: return@runOnUiThread
             val isNovaHome = url.startsWith("data:text/html;base64,")
@@ -712,7 +752,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun closeTab(id: String) {
+    private fun closeTab(id: String): Boolean {
+        if (tabManager.find(id) == null) return false
+        val closedActive = tabManager.activeTabId == id
         val closingMode = tabManager.find(id)?.mode ?: TabMode.NORMAL
         val engine = engines[id]
         if (engine != null) {
@@ -721,7 +763,7 @@ class MainActivity : ComponentActivity() {
             if (runCatching { engine.close() }.isFailure) {
                 runCatching { engine.setActive(wasActive) }
                 Toast.makeText(this, "The browser engine could not close safely. The tab was kept; try closing it again.", Toast.LENGTH_LONG).show()
-                return
+                return false
             }
             engines.remove(id, engine)
         }
@@ -734,13 +776,16 @@ class MainActivity : ComponentActivity() {
         EphemeralContextRegistry.unregisterTab(this, closingMode)
         if (pendingBrowserSyncRefresh) {
             refreshTabsAfterBrowserSync()
-            return
+            return true
         }
-        if (next == null) {
-            val fresh = tabManager.create(TabMode.NORMAL, settings.read().homePage)
-            selectTab(fresh.id)
-        } else selectTab(next.id)
+        if (closedActive) {
+            if (next == null) {
+                val fresh = tabManager.create(TabMode.NORMAL, settings.read().homePage)
+                selectTab(fresh.id)
+            } else selectTab(next.id)
+        }
         persistTabs(if (closingMode == TabMode.NORMAL) setOf(id) else emptySet()); updateTabCount()
+        return tabManager.find(id) == null
     }
 
     private fun updateTabCount() { if (::tabButton.isInitialized && ::tabManager.isInitialized) tabButton.text = "${tabManager.count()} tabs" }
@@ -904,6 +949,7 @@ class MainActivity : ComponentActivity() {
         }
         addLink("Downloads") { showDownloads() }
         addLink("Bookmarks") { showBookmarks() }
+        if (tabManager.active()?.mode == TabMode.NORMAL) addLink("Reading list") { showReadingList() }
         addLink("History") { showHistory() }
         addLink("All settings") { showSettings() }
         popup.showAtLocation(window.decorView, Gravity.TOP or Gravity.END, dp(12), dp(66))
@@ -916,6 +962,10 @@ class MainActivity : ComponentActivity() {
             menu.add("New guest tab").setOnMenuItemClickListener { createTab(TabMode.GUEST); true }
             menu.add("All tabs / groups").setOnMenuItemClickListener { showTabs(); true }
             menu.add("Bookmarks").setOnMenuItemClickListener { showBookmarks(); true }
+            if (tabManager.active()?.mode == TabMode.NORMAL) {
+                menu.add("Reading list").setOnMenuItemClickListener { showReadingList(); true }
+                menu.add("Save to Reading List").setOnMenuItemClickListener { addCurrentToReadingList(); true }
+            }
             menu.add("History").setOnMenuItemClickListener { showHistory(); true }
             menu.add("Downloads").setOnMenuItemClickListener { showDownloads(); true }
             menu.add("Nova Firewall").setOnMenuItemClickListener { showFirewallSettings(); true }
@@ -961,6 +1011,10 @@ class MainActivity : ComponentActivity() {
                 isEnabled = browser is CefriumBrowserEngine
                 setOnMenuItemClickListener { showPageDataUsage(); true }
             }
+            menu.add("Find in page").apply {
+                isEnabled = currentUrl.startsWith("https://") || currentUrl.startsWith("http://")
+                setOnMenuItemClickListener { showFindInPage(); true }
+            }
             menu.add("Exit offline copy").apply {
                 isVisible = (browser as? CefriumBrowserEngine)?.isOfflineMode() == true
                 setOnMenuItemClickListener {
@@ -985,6 +1039,143 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun showFindInPage() {
+        val engine = browser
+        val tabId = tabManager.activeTabId
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(4))
+        }
+        val queryInput = EditText(this).apply {
+            hint = "Find on this page"
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            setSelectAllOnFocus(false)
+            minHeight = dp(48)
+        }
+        val matchCount = TextView(this).apply {
+            text = "Enter text to find"
+            textSize = 12f
+            setPadding(dp(6), 0, dp(6), 0)
+            contentDescription = text
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        fun findButton(label: String, description: String, click: () -> Unit) = Button(this).apply {
+            text = label
+            contentDescription = description
+            isAllCaps = false
+            minWidth = dp(48)
+            minimumWidth = dp(48)
+            minHeight = dp(48)
+            minimumHeight = dp(48)
+            setPadding(dp(4), 0, dp(4), 0)
+            setOnClickListener { click() }
+        }
+        val previousButton = findButton("↑", "Previous match") {}
+        val nextButton = findButton("↓", "Next match") {}
+        row.addView(queryInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(matchCount)
+        row.addView(previousButton)
+        row.addView(nextButton)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Find in page")
+            .setView(row)
+            .setNegativeButton("Done", null)
+            .create()
+        var requestVersion = 0
+        var pendingSearch: Runnable? = null
+        var lastSubmittedQuery = ""
+        fun updateMatchCount(value: String) {
+            matchCount.text = value
+            matchCount.contentDescription = value
+        }
+        fun issueFind(query: String, forward: Boolean, newSearch: Boolean) {
+            val normalized = query.trim()
+            if (normalized.isEmpty()) {
+                requestVersion++
+                lastSubmittedQuery = ""
+                updateMatchCount("Enter text to find")
+                engine.clearFindInPage()
+                return
+            }
+            lastSubmittedQuery = normalized
+            val thisRequest = ++requestVersion
+            val thisPageGeneration = pageGenerations[tabId] ?: 0L
+            updateMatchCount("Searching…")
+            engine.findInPage(normalized, forward, newSearch) { result ->
+                runOnUiThread {
+                    if (thisRequest != requestVersion || thisPageGeneration != (pageGenerations[tabId] ?: 0L) ||
+                        !dialog.isShowing || browser !== engine || tabManager.activeTabId != tabId) return@runOnUiThread
+                    updateMatchCount(when {
+                        result == null -> "Search unavailable"
+                        result.totalMatches == 0 || result.activeMatch == 0 -> "No matches"
+                        result.totalMatches < 0 -> "Match ${result.activeMatch} · total unavailable"
+                        else -> "${result.activeMatch}/${result.totalMatches}"
+                    })
+                }
+            }
+        }
+        val pageInvalidation: () -> Unit = {
+            requestVersion++
+            pendingSearch?.let(queryInput::removeCallbacks)
+            lastSubmittedQuery = ""
+            engine.clearFindInPage()
+            updateMatchCount("Page changed · search again")
+        }
+        findDialogPageInvalidation = pageInvalidation
+        val watcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                pendingSearch?.let(queryInput::removeCallbacks)
+                val query = s?.toString().orEmpty()
+                requestVersion++
+                if (query.isBlank()) {
+                    lastSubmittedQuery = ""
+                    updateMatchCount("Enter text to find")
+                    engine.clearFindInPage()
+                    return
+                }
+                val search = Runnable { issueFind(query, true, true) }
+                pendingSearch = search
+                queryInput.postDelayed(search, 220)
+            }
+        }
+        queryInput.addTextChangedListener(watcher)
+        queryInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_GO) {
+                pendingSearch?.let(queryInput::removeCallbacks)
+                issueFind(queryInput.text.toString(), true, true)
+                true
+            } else false
+        }
+        previousButton.setOnClickListener {
+            pendingSearch?.let(queryInput::removeCallbacks)
+            val query = queryInput.text.toString()
+            issueFind(query, false, query.trim() != lastSubmittedQuery)
+        }
+        nextButton.setOnClickListener {
+            pendingSearch?.let(queryInput::removeCallbacks)
+            val query = queryInput.text.toString()
+            issueFind(query, true, query.trim() != lastSubmittedQuery)
+        }
+        dialog.setOnDismissListener {
+            pendingSearch?.let(queryInput::removeCallbacks)
+            queryInput.removeTextChangedListener(watcher)
+            engine.clearFindInPage()
+            if (findDialogPageInvalidation === pageInvalidation) findDialogPageInvalidation = null
+        }
+        dialog.setOnShowListener {
+            queryInput.requestFocus()
+            (getSystemService(INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
+                ?.showSoftInput(queryInput, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }
+        dialog.show()
+    }
+
     private fun showAiKeyManager() {
         val providers = AiProvider.values()
         AlertDialog.Builder(this).setTitle("Choose AI provider")
@@ -1000,16 +1191,35 @@ class MainActivity : ComponentActivity() {
         }
         val store = AiCredentialStore(this)
         val exists = store.hasKey(provider)
+        fun persistSecret(secret: CharArray) {
+            try {
+                runCatching { store.saveKey(provider, secret) }
+                    .onSuccess { Toast.makeText(this, "${provider.label} key saved securely. It will be checked on your next request.", Toast.LENGTH_LONG).show() }
+                    .onFailure { Toast.makeText(this, it.message ?: "Could not save API key", Toast.LENGTH_LONG).show() }
+            } finally {
+                secret.fill('\u0000')
+            }
+        }
         AlertDialog.Builder(this).setTitle("${provider.label} API key")
-            .setMessage("Nova stores this key encrypted with Android Keystore on this device. It is sent only to ${provider.label}; Nova does not upload it to Nova servers. Provider usage or billing is controlled by your provider account.")
+            .setMessage(
+                "Nova encrypts this key with Android Keystore on this device and sends it only to ${provider.label}. " +
+                    if (exists) "Your current key stays active unless you confirm replacement." else "Nova does not upload it to Nova servers."
+            )
             .setView(input)
-            .setPositiveButton("Save key") { _, _ ->
+            .setPositiveButton(if (exists) "Replace key" else "Save key") { _, _ ->
                 val secret = input.text.toString().trim().toCharArray()
                 input.text.clear()
-                runCatching { store.saveKey(provider, secret) }
-                    .onSuccess { Toast.makeText(this, "${provider.label} key saved securely", Toast.LENGTH_SHORT).show() }
-                    .onFailure { Toast.makeText(this, it.message ?: "Could not save API key", Toast.LENGTH_LONG).show() }
-                secret.fill('\u0000')
+                if (exists) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Replace ${provider.label} key?")
+                        .setMessage("The existing encrypted key will remain active unless you confirm. The new key is never displayed again.")
+                        .setPositiveButton("Replace") { _, _ -> persistSecret(secret) }
+                        .setNegativeButton("Keep current key") { _, _ -> secret.fill('\u0000') }
+                        .setOnCancelListener { secret.fill('\u0000') }
+                        .show()
+                } else {
+                    persistSecret(secret)
+                }
             }
             .setNeutralButton(if (exists) "Remove key" else "Cancel") { _, _ ->
                 if (exists) {
@@ -1105,6 +1315,22 @@ class MainActivity : ComponentActivity() {
         var effortButton: TextView? = null
         var historyExpanded = false
         var historyList: LinearLayout? = null
+        var lastFailedPrompt: String? = null
+        var lastFailedProvider: AiProvider? = null
+        var lastFailedModel: String? = null
+        var lastFailedHistory: List<AiMessage>? = null
+        var retryAction: Button? = null
+        var usageStatusView: TextView? = null
+        var activeAgentRuntime: BrowserAgentRuntime? = null
+        var activeAgentTaskId: String? = null
+        var activeAgentCancelled: AtomicBoolean? = null
+        var activeAgentPlanningCancellation: AiRequestCancellation? = null
+
+        fun cancelActiveBrowserAgent() {
+            activeAgentCancelled?.set(true)
+            activeAgentPlanningCancellation?.cancel()
+            activeAgentTaskId?.let { taskId -> activeAgentRuntime?.cancelTask(taskId) }
+        }
 
         fun colors(): IntArray = if (darkMode) intArrayOf(
             Color.rgb(17, 16, 24), Color.rgb(29, 26, 39), Color.rgb(40, 36, 52),
@@ -1279,6 +1505,447 @@ class MainActivity : ComponentActivity() {
         }
 
         fun currentProvider(): AiProvider = providers.getOrElse(providerSpinner.selectedItemPosition) { selectedProvider }
+
+        fun runBrowserAgentPrompt(cleanPrompt: String) {
+            // A new agent exchange supersedes any failed ordinary-chat turn. Keeping
+            // its retry available could append an older answer after this exchange.
+            lastFailedPrompt = null
+            lastFailedProvider = null
+            lastFailedModel = null
+            lastFailedHistory = null
+            retryAction?.visibility = View.GONE
+            val currentTab = tabManager.find(tab.id)
+            val agentEngine = engines[tab.id]
+            if (tab.mode == TabMode.GUEST) {
+                conversations.append(tab.id, AiMessage("user", cleanPrompt), persistentHistory)
+                conversations.append(tab.id, AiMessage("assistant", "Browser actions are unavailable in Guest mode until the AI provider connection itself can be routed through Tor. No browser action was started."), persistentHistory)
+                renderConversation()
+                AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
+                return
+            }
+            if (currentTab == null || tabManager.activeTabId != tab.id || agentEngine == null || browser !== agentEngine) {
+                conversations.append(tab.id, AiMessage("user", cleanPrompt), persistentHistory)
+                conversations.append(tab.id, AiMessage("assistant", "The selected tab or browser engine is no longer active. Reopen Nova AI and try again."), persistentHistory)
+                renderConversation()
+                AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
+                return
+            }
+
+            val provider = currentProvider()
+            val model = modelInput.text.toString().trim().take(120).ifBlank { provider.defaultModel }
+            providerSettings.save(provider, model)
+            conversations.append(tab.id, AiMessage("user", cleanPrompt), persistentHistory)
+            renderConversation()
+            messageInput.text.clear()
+            val expectedGeneration = aiGeneration(tab.id)
+            val runtime = BrowserAgentRuntimeFactory.create(
+                context = this@MainActivity,
+                tabId = tab.id,
+                mode = tab.mode,
+                engine = agentEngine,
+                isCurrentTarget = {
+                    tabManager.activeTabId == tab.id && tabManager.find(tab.id) != null &&
+                        browser === agentEngine && engines[tab.id] === agentEngine
+                },
+                searchUrlForQuery = { query ->
+                    settings.read().searchProvider.template + URLEncoder.encode(query, "UTF-8")
+                },
+                isNavigationAllowed = { url ->
+                    val route = BrowserNetworkRoutingPolicy.select(
+                        tab.mode, settings.read().oneVpnEnabled, if (tab.engineOverride) tab.engine else null
+                    ).route
+                    !BrowserNetworkRoutingPolicy.blocksLoopbackDestination(route, url)
+                },
+                downloadFile = { url, title, actionContext, cancellation ->
+                    val result = java.util.concurrent.atomic.AtomicReference<com.nova.browser.ai.BrowserAgentActionResult?>(null)
+                    val latch = java.util.concurrent.CountDownLatch(1)
+                    // 0=waiting for UI validation, 1=queued, 2=revalidating, 3=enqueue authorized, 4=finished, 5=abandoned.
+                    val dispatchState = java.util.concurrent.atomic.AtomicInteger(0)
+                    fun currentTargetReason(): String? {
+                        val targetStillCurrent = !isFinishing && !isDestroyed && !cancellation.isCancelled() && actionContext.mode == TabMode.NORMAL &&
+                            actionContext.tabId == tab.id && actionContext.engineIdentity === agentEngine &&
+                            agentEngine.documentGeneration == actionContext.documentGeneration &&
+                            tabManager.activeTabId == tab.id && tabManager.find(tab.id) != null &&
+                            browser === agentEngine && engines[tab.id] === agentEngine
+                        return if (targetStillCurrent) com.nova.browser.ai.BrowserAgentDownloadPolicy.rejectionReason(
+                            actionContext.mode, settings.read().oneVpnEnabled, url
+                        ) else "The active tab, engine or document changed before the download started."
+                    }
+                    runOnUiThread {
+                        val reason = currentTargetReason()
+                        if (reason != null) {
+                            result.set(com.nova.browser.ai.BrowserAgentActionResult(false, reason, mapOf("outcome" to "not_started")))
+                            dispatchState.set(4)
+                            latch.countDown()
+                        } else if (!dispatchState.compareAndSet(0, 1)) {
+                            result.set(com.nova.browser.ai.BrowserAgentActionResult(false, "The download dispatch was cancelled before it started.", mapOf("outcome" to "not_started")))
+                            dispatchState.set(4)
+                            latch.countDown()
+                        } else {
+                            val downloadTitle = title.ifBlank { Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() } ?: "Nova download" }
+                            try {
+                                agentDownloadExecutor.execute {
+                                    if (cancellation.isCancelled() || !dispatchState.compareAndSet(1, 2)) {
+                                        result.set(com.nova.browser.ai.BrowserAgentActionResult(false,
+                                            "The download was cancelled before Android Downloads accepted it.", mapOf("outcome" to "not_started")))
+                                        dispatchState.compareAndSet(1, 4)
+                                    } else {
+                                        val latestReason = java.util.concurrent.atomic.AtomicReference<String?>(null)
+                                        val validationLatch = java.util.concurrent.CountDownLatch(1)
+                                        runOnUiThread {
+                                            latestReason.set(currentTargetReason())
+                                            validationLatch.countDown()
+                                        }
+                                        val validated = try { validationLatch.await(5, java.util.concurrent.TimeUnit.SECONDS) } catch (_: InterruptedException) {
+                                            Thread.currentThread().interrupt()
+                                            false
+                                        }
+                                        if (!validated || latestReason.get() != null || cancellation.isCancelled() || !dispatchState.compareAndSet(2, 3)) {
+                                            result.set(com.nova.browser.ai.BrowserAgentActionResult(false,
+                                                latestReason.get() ?: "The download was cancelled or its target changed before dispatch.", mapOf("outcome" to "not_started")))
+                                            dispatchState.compareAndSet(2, 4)
+                                        } else if (cancellation.isCancelled() || dispatchState.get() != 3) {
+                                            result.set(com.nova.browser.ai.BrowserAgentActionResult(false,
+                                                "The download was cancelled before Android Downloads accepted it.", mapOf("outcome" to "not_started")))
+                                            dispatchState.compareAndSet(3, 4)
+                                        } else {
+                                            val downloadId = runCatching { downloads.enqueue(url, downloadTitle) }.getOrNull()
+                                            result.set(if (downloadId != null)
+                                                com.nova.browser.ai.BrowserAgentActionResult(true, "The download was added to Android Downloads.", mapOf("downloadId" to downloadId.toString()))
+                                            else com.nova.browser.ai.BrowserAgentActionResult(false,
+                                                "Android Download Manager did not confirm the request. Check Downloads before retrying.", mapOf("outcome" to "unknown")))
+                                            dispatchState.compareAndSet(3, 4)
+                                        }
+                                    }
+                                    latch.countDown()
+                                }
+                            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                                dispatchState.set(4)
+                                result.set(com.nova.browser.ai.BrowserAgentActionResult(false, "Nova could not queue the download.", mapOf("outcome" to "not_started")))
+                                latch.countDown()
+                            }
+                        }
+                    }
+                    val completed = try { latch.await(10, java.util.concurrent.TimeUnit.SECONDS) } catch (_: InterruptedException) {
+                        val previous = dispatchState.getAndSet(5)
+                        result.set(com.nova.browser.ai.BrowserAgentActionResult(false,
+                            "The download dispatch was interrupted. Check Downloads before retrying.", mapOf("outcome" to if (previous >= 3) "unknown" else "not_started")))
+                        Thread.currentThread().interrupt()
+                        false
+                    }
+                    if (!completed) {
+                        val previous = dispatchState.getAndSet(5)
+                        if (previous != 4) result.set(com.nova.browser.ai.BrowserAgentActionResult(false,
+                            "The download dispatch timed out. Check Downloads before retrying.", mapOf("outcome" to if (previous >= 3) "unknown" else "not_started")))
+                    }
+                    result.get() ?: com.nova.browser.ai.BrowserAgentActionResult(false, "Nova received no download result.", mapOf("outcome" to "unknown"))
+                },
+                appControl = com.nova.browser.ai.BrowserAgentAppControlApi { action, actionContext ->
+                    if (actionContext.mode != TabMode.NORMAL || actionContext.tabId.isNullOrBlank()) {
+                        com.nova.browser.ai.BrowserAgentActionResult(false, "Tab, settings and bookmark controls are available only in Normal mode.")
+                    } else when (action.type) {
+                        com.nova.browser.ai.BrowserAgentActionType.OPEN_TAB -> {
+                            val targetUrl = action.arguments["url"].orEmpty().trim()
+                            val validUrl = runCatching { java.net.URI(targetUrl).let {
+                                it.scheme?.lowercase() in setOf("http", "https") && !it.host.isNullOrBlank() && it.rawUserInfo == null
+                            } }.getOrDefault(false)
+                            if (!validUrl) com.nova.browser.ai.BrowserAgentActionResult(false, "A new tab requires a valid HTTP(S) address without credentials.")
+                            else if (!tabManager.canCreate(TabMode.NORMAL)) com.nova.browser.ai.BrowserAgentActionResult(false, "The normal-tab limit has been reached.")
+                            else runCatching {
+                                val previousActive = tabManager.activeTabId
+                                val created = tabManager.create(TabMode.NORMAL, targetUrl, action.arguments["title"].orEmpty().ifBlank { "New tab" })
+                                previousActive?.let { tabManager.select(it) }
+                                tabManager.setWorkspace(created.id, activeWorkspace)
+                                persistTabs(); updateTabCount()
+                                com.nova.browser.ai.BrowserAgentActionResult(true, "Opened a background tab: ${created.title}", mapOf("tabUrl" to created.url))
+                            }.getOrElse { com.nova.browser.ai.BrowserAgentActionResult(false, it.message ?: "Could not open a new tab.") }
+                        }
+                        com.nova.browser.ai.BrowserAgentActionType.CLOSE_TAB,
+                        com.nova.browser.ai.BrowserAgentActionType.SELECT_TAB -> {
+                            val url = action.arguments["url"]?.trim().orEmpty()
+                            val title = action.arguments["title"]?.trim().orEmpty()
+                            if ((url.isBlank()) == (title.isBlank())) {
+                                com.nova.browser.ai.BrowserAgentActionResult(false, "Specify exactly one tab URL or title.")
+                            } else {
+                                val matches = tabManager.normalTabs().filter { tab ->
+                                    tab.id != actionContext.tabId && if (url.isNotBlank()) tab.url == url else tab.title.equals(title, true)
+                                }
+                                if (matches.size != 1) com.nova.browser.ai.BrowserAgentActionResult(false, if (matches.isEmpty()) "No matching inactive Normal tab was found." else "More than one tab matches. Use its exact URL.")
+                                else if (action.type == com.nova.browser.ai.BrowserAgentActionType.CLOSE_TAB) {
+                                    val closingId = matches.single().id
+                                    if (closeTab(closingId)) com.nova.browser.ai.BrowserAgentActionResult(true, "Closed the matching background tab.")
+                                    else com.nova.browser.ai.BrowserAgentActionResult(false, "Nova kept the tab because its engine could not close safely.")
+                                } else if (selectTab(matches.single().id)) {
+                                    com.nova.browser.ai.BrowserAgentActionResult(true, "Selected the matching tab. The browser task is now complete.")
+                                } else com.nova.browser.ai.BrowserAgentActionResult(false, "Nova could not safely select that tab.")
+                            }
+                        }
+                        com.nova.browser.ai.BrowserAgentActionType.SET_BROWSER_SETTING -> {
+                            val name = action.arguments["name"].orEmpty().trim()
+                            val value = action.arguments["value"].orEmpty().trim()
+                            when (name) {
+                                "searchProvider" -> {
+                                    val provider = com.nova.browser.data.SearchProvider.entries.firstOrNull { it.name.equals(value, true) }
+                                    if (provider == null) com.nova.browser.ai.BrowserAgentActionResult(false, "Unsupported search provider.")
+                                    else runCatching { settings.update { it.copy(searchProvider = provider) } }
+                                        .fold(
+                                            {
+                                                providerButton.text = provider.label.take(3).uppercase()
+                                                if (currentUrl == NOVA_HOME_URL) navigate(NOVA_HOME_URL)
+                                                com.nova.browser.ai.BrowserAgentActionResult(true, "Updated the search provider. The Nova home search is ready to use it.")
+                                            },
+                                            { com.nova.browser.ai.BrowserAgentActionResult(false, it.message ?: "Could not save the search provider.") }
+                                        )
+                                }
+                                "homePage" -> {
+                                    val safe = value == "nova://home" || runCatching { java.net.URI(value).let {
+                                        it.scheme?.lowercase() in setOf("http", "https") && !it.host.isNullOrBlank() && it.rawUserInfo == null
+                                    } }.getOrDefault(false)
+                                    if (!safe) com.nova.browser.ai.BrowserAgentActionResult(false, "The home page must be nova://home or a valid HTTP(S) URL.")
+                                    else runCatching { settings.update { it.copy(homePage = value) } }
+                                        .fold(
+                                            { com.nova.browser.ai.BrowserAgentActionResult(true, "Updated the home page for future tabs.") },
+                                            { com.nova.browser.ai.BrowserAgentActionResult(false, it.message ?: "Could not save the home page.") }
+                                        )
+                                }
+                                else -> com.nova.browser.ai.BrowserAgentActionResult(false, "Only the search provider and home page can be changed by the agent.")
+                            }
+                        }
+                        com.nova.browser.ai.BrowserAgentActionType.ADD_BOOKMARK -> {
+                            val current = tabManager.find(actionContext.tabId)
+                            val saved = current?.let { bookmarks.add(it.url, it.title) }
+                            if (saved != null) com.nova.browser.ai.BrowserAgentActionResult(true, "Bookmarked ${saved.title}.")
+                            else com.nova.browser.ai.BrowserAgentActionResult(false, "The current page cannot be bookmarked because it is not a valid HTTP(S) page.")
+                        }
+                        else -> com.nova.browser.ai.BrowserAgentActionResult(false, "Unsupported app-level browser action.")
+                    }
+                }
+            )
+            val cancelled = AtomicBoolean(false)
+            val planningCancellation = AiRequestCancellation()
+            activeAgentRuntime = runtime
+            activeAgentTaskId = null
+            activeAgentCancelled = cancelled
+            activeAgentPlanningCancellation = planningCancellation
+            cancelButton.isEnabled = true
+            cancelButton.visibility = View.VISIBLE
+            status.text = "Nova · Planning browser actions…"
+            val taskId = java.util.concurrent.atomic.AtomicReference<String?>(null)
+            val completedActions = mutableListOf<String>()
+            val extractedPageResults = mutableListOf<com.nova.browser.ai.BrowserAgentResearchSource>()
+            val instruction = BrowserAgentRequestIntent.instruction(cleanPrompt)
+
+            fun captureExtractedPage(gate: BrowserAgentStepGate) {
+                val text = gate.result?.details?.get("untrustedPageText")?.takeIf { it.isNotBlank() } ?: return
+                val sourceUrl = tabManager.find(tab.id)?.url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                    ?: tab.url
+                extractedPageResults += com.nova.browser.ai.BrowserAgentResearchSource(sourceUrl, text.take(16_000))
+            }
+
+            fun finishAgent(message: String) {
+                if (dialog.isShowing && expectedGeneration == aiGeneration(tab.id)) {
+                    conversations.append(tab.id, AiMessage("assistant", message), persistentHistory)
+                    renderConversation()
+                }
+                if (activeAgentRuntime === runtime) {
+                    activeAgentRuntime = null
+                    activeAgentTaskId = null
+                    activeAgentCancelled = null
+                    activeAgentPlanningCancellation = null
+                }
+                cancelButton.isEnabled = false
+                cancelButton.visibility = View.GONE
+                AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
+            }
+
+            fun showAgentGate(gate: BrowserAgentStepGate) {
+                if (cancelled.get()) {
+                    val result = gate.result
+                    val message = when {
+                        result?.details?.get("outcome") == "unknown" -> "Browser task cancelled. The last action may have taken effect, but Nova did not receive confirmation. Check the page before retrying. No further actions will run."
+                        result?.details?.get("outcome") == "not_started" -> "Browser task cancelled before the last action was dispatched. No further actions will run."
+                        result?.succeeded == true -> "Browser task cancelled after the last action completed. No further actions will run."
+                        result != null -> "Browser task cancelled. The last action did not report success: ${result.message} No further actions will run."
+                        else -> "Browser task cancelled. No further browser actions were run."
+                    }
+                    finishAgent(message)
+                    return
+                }
+                if (!dialog.isShowing || expectedGeneration != aiGeneration(tab.id)) {
+                    taskId.get()?.let { runtime.cancelTask(it) }
+                    finishAgent("Browser task stopped because the assistant session changed.")
+                    return
+                }
+                when (gate.status) {
+                    BrowserAgentGateStatus.NEEDS_CONFIRMATION -> {
+                        val stepNumber = (gate.task?.nextStepIndex ?: 0) + 1
+                        val totalSteps = gate.task?.steps?.size ?: 0
+                        status.text = "Nova · Waiting for approval ($stepNumber/$totalSteps)"
+                        val action = gate.action
+                        val token = gate.confirmationToken
+                        val id = taskId.get()
+                        if (action == null || token.isNullOrBlank() || id.isNullOrBlank()) {
+                            finishAgent("Nova stopped because the action confirmation could not be verified.")
+                            return
+                        }
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Allow this browser action?")
+                            .setView(android.widget.ScrollView(this@MainActivity).apply {
+                                isFillViewport = true
+                                addView(android.widget.TextView(this@MainActivity).apply {
+                                    text = formatAgentActionForConfirmation(action, tab.url)
+                                    textSize = 14f
+                                    setPadding(dp(20), dp(12), dp(20), dp(12))
+                                }, ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                                ))
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT, dp(280)
+                                )
+                            })
+                            .setPositiveButton("Allow once") { _, _ ->
+                                if (cancelled.get()) {
+                                    runtime.cancelTask(id)
+                                    finishAgent("Browser task cancelled.")
+                                } else aiExecutor.execute {
+                                    val next = runtime.approveAndExecute(id, token)
+                                    runOnUiThread { showAgentGate(next) }
+                                }
+                            }
+                            .setNegativeButton("Stop task") { _, _ ->
+                                runtime.rejectAndStop(id, token)
+                                cancelled.set(true)
+                                finishAgent("Stopped. No further browser actions were run.")
+                            }
+                            .setOnCancelListener {
+                                runtime.rejectAndStop(id, token)
+                                cancelled.set(true)
+                                finishAgent("Stopped. No further browser actions were run.")
+                            }
+                            .show()
+                    }
+                    BrowserAgentGateStatus.ACTION_EXECUTED -> {
+                        val description = gate.action?.description ?: gate.result?.message ?: "Browser action completed"
+                        completedActions.add(description)
+                        captureExtractedPage(gate)
+                        status.text = "Nova · Completed ${gate.task?.nextStepIndex ?: completedActions.size}/${gate.task?.steps?.size ?: completedActions.size}: $description"
+                        val id = taskId.get() ?: run {
+                            finishAgent("Nova stopped because the task identifier was lost.")
+                            return
+                        }
+                        aiExecutor.execute {
+                            val next = runtime.prepareNextStep(id, NormalBrowserAgentPermission.BALANCED)
+                            runOnUiThread { showAgentGate(next) }
+                        }
+                    }
+                    BrowserAgentGateStatus.COMPLETED -> {
+                        gate.action?.let { action -> completedActions.add(action.description) }
+                        captureExtractedPage(gate)
+                        val details = completedActions.joinToString("\n") { "• $it" }
+                        val summary = if (details.isBlank()) "The browser task completed without requiring an action."
+                            else "Completed browser actions:\n$details"
+                        if (extractedPageResults.isEmpty()) {
+                            finishAgent(summary)
+                        } else {
+                            val synthesisPrompt = com.nova.browser.ai.BrowserAgentResearchSynthesis.buildPrompt(
+                                instruction, extractedPageResults.toList()
+                            )
+                            val synthesisCancellation = AiRequestCancellation()
+                            activeAgentPlanningCancellation = synthesisCancellation
+                            status.text = "Nova · Comparing sources and preparing results…"
+                            aiExecutor.execute {
+                                val key = credentials.getKey(provider)
+                                val synthesis = try {
+                                    if (key == null) {
+                                        Result.failure<String>(IllegalStateException("The selected provider key is no longer available."))
+                                    } else {
+                                        Result.success(AiProviderClient.complete(
+                                            provider, model, key, listOf(AiMessage("user", synthesisPrompt)),
+                                            cancellation = synthesisCancellation
+                                        ))
+                                    }
+                                } catch (error: Exception) {
+                                    Result.failure<String>(error)
+                                } finally {
+                                    key?.fill('\u0000')
+                                }
+                                runOnUiThread {
+                                    if (cancelled.get() || synthesisCancellation.isCancelled) {
+                                        finishAgent("Browser task cancelled while preparing the research results.")
+                                    } else if (expectedGeneration != aiGeneration(tab.id)) {
+                                        finishAgent("Browser task stopped because the assistant session changed.")
+                                    } else {
+                                        val answer = synthesis.getOrElse {
+                                            val sources = extractedPageResults.take(com.nova.browser.ai.BrowserAgentResearchSynthesis.MAX_SOURCES)
+                                                .joinToString("\n") { "• ${it.url}" }
+                                            "Nova captured ${extractedPageResults.size.coerceAtMost(com.nova.browser.ai.BrowserAgentResearchSynthesis.MAX_SOURCES)} source(s), but could not prepare the final comparison: ${it.message ?: "AI synthesis failed."}\n\nSources:\n$sources"
+                                        }
+                                        finishAgent(summary + "\n\n" + answer)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    BrowserAgentGateStatus.NEEDS_CLARIFICATION ->
+                        finishAgent("I need one detail before I can continue: ${gate.message ?: gate.task?.summary ?: "Please clarify the browser target."}")
+                    BrowserAgentGateStatus.FAILED -> {
+                        val result = gate.result
+                        val message = if (result?.details?.get("outcome") == "unknown") {
+                            "Browser task stopped. The last action may have taken effect, but Nova did not receive confirmation. Check the page before retrying."
+                        } else "Browser task stopped: ${gate.message ?: gate.task?.failureMessage ?: "The action could not be completed."}"
+                        val id = taskId.get()
+                        if (result?.details?.get("outcome") == "not_started" && result.details["retryAllowed"] != "false" &&
+                            !cancelled.get() && !id.isNullOrBlank()) {
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle("Retry this action once?")
+                                .setMessage("Nova confirmed that this action was not dispatched. It can be retried once. Sensitive actions will ask for approval again.")
+                                .setPositiveButton("Retry once") { _, _ ->
+                                    aiExecutor.execute {
+                                        val retry = runtime.retryFailedAction(id)
+                                        runOnUiThread { showAgentGate(retry) }
+                                    }
+                                }
+                                .setNegativeButton("Stop task") { _, _ -> finishAgent(message) }
+                                .setOnCancelListener { finishAgent(message) }
+                                .show()
+                        } else finishAgent(message)
+                    }
+                    BrowserAgentGateStatus.CANCELLED -> finishAgent("Browser task cancelled. No further actions will run.")
+                    BrowserAgentGateStatus.INVALID_APPROVAL -> finishAgent("Nova rejected an expired or invalid approval. No action was run.")
+                    BrowserAgentGateStatus.ACTION_IN_PROGRESS -> finishAgent("Nova stopped because another browser action was still running.")
+                }
+            }
+
+            try {
+                aiExecutor.execute {
+                    try {
+                        if (cancelled.get() || planningCancellation.isCancelled) {
+                            runOnUiThread { finishAgent("Browser task cancelled during planning. No browser action was dispatched.") }
+                            return@execute
+                        }
+                        val task = runtime.startUserTask(instruction, cancellation = planningCancellation)
+                        taskId.set(task.id)
+                        activeAgentTaskId = task.id
+                        if (cancelled.get()) {
+                            runtime.cancelTask(task.id)
+                            runOnUiThread { finishAgent("Browser task cancelled before the first browser action was dispatched.") }
+                        } else {
+                            val first = runtime.prepareNextStep(task.id, NormalBrowserAgentPermission.BALANCED)
+                            runOnUiThread { showAgentGate(first) }
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread {
+                            if (cancelled.get() || planningCancellation.isCancelled) {
+                                finishAgent("Browser task cancelled during planning. No browser action was dispatched.")
+                            } else finishAgent("Could not plan the browser task: ${error.message ?: "AI planning failed."}")
+                        }
+                    }
+                }
+            } catch (error: Exception) {
+                finishAgent("Could not start the browser task: ${error.message ?: "Unknown error."}")
+            }
+        }
+
         fun actionButton(title: String, click: () -> Unit): Button = Button(this).apply {
             text = title
             isAllCaps = false
@@ -1290,7 +1957,17 @@ class MainActivity : ComponentActivity() {
             quickActions.addView(this, LinearLayout.LayoutParams(0, dp(38), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         }
 
-        fun runPrompt(prompt: String, pageContext: String? = null, expectedGeneration: Long = aiGeneration(tab.id), alreadyReserved: Boolean = false, pageRequest: PageSummaryRequest? = null) {
+        fun runPrompt(
+            prompt: String,
+            pageContext: String? = null,
+            expectedGeneration: Long = aiGeneration(tab.id),
+            alreadyReserved: Boolean = false,
+            pageRequest: PageSummaryRequest? = null,
+            appendUserMessage: Boolean = true,
+            providerOverride: AiProvider? = null,
+            modelOverride: String? = null,
+            historyOverride: List<AiMessage>? = null
+        ) {
             if (!alreadyReserved && !AiConversationGenerationRegistry.inFlightTabs.add(tab.id)) {
                 Toast.makeText(this, "Wait for the current Nova AI request to finish", Toast.LENGTH_SHORT).show()
                 return
@@ -1305,8 +1982,13 @@ class MainActivity : ComponentActivity() {
                 AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
                 return
             }
-            val provider = currentProvider()
-            val model = modelInput.text.toString().trim().take(120).ifBlank { provider.defaultModel }
+            usageStatusView?.visibility = View.GONE
+            if (pageRequest == null && isExplicitBrowserAgentRequest(cleanPrompt)) {
+                runBrowserAgentPrompt(cleanPrompt)
+                return
+            }
+            val provider = providerOverride ?: currentProvider()
+            val model = modelOverride ?: modelInput.text.toString().trim().take(120).ifBlank { provider.defaultModel }
             providerSettings.save(provider, model)
             val apiKey = credentials.getKey(provider)
             if (apiKey == null) {
@@ -1316,12 +1998,20 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, "Add your ${provider.label} API key first", Toast.LENGTH_LONG).show()
                 return
             }
-            conversations.append(tab.id, AiMessage("user", cleanPrompt), persistentHistory)
+            // A retry remains available until the request has passed reservation and credential checks.
+            lastFailedPrompt = null
+            lastFailedProvider = null
+            lastFailedModel = null
+            lastFailedHistory = null
+            retryAction?.visibility = View.GONE
+            if (appendUserMessage) {
+                conversations.append(tab.id, AiMessage("user", cleanPrompt), persistentHistory)
+            }
             val cancellation = AiRequestCancellation()
             activeAiRequests.put(tab.id, cancellation)?.cancel()
             cancelButton.isEnabled = true
             cancelButton.visibility = View.VISIBLE
-            val historySnapshot = conversations.messages(tab.id, persistentHistory)
+            val historySnapshot = historyOverride ?: conversations.messages(tab.id, persistentHistory)
             renderConversation()
             messageInput.text.clear()
             try {
@@ -1331,7 +2021,7 @@ class MainActivity : ComponentActivity() {
                             if (pageRequest != null && pendingPageSummaryRequest !== pageRequest) {
                                 throw IllegalStateException("The page or tab changed before Nova sent the summary. Please try again.")
                             }
-                            AiProviderClient.complete(provider, model, apiKey, historySnapshot, pageContext, cancellation)
+                            AiProviderClient.completeDetailed(provider, model, apiKey, historySnapshot, pageContext, cancellation)
                         }
                     } finally {
                         apiKey.fill('\u0000')
@@ -1341,12 +2031,30 @@ class MainActivity : ComponentActivity() {
                         cancelButton.isEnabled = false
                         cancelButton.visibility = View.GONE
                         if (expectedGeneration == aiGeneration(tab.id) && !cancellation.isCancelled) {
-                            result.onSuccess { response -> conversations.append(tab.id, AiMessage("assistant", response), persistentHistory) }
+                            result.onSuccess { completion ->
+                                conversations.append(tab.id, AiMessage("assistant", completion.answer), persistentHistory)
+                                val usage = completion.usage?.summary()
+                                usageStatusView?.text = usage?.let { "Usage · $it" }.orEmpty()
+                                usageStatusView?.visibility = if (usage == null) View.GONE else View.VISIBLE
+                                lastFailedPrompt = null
+                                retryAction?.visibility = View.GONE
+                            }
                         }
                         AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
                         if (pendingPageSummaryRequest === pageRequest) pendingPageSummaryRequest = null
                         if (dialog.isShowing) renderConversation()
-                        if (!cancellation.isCancelled) result.exceptionOrNull()?.let { Toast.makeText(this, it.message ?: "AI request failed", Toast.LENGTH_LONG).show() }
+                        if (!cancellation.isCancelled) result.exceptionOrNull()?.let { error ->
+                            val providerError = error as? AiProviderException
+                            if ((providerError?.retryable == true || providerError?.kind == AiFailureKind.AUTHENTICATION) && pageContext == null) {
+                                lastFailedPrompt = cleanPrompt
+                                lastFailedProvider = provider
+                                lastFailedModel = model
+                                lastFailedHistory = historySnapshot
+                                retryAction?.visibility = View.VISIBLE
+                            }
+                            Toast.makeText(this, error.message ?: "AI request failed", Toast.LENGTH_LONG).show()
+                            if (providerError?.kind == AiFailureKind.AUTHENTICATION) showAiKeyPrompt(provider)
+                        }
                     }
                 }
             } catch (error: Exception) {
@@ -1356,6 +2064,13 @@ class MainActivity : ComponentActivity() {
                 cancelButton.visibility = View.GONE
                 AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
                 if (pendingPageSummaryRequest === pageRequest) pendingPageSummaryRequest = null
+                if (!appendUserMessage && pageContext == null) {
+                    lastFailedPrompt = cleanPrompt
+                    lastFailedProvider = provider
+                    lastFailedModel = model
+                    lastFailedHistory = historySnapshot
+                    retryAction?.visibility = View.VISIBLE
+                }
                 Toast.makeText(this, error.message ?: "Could not start AI request", Toast.LENGTH_LONG).show()
             }
         }
@@ -1386,16 +2101,43 @@ class MainActivity : ComponentActivity() {
         statusLabel.setPadding(dp(12), dp(6), dp(12), dp(6))
         statusRow.addView(statusLabel)
         statusRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        usageStatusView = label("", 10f, colors()[4]).apply { visibility = View.GONE }
+        statusRow.addView(usageStatusView)
         statusRow.addView(label(if (incognito) "Not saved to history" else "Chat history enabled", 10f, colors()[4]))
         mainPanel.addView(statusRow)
         mainPanel.addView(transcriptScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         mainPanel.addView(quickActions)
         actionButton("Summarize page") { /* wired below after runPrompt is defined */ }
         actionButton("API key") { showAiKeyPrompt(currentProvider()) }
+        retryAction = actionButton("Retry last") {
+            val retryPrompt = lastFailedPrompt
+            val retryProvider = lastFailedProvider
+            val retryModel = lastFailedModel
+            val retryHistory = lastFailedHistory
+            if (retryPrompt != null && retryProvider != null && retryModel != null && retryHistory != null) {
+                if (currentProvider() != retryProvider) {
+                    Toast.makeText(this, "Retrying with " + retryProvider.label + ", the provider used for the failed request", Toast.LENGTH_LONG).show()
+                }
+                runPrompt(
+                    retryPrompt,
+                    appendUserMessage = false,
+                    providerOverride = retryProvider,
+                    modelOverride = retryModel,
+                    historyOverride = retryHistory
+                )
+            }
+        }.apply { visibility = View.GONE }
         actionButton("Clear chat") {
+            cancelActiveBrowserAgent()
             activeAiRequests[tab.id]?.cancel()
             AiConversationGenerationRegistry.invalidate(tab.id)
             if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
+            lastFailedPrompt = null
+            lastFailedProvider = null
+            lastFailedModel = null
+            lastFailedHistory = null
+            retryAction?.visibility = View.GONE
+            usageStatusView?.visibility = View.GONE
             conversations.clear(tab.id, persistentHistory)
             renderConversation()
         }
@@ -1409,8 +2151,15 @@ class MainActivity : ComponentActivity() {
         }))
         settingsPanel.addView(settingsHeader)
         val newChat = chip("＋  New chat") {
+            cancelActiveBrowserAgent()
             activeAiRequests[tab.id]?.cancel()
             AiConversationGenerationRegistry.invalidate(tab.id)
+            lastFailedPrompt = null
+            lastFailedProvider = null
+            lastFailedModel = null
+            lastFailedHistory = null
+            retryAction?.visibility = View.GONE
+            usageStatusView?.visibility = View.GONE
             conversations.clear(tab.id, persistentHistory)
             settingsPanel.visibility = View.GONE
             mainPanel.visibility = View.VISIBLE
@@ -1516,8 +2265,12 @@ class MainActivity : ComponentActivity() {
             if (actionId == EditorInfo.IME_ACTION_SEND) { runPrompt(messageInput.text.toString()); true } else false
         }
         cancelButton.setOnClickListener {
-            activeAiRequests[tab.id]?.cancel()
-            AiConversationGenerationRegistry.invalidate(tab.id)
+            if (activeAgentRuntime != null) {
+                cancelActiveBrowserAgent()
+            } else {
+                activeAiRequests[tab.id]?.cancel()
+                AiConversationGenerationRegistry.invalidate(tab.id)
+            }
             Toast.makeText(this, "Cancelling the AI request…", Toast.LENGTH_SHORT).show()
         }
         val summaryRoute = BrowserNetworkRoutingPolicy.select(tab.mode, settings.read().oneVpnEnabled, if (tab.engineOverride) tab.engine else null).route
@@ -1569,8 +2322,12 @@ class MainActivity : ComponentActivity() {
         cancelButton.setTextColor(colors()[3])
         cancelButton.background = rounded(colors()[2], 12)
         cancelButton.setOnClickListener {
-            activeAiRequests[tab.id]?.cancel()
-            AiConversationGenerationRegistry.invalidate(tab.id)
+            if (activeAgentRuntime != null) {
+                cancelActiveBrowserAgent()
+            } else {
+                activeAiRequests[tab.id]?.cancel()
+                AiConversationGenerationRegistry.invalidate(tab.id)
+            }
             Toast.makeText(this, "Cancelling the AI request…", Toast.LENGTH_SHORT).show()
         }
         mainPanel.addView(cancelButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)).apply { topMargin = dp(6) })
@@ -1578,6 +2335,7 @@ class MainActivity : ComponentActivity() {
         renderConversation()
         dialog.setContentView(root)
         dialog.setOnDismissListener {
+            cancelActiveBrowserAgent()
             if (activeAiRequests[tab.id] != null) AiConversationGenerationRegistry.invalidate(tab.id)
             activeAiRequests[tab.id]?.cancel()
             if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
@@ -1617,10 +2375,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showOfflinePages() {
-        val engine = browser as? CefriumBrowserEngine ?: return
+        val engine = browser as? CefriumBrowserEngine ?: run {
+            Toast.makeText(this, "Offline pages are available only in Cefrium tabs.", Toast.LENGTH_LONG).show()
+            return
+        }
         val records = engine.offlinePageList()
         if (records.isEmpty()) {
-            Toast.makeText(this, "No offline pages saved on this device", Toast.LENGTH_SHORT).show()
+            AlertDialog.Builder(this).setTitle("Offline pages")
+                .setMessage("No offline pages have been saved on this device yet. Save a page from a Cefrium Normal tab to read it without a connection. Offline copies stay on this device and are not included in cloud sync.")
+                .setPositiveButton("Save current page") { _, _ -> saveCurrentPageOffline() }
+                .setNegativeButton("Done", null).show()
             return
         }
         val list = ListView(this)
@@ -1630,7 +2394,7 @@ class MainActivity : ComponentActivity() {
         }
         val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
         list.adapter = adapter
-        val dialog = AlertDialog.Builder(this).setTitle("Offline pages").setView(list)
+        val dialog = AlertDialog.Builder(this).setTitle("Offline pages · tap to open · hold to delete").setView(list)
             .setPositiveButton("Done", null).create()
         list.setOnItemClickListener { _, _, position, _ ->
             val selected = records[position]
@@ -2156,6 +2920,80 @@ class MainActivity : ComponentActivity() {
         runCatching(action).onFailure {
             Toast.makeText(this, "Bookmark edit wasn't saved. Please try again.", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun addCurrentToReadingList() {
+        if (tabManager.active()?.mode != TabMode.NORMAL) {
+            Toast.makeText(this, "Reading List saves pages only from Normal tabs", Toast.LENGTH_LONG).show()
+            return
+        }
+        val title = tabManager.active()?.title?.takeIf { it.isNotBlank() } ?: currentUrl
+        val message = runCatching { readingList.add(currentUrl, title) }.fold(
+            onSuccess = { entry -> if (entry == null) "Only HTTP(S) pages can be saved" else "Saved to Reading List" },
+            onFailure = { "Reading List couldn't be saved. Please try again." }
+        )
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showReadingList() {
+        if (tabManager.active()?.mode != TabMode.NORMAL) {
+            Toast.makeText(this, "Reading List is unavailable in Private and Guest tabs", Toast.LENGTH_LONG).show()
+            return
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(4))
+        }
+        val search = EditText(this).apply { hint = "Search Reading List" }
+        val unread = CheckBox(this).apply { text = "Unread only" }
+        val list = ListView(this)
+        val empty = TextView(this).apply {
+            text = "No saved pages. Use the menu to save an HTTP(S) page for later."
+            setPadding(dp(16), dp(20), dp(16), dp(20))
+            gravity = Gravity.CENTER
+        }
+        box.addView(search)
+        box.addView(unread)
+        box.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(360)))
+        box.addView(empty)
+        list.emptyView = empty
+        var rows = emptyList<ReadingListEntry>()
+        fun refresh() {
+            rows = readingList.search(search.text.toString(), unread.isChecked)
+            list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_2, android.R.id.text1,
+                rows.map { entry -> "${if (entry.isRead) "Read" else "Unread"} · ${entry.title}\n${entry.url}" })
+        }
+        search.addTextChangedListener(simpleWatcher { refresh() })
+        unread.setOnCheckedChangeListener { _, _ -> refresh() }
+        list.setOnItemClickListener { _, _, position, _ -> navigate(rows[position].url) }
+        list.setOnItemLongClickListener { _, _, position, _ ->
+            showReadingListActions(rows[position]) { refresh() }
+            true
+        }
+        AlertDialog.Builder(this).setTitle("Reading List").setView(box)
+            .setPositiveButton("Done", null)
+            .setNeutralButton("Save current") { _, _ -> addCurrentToReadingList() }
+            .show()
+        refresh()
+    }
+
+    private fun showReadingListActions(entry: ReadingListEntry, onChanged: () -> Unit) {
+        val toggleAction = if (entry.isRead) "Mark unread" else "Mark read"
+        AlertDialog.Builder(this).setTitle(entry.title)
+            .setItems(arrayOf("Open", toggleAction, "Remove from Reading List")) { _, which ->
+                when (which) {
+                    0 -> navigate(entry.url)
+                    1 -> runCatching { readingList.setRead(entry.id, !entry.isRead) }
+                        .onSuccess { onChanged() }
+                        .onFailure { Toast.makeText(this, "Reading List couldn't be updated.", Toast.LENGTH_LONG).show() }
+                    2 -> AlertDialog.Builder(this).setMessage("Remove this saved page?")
+                        .setPositiveButton("Remove") { _, _ ->
+                            runCatching { readingList.remove(entry.id) }
+                                .onSuccess { onChanged() }
+                                .onFailure { Toast.makeText(this, "Reading List couldn't be updated.", Toast.LENGTH_LONG).show() }
+                        }.setNegativeButton("Cancel", null).show()
+                }
+            }.show()
     }
 
     private fun showHistory() {
@@ -3108,6 +3946,78 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showSettings() {
+        NovaSettingsHub(this) { action ->
+            when (action) {
+                "home" -> navigate(settings.read().homePage)
+                "default_browser" -> openDefaultBrowserSettings()
+                "appearance" -> showAppearanceSettings()
+                "search" -> chooseSearchProvider()
+                "protection" -> showProtectionSettings()
+                "site_privacy" -> showSitePrivacySettings()
+                "vault" -> openPasswordVault()
+                "tabs" -> showTabs()
+                "downloads" -> showDownloads()
+                "ai" -> showAiAssistant()
+                "api_keys" -> showAiKeyManager()
+                "account" -> showNovaAccount()
+                "history" -> showHistory()
+                "bookmarks" -> showBookmarks()
+                "offline" -> showOfflinePages()
+                "about" -> showAboutNova()
+            }
+        }.show()
+    }
+
+    private fun showAppearanceSettings() {
+        val themes = listOf(
+            com.nova.browser.data.HomePageTheme.KALI_DRAGON,
+            com.nova.browser.data.HomePageTheme.LIGHT
+        )
+        val current = settings.read()
+        val selector = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                themes.map { it.label }
+            )
+            setSelection(themes.indexOf(current.homePageTheme).coerceAtLeast(0))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("New tab appearance")
+            .setMessage("Choose the appearance used by Nova's start page.")
+            .setView(selector)
+            .setPositiveButton("Save") { _, _ ->
+                val selected = themes.getOrElse(selector.selectedItemPosition) { current.homePageTheme }
+                runCatching { settings.update { it.copy(homePageTheme = selected) } }
+                    .onSuccess {
+                        if (currentUrl == NOVA_HOME_URL) navigate(NOVA_HOME_URL)
+                        Toast.makeText(this, "New tab appearance saved", Toast.LENGTH_SHORT).show()
+                    }
+                    .onFailure {
+                        Toast.makeText(this, "Appearance could not be saved", Toast.LENGTH_LONG).show()
+                    }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun openDefaultBrowserSettings() {
+        runCatching {
+            startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+        }.onFailure {
+            Toast.makeText(this, "Default-app settings are unavailable on this device", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun showAboutNova() {
+        AlertDialog.Builder(this)
+            .setTitle("About Nova")
+            .setMessage("Nova Browser\nVersion ${BuildConfig.VERSION_NAME}\n\nA privacy-focused browser with separate Normal, Private and Guest browsing modes.")
+            .setPositiveButton("Done", null)
+            .show()
+    }
+
+    private fun showProtectionSettings() {
         val current = settings.read()
         val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_NO
         val page = if (night) Color.rgb(16, 17, 24) else Color.rgb(247, 248, 252)
@@ -3128,14 +4038,14 @@ class MainActivity : ComponentActivity() {
             addView(root)
         }
         root.addView(TextView(this).apply {
-            text = "Make Nova yours"
+            text = "Protection and connection"
             textSize = 22f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setTextColor(primaryText)
             setPadding(dp(2), dp(2), dp(2), dp(3))
         })
         root.addView(TextView(this).apply {
-            text = "Your browser, your rules. Changes are saved on this device."
+            text = "Control browser privacy, DNS, data use and proxy routing."
             textSize = 13f
             setTextColor(secondaryText)
             setPadding(dp(2), 0, dp(2), dp(16))
@@ -3350,7 +4260,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val dialogTitle = TextView(this).apply {
-            text = "Nova settings"
+            text = "Privacy & protection"
             textSize = 20f
             includeFontPadding = false
             gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
@@ -3773,6 +4683,7 @@ class MainActivity : ComponentActivity() {
         aiImageExecutor.shutdownNow()
         newsExecutor.shutdownNow()
         downloadExecutor.shutdown()
+        agentDownloadExecutor.shutdown()
         accountExecutor.shutdown()
         aiExecutor.shutdown()
         super.onDestroy()
