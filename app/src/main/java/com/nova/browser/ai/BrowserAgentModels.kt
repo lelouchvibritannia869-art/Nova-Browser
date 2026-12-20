@@ -54,7 +54,8 @@ data class BrowserAgentTask(
     val completedActions: List<BrowserAgentAction> = emptyList(),
     val replanCount: Int = 0,
     val requiresResumeObservation: Boolean = false,
-    val researchSources: List<BrowserAgentResearchSource> = emptyList()
+    val researchSources: List<BrowserAgentResearchSource> = emptyList(),
+    val normalPermission: NormalBrowserAgentPermission = NormalBrowserAgentPermission.BALANCED
 ) {
     val currentAction: BrowserAgentAction? get() = steps.getOrNull(nextStepIndex)
 }
