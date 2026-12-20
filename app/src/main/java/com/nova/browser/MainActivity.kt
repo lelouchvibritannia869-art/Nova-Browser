@@ -174,6 +174,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var currentAddressSuggestions: List<String>
     private lateinit var status: TextView
     private lateinit var tabButton: Button
+    private lateinit var compactTabStrip: android.widget.HorizontalScrollView
+    private lateinit var compactTabStripContent: LinearLayout
     private lateinit var providerButton: Button
     private lateinit var filePicker: ActivityResultLauncher<Array<String>>
     private lateinit var folderPicker: ActivityResultLauncher<Uri?>
@@ -325,8 +327,22 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(15), dp(2), dp(12), dp(5))
         }
         browserContainer = FrameLayout(this).apply { setBackgroundColor(pageBackground) }
+        compactTabStripContent = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        compactTabStrip = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            addView(compactTabStripContent, android.widget.HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+            visibility = View.GONE
+        }
         browserChrome = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            addView(compactTabStrip, LinearLayout.LayoutParams(-1, dp(38)))
             addView(addressBar)
             addView(status)
         }
@@ -482,7 +498,7 @@ class MainActivity : ComponentActivity() {
                         Toast.makeText(this, "Browsing history couldn't be saved.", Toast.LENGTH_SHORT).show()
                     }
                 }
-                persistTabs()
+                persistTabs(); updateTabCount()
             }
         } }
         engine.onPageStarted = { url -> runOnUiThread {
@@ -785,7 +801,64 @@ class MainActivity : ComponentActivity() {
         return tabManager.find(id) == null
     }
 
-    private fun updateTabCount() { if (::tabButton.isInitialized && ::tabManager.isInitialized) tabButton.text = "${tabManager.count()} tabs" }
+    private fun updateTabCount() {
+        if (::tabButton.isInitialized && ::tabManager.isInitialized) tabButton.text = "${tabManager.count()} tabs"
+        updateCompactTabStrip()
+    }
+
+    private fun updateCompactTabStrip() {
+        if (!::compactTabStrip.isInitialized || !::compactTabStripContent.isInitialized || !::tabManager.isInitialized || !::settings.isInitialized) return
+        val enabled = settings.read().compactTabSelectorEnabled
+        compactTabStrip.visibility = if (enabled) View.VISIBLE else View.GONE
+        if (!enabled) return
+        compactTabStripContent.removeAllViews()
+        val light = settings.read().homePageTheme.name == "LIGHT"
+        val foreground = if (light) Color.rgb(64, 56, 74) else Color.rgb(231, 225, 239)
+        val muted = if (light) Color.rgb(130, 123, 137) else Color.rgb(184, 177, 194)
+        val surface = if (light) Color.WHITE else Color.rgb(36, 33, 44)
+        val accent = Color.rgb(155, 134, 200)
+        tabManager.all().filter { it.mode == TabMode.NORMAL }.forEach { tab ->
+            val selected = tab.id == tabManager.activeTabId
+            val chip = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(9), 0, dp(5), 0)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(if (selected) if (light) Color.rgb(241, 235, 250) else Color.rgb(57, 48, 72) else surface)
+                    cornerRadius = dp(10).toFloat()
+                    setStroke(dp(if (selected) 1 else 0), if (selected) accent else surface)
+                }
+                contentDescription = "Switch to ${tab.title}"
+                setOnClickListener { selectTab(tab.id) }
+            }
+            val name = TextView(this).apply {
+                text = (tab.title.ifBlank { tab.url.ifBlank { "New tab" } }).take(22)
+                textSize = 11f
+                setTextColor(if (selected) foreground else muted)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            chip.addView(name, LinearLayout.LayoutParams(dp(92), -2))
+            val close = TextView(this).apply {
+                text = "×"; textSize = 16f; gravity = Gravity.CENTER
+                setTextColor(if (selected) foreground else muted)
+                contentDescription = "Close ${tab.title}"
+                setPadding(dp(5), 0, dp(2), 0)
+                setOnClickListener { closeTab(tab.id) }
+            }
+            chip.addView(close, LinearLayout.LayoutParams(dp(24), dp(30)))
+            compactTabStripContent.addView(chip, LinearLayout.LayoutParams(-2, dp(30)).apply { marginEnd = dp(5) })
+        }
+        val add = TextView(this).apply {
+            text = "+"; textSize = 19f; gravity = Gravity.CENTER; setTextColor(accent)
+            contentDescription = "Open new tab"
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(surface); cornerRadius = dp(10).toFloat(); setStroke(dp(1), accent)
+            }
+            setOnClickListener { createTab() }
+        }
+        compactTabStripContent.addView(add, LinearLayout.LayoutParams(dp(34), dp(30)))
+    }
     private fun persistTabs(removedIds: Set<String> = emptySet()) {
         // The cloud snapshot is already authoritative; never merge-save stale in-memory
         // tabs while a native engine is preventing the UI from applying that snapshot.
@@ -3815,6 +3888,7 @@ class MainActivity : ComponentActivity() {
                 "site_privacy" -> showSitePrivacySettings()
                 "vault" -> openPasswordVault()
                 "tabs" -> showTabs()
+                "compact_tab_selector" -> showCompactTabSelectorSetting()
                 "downloads" -> showDownloads()
                 "ai" -> showAiAssistant()
                 "api_keys" -> showAiKeyManager()
@@ -3825,6 +3899,26 @@ class MainActivity : ComponentActivity() {
                 "about" -> showAboutNova()
             }
         }.show()
+    }
+
+    private fun showCompactTabSelectorSetting() {
+        val toggle = android.widget.Switch(this).apply {
+            text = "Show compact tab selector"
+            textSize = 14f
+            setTextColor(if (settings.read().homePageTheme.name == "LIGHT") Color.rgb(64, 56, 74) else Color.rgb(231, 225, 239))
+            isChecked = settings.read().compactTabSelectorEnabled
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Compact tab selector")
+            .setMessage("Show a small, horizontally scrollable tab row at the top of the homepage and browser pages.")
+            .setView(toggle)
+            .setPositiveButton("Save") { _, _ ->
+                settings.update { it.copy(compactTabSelectorEnabled = toggle.isChecked) }
+                updateCompactTabStrip()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun showAppearanceSettings() {
