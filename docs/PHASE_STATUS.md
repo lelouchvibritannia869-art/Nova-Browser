@@ -27,7 +27,7 @@ Last audited: 2026-12-18 against `main` at `18b12f0`; PR #122 adds Phase 4–6 r
 
 ## Supabase verification
 
-The repository contains an email-OTP client, encrypted sync payload handling, and the checked-in migration at `supabase/migrations/20261218000000_nova_sync_state.sql`. The connected Nova Browser project was inactive and its SMTP host was a placeholder during this audit; the migration has not been applied and live schema/RLS/RPC/OTP behavior is unverified. Do not treat source implementation as proof that the backend is provisioned or reachable. Never put SMTP or service-role credentials in the app or repository.
+The repository contains an email-OTP client, encrypted sync payload handling, and the checked-in migration at `supabase/migrations/20261218112639_nova_sync_state.sql`. The connected Nova Browser Supabase project was restored and is healthy; migration version `20261218112639` has been applied, and the sync table, owner-scoped RLS policies, monotonic timestamp trigger, `SECURITY INVOKER` RPC, grants and hardened search path were verified. Real-inbox OTP delivery and two-device end-to-end restore remain separate acceptance gates; SMTP settings were not changed. Do not treat backend schema verification as proof of OTP delivery or end-to-end device restore. Never put SMTP or service-role credentials in the app or repository.
 
 ## Remaining release gates
 

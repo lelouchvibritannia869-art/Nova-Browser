@@ -42,6 +42,8 @@ interface BrowserEngine {
         get() = null
         set(value) {}
     fun loadUrl(url: String)
+    /** Updates the local Nova start page with Android validated-network state when supported. */
+    fun updateNativeConnectivity(online: Boolean) {}
     fun goBack()
     fun goForward() {}
     fun reload()

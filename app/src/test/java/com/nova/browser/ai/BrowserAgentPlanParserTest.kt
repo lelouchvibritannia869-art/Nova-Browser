@@ -61,6 +61,19 @@ class BrowserAgentPlanParserTest {
         assertEquals("Tell me the website", plan.clarification)
         assertEquals(0, plan.steps.size)
     }
+    @Test fun acceptsExplicitCompletedResponseOnlyDuringReplanning() {
+        val completed = """{"summary":"The goal is already achieved","completed":true,"steps":[]}"""
+        assertThrows(IllegalArgumentException::class.java) { BrowserAgentPlanParser.parse(completed) }
+        val plan = BrowserAgentPlanParser.parse(completed, allowCompleted = true)
+        assertEquals("The goal is already achieved", plan.summary)
+        assertEquals(0, plan.steps.size)
+    }
+
+    @Test fun completedResponseCannotContainMoreActions() {
+        val invalid = """{"summary":"Done","completed":true,"steps":[{"action":"RELOAD","description":"Reload"}]}"""
+        assertThrows(IllegalArgumentException::class.java) { BrowserAgentPlanParser.parse(invalid, allowCompleted = true) }
+    }
+
     @Test fun rejectsUnknownActionNames() {
         assertThrows(IllegalArgumentException::class.java) {
             BrowserAgentPlanParser.parse(

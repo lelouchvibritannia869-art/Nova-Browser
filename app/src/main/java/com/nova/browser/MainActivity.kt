@@ -14,11 +14,15 @@ import android.graphics.Color
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.pdf.PdfRenderer
 import android.speech.RecognizerIntent
 import android.util.Base64
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Bundle
 import android.content.res.Configuration
 import android.util.Rational
@@ -225,6 +229,8 @@ class MainActivity : ComponentActivity() {
     private var activeWorkspace = "Default"
     private var currentUrl = NOVA_HOME_URL
     private var splitSecondaryTabId: String? = null
+    private var homeConnectivityManager: ConnectivityManager? = null
+    private var homeConnectivityCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -271,6 +277,39 @@ class MainActivity : ComponentActivity() {
         window.navigationBarColor = Color.BLACK
         buildBrowserUi()
         restoreOrCreateTabs()
+        registerHomeConnectivityCallback()
+    }
+
+    private fun registerHomeConnectivityCallback() {
+        if (homeConnectivityCallback != null) return
+        val manager = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = dispatchHomeConnectivity()
+            override fun onLost(network: Network) = dispatchHomeConnectivity()
+            override fun onCapabilitiesChanged(network: Network, capabilities: android.net.NetworkCapabilities) = dispatchHomeConnectivity()
+        }
+        runCatching { manager.registerDefaultNetworkCallback(callback) }.onSuccess {
+            homeConnectivityManager = manager
+            homeConnectivityCallback = callback
+        }
+    }
+
+    private fun dispatchHomeConnectivity() {
+        if (!::tabManager.isInitialized) return
+        runOnUiThread {
+            val online = !NovaHomePage.isOffline(this)
+            engines.forEach { (tabId, engine) ->
+                if (tabManager.find(tabId)?.url == NOVA_HOME_URL) engine.updateNativeConnectivity(online)
+            }
+        }
+    }
+
+    private fun unregisterHomeConnectivityCallback() {
+        val manager = homeConnectivityManager
+        val callback = homeConnectivityCallback
+        if (manager != null && callback != null) runCatching { manager.unregisterNetworkCallback(callback) }
+        homeConnectivityManager = null
+        homeConnectivityCallback = null
     }
 
     private fun buildBrowserUi() {
@@ -1709,6 +1748,7 @@ class MainActivity : ComponentActivity() {
                     for (index in 0 until minOf(pdf.pageCount, 8 - output.size)) pdf.openPage(index).use { page ->
                         val scale = minOf(1.5f, 1400f / maxOf(page.width, page.height).toFloat())
                         val bitmap = Bitmap.createBitmap((page.width * scale).toInt().coerceAtLeast(1), (page.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                        Canvas(bitmap).drawColor(Color.WHITE)
                         page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY); output += encodeAiBitmap(bitmap, "$name · page ${index + 1}")
                     }
                 } }
@@ -1725,10 +1765,17 @@ class MainActivity : ComponentActivity() {
     }
     private fun encodeAiBitmap(source: Bitmap, name: String): AiAttachment {
         val factor = minOf(1f, 1400f / maxOf(source.width, source.height).toFloat())
-        val bitmap = if (factor < 1f) Bitmap.createScaledBitmap(source, (source.width * factor).toInt().coerceAtLeast(1), (source.height * factor).toInt().coerceAtLeast(1), true) else source
-        val bytes = ByteArrayOutputStream().use { stream -> check(bitmap.compress(Bitmap.CompressFormat.JPEG, 78, stream)); stream.toByteArray() }
+        val width = (source.width * factor).toInt().coerceAtLeast(1)
+        val height = (source.height * factor).toInt().coerceAtLeast(1)
+        val opaque = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        Canvas(opaque).apply {
+            drawColor(Color.WHITE)
+            drawBitmap(source, null, Rect(0, 0, width, height), Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+        val bytes = ByteArrayOutputStream().use { stream -> check(opaque.compress(Bitmap.CompressFormat.JPEG, 78, stream)); stream.toByteArray() }
+        opaque.recycle()
+        source.recycle()
         require(bytes.size <= 4 * 1024 * 1024) { "Compressed attachment exceeds 4 MB." }
-        bitmap.recycle(); if (bitmap !== source) source.recycle()
         return AiAttachment("image/jpeg", Base64.encodeToString(bytes, Base64.NO_WRAP), name.take(100))
     }
 
@@ -5347,6 +5394,7 @@ class MainActivity : ComponentActivity() {
                         (activeEngine !is CefriumBrowserEngine || !activeEngine.isOfflineMode()))
             }
         }
+        dispatchHomeConnectivity()
     }
 
     override fun onUserInteraction() {
@@ -5385,6 +5433,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        unregisterHomeConnectivityCallback()
         if (isFinishing) AutofillPageContext.clear(this)
         if (browserSyncReceiverRegistered) {
             runCatching { unregisterReceiver(browserSyncReceiver) }

@@ -8,6 +8,14 @@ import java.util.concurrent.ConcurrentHashMap
 data class AiAttachment(val mimeType: String, val base64Data: String, val displayName: String)
 data class AiMessage(val role: String, val content: String, val createdAt: Long = System.currentTimeMillis(), val attachments: List<AiAttachment> = emptyList())
 
+/** Attach image bytes to the current request only; older chat turns remain text-only. */
+internal fun attachCurrentRequestAttachments(stored: List<AiMessage>, attachments: Map<Long, List<AiAttachment>>): List<AiMessage> {
+    val latest = stored.lastOrNull() ?: return stored
+    val current = attachments[latest.createdAt].orEmpty()
+    if (current.isEmpty()) return stored
+    return stored.dropLast(1) + latest.copy(attachments = current)
+}
+
 /** Normal-tab AI chats persist per tab. Private and Guest conversations stay memory-only. */
 class AiConversationRepository(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("nova_ai_conversations", Context.MODE_PRIVATE)
@@ -22,10 +30,7 @@ class AiConversationRepository(context: Context) {
                 array.optJSONObject(index)?.let { AiMessage(it.optString("role"), it.optString("content"), it.optLong("createdAt")) }
             }.filter { it.role == "user" || it.role == "assistant" }.takeLast(MAX_MESSAGES)
         }
-        val attachments = liveAttachments[tabId].orEmpty()
-        if (attachments.isEmpty()) stored else stored.map { message ->
-            attachments[message.createdAt]?.let { message.copy(attachments = it) } ?: message
-        }
+        attachCurrentRequestAttachments(stored, liveAttachments[tabId].orEmpty())
     }
 
     fun append(tabId: String, message: AiMessage, persistent: Boolean) = synchronized(lock(tabId)) {
@@ -50,6 +55,8 @@ class AiConversationRepository(context: Context) {
             items.forEach { array.put(JSONObject().put("role", it.role).put("content", it.content).put("createdAt", it.createdAt)) }
             prefs.edit().putString(key(tabId), array.toString()).apply()
         }
+        liveAttachments[tabId]?.keys?.removeAll { it != message.createdAt }
+        if (liveAttachments[tabId]?.isEmpty() == true) liveAttachments.remove(tabId)
     }
 
     /** Keep the newest valid images within the same aggregate budget enforced by AiProviderClient. */

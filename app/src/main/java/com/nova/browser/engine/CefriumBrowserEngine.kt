@@ -491,6 +491,16 @@ class CefriumBrowserEngine(
         )
     }
 
+    override fun updateNativeConnectivity(online: Boolean) {
+        if (closed || !browser.url.orEmpty().startsWith("data:text/html;base64,")) return
+        runCatching {
+            browser.evaluateJavaScript(
+                "window.__novaSetNativeOnline && window.__novaSetNativeOnline($online)",
+                ValueCallback { }
+            )
+        }
+    }
+
     override fun loadUrl(url: String) {
         if (offlineSnapshotId != null) {
             offlineSnapshotId = null

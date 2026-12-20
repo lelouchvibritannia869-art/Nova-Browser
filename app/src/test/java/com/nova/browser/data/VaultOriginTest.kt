@@ -10,6 +10,12 @@ class VaultOriginTest {
         assertNull(VaultOrigin.normalize("http://Example.com:80/path"))
     }
 
+    @Test fun legacyHttpOriginsAreCanonicalizedOnlyForRestore() {
+        assertEquals("http://example.com", VaultOrigin.normalizeForRestore("HTTP://Example.COM:80/login"))
+        assertEquals("http://example.com:8080", VaultOrigin.normalizeForRestore("http://Example.COM:8080/login"))
+        assertNull(VaultOrigin.normalize("http://example.com/login"))
+    }
+
     @Test fun rejectsHttpOriginsEvenWhenTheHostIsValid() {
         assertNull(VaultOrigin.normalize("http://example.com/login"))
         assertNull(VaultOrigin.normalize("HTTP://example.com:8080/login"))

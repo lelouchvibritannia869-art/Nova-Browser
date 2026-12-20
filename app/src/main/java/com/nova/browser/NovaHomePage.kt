@@ -149,7 +149,8 @@ function finishGame(){gameEnded=true;gameActions.classList.add('ended');gameOver
 function move(direction){if(gameEnded||!gameReady)return;const result=game.move(direction);if(!result.changed)return;score=result.score;if(score>best){best=score;saveBest();}renderGame(result.board);if(result.gameOver)finishGame();}
 function startNewGame(){game=Nova2048Engine.create();const initial=game.reset();score=0;gameEnded=false;gameActions.classList.remove('ended');gameOverLabel.setAttribute('aria-hidden','true');renderGame(initial.board);}
 function initializeGame(){if(gameReady)return;gameReady=true;startNewGame();}
-function updateConnectionUi(event){if(event&&event.type==='online')nativeOffline=false;if(event&&event.type==='offline')nativeOffline=true;const offline=nativeOffline||navigator.onLine===false;document.body.classList.toggle('offline',offline);gameSection.setAttribute('aria-hidden',String(!offline));if(offline)initializeGame();}
+function updateConnectionUi(){const offline=nativeOffline||navigator.onLine===false;document.body.classList.toggle('offline',offline);gameSection.setAttribute('aria-hidden',String(!offline));if(offline)initializeGame();}
+window.__novaSetNativeOnline=function(online){nativeOffline=!online;updateConnectionUi();};
 newGameButton.addEventListener('click',startNewGame);
 gameBoard.addEventListener('pointerdown',function(event){if(event.pointerType==='mouse'&&event.button!==0)return;pointerStart={x:event.clientX,y:event.clientY,id:event.pointerId};try{gameBoard.setPointerCapture(event.pointerId);}catch(error){}});
 gameBoard.addEventListener('pointerup',function(event){if(!pointerStart||pointerStart.id!==event.pointerId)return;const dx=event.clientX-pointerStart.x,dy=event.clientY-pointerStart.y;pointerStart=null;if(Math.max(Math.abs(dx),Math.abs(dy))<22)return;if(Math.abs(dx)>Math.abs(dy))move(dx>0?'right':'left');else move(dy>0?'down':'up');});

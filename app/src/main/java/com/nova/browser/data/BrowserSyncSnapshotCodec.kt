@@ -98,7 +98,7 @@ class BrowserSyncSnapshotCodec(context: Context) {
         require(array.length() <= 500) { "Too many credentials in cloud snapshot" }
         for (i in 0 until array.length()) {
             val item = array.getJSONObject(i)
-            require(VaultOrigin.normalize(item.optString("origin")) != null) { "Cloud vault contains an invalid site origin" }
+            require(VaultOrigin.normalizeForRestore(item.optString("origin")) != null) { "Cloud vault contains an invalid site origin" }
             require(item.optString("username").isNotBlank()) { "Cloud vault contains an empty username" }
             require(item.optString("password").isNotEmpty() && item.optString("password").length <= 4096) { "Cloud vault contains an invalid password entry" }
         }

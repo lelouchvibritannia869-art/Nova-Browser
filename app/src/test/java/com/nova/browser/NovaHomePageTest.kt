@@ -71,7 +71,8 @@ class NovaHomePageTest {
             NovaHomePage.dataUri(SearchProvider.PERPLEXITY, offlineAtLoad = true).substringAfter(',')
         ), Charsets.UTF_8)
         assertTrue(offlinePage.contains("nativeOffline=true"))
-        assertTrue(offlinePage.contains("event.type==='online'"))
+        assertTrue(offlinePage.contains("window.__novaSetNativeOnline=function(online)"))
+        assertTrue(offlinePage.contains("nativeOffline=!online"))
     }
 
     @Test fun offline2048OnlyAppearsWhenTheBrowserIsOffline() {
