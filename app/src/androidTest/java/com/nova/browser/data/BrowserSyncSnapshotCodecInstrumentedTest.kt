@@ -106,7 +106,8 @@ class BrowserSyncSnapshotCodecInstrumentedTest {
 
         val persisted = JSONArray(prefs.getString("items", "[]"))
         assertEquals(2, persisted.length())
-        assertTrue(persisted.toString().contains("https://user:pass@example.com/old"))
+        val persistedUrls = (0 until persisted.length()).map { persisted.getJSONObject(it).optString("url") }
+        assertTrue(persistedUrls.contains("https://user:pass@example.com/old"))
     }
 
     @Test

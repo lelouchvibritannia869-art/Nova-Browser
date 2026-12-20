@@ -23,19 +23,24 @@ class MainActivitySmokeTest {
 
                 val browserRoot = content.getChildAt(0) as? LinearLayout
                 assertNotNull("Browser root should be a vertical layout", browserRoot)
-                assertTrue("Browser root should contain chrome and the renderer", browserRoot!!.childCount >= 2)
+                assertTrue("Browser root should contain chrome, renderer, and toolbar", browserRoot!!.childCount >= 3)
 
                 val chrome = browserRoot.getChildAt(0) as? LinearLayout
                 assertNotNull("Browser chrome should be present", chrome)
-                val toolbar = chrome!!.getChildAt(0) as? LinearLayout
-                assertNotNull("Navigation toolbar should be present", toolbar)
+                assertTrue("Browser chrome should contain the compact tab strip and address row", chrome!!.childCount >= 2)
 
-                val addressBar = (0 until toolbar!!.childCount)
-                    .map { toolbar.getChildAt(it) }
+                val addressBar = chrome.getChildAt(1) as? LinearLayout
+                assertNotNull("Address row should be present in browser chrome", addressBar)
+                val address = (0 until addressBar!!.childCount)
+                    .map { addressBar.getChildAt(it) }
                     .filterIsInstance<AutoCompleteTextView>()
                     .firstOrNull()
-                assertNotNull("Address bar should be visible in the toolbar", addressBar)
-                assertEquals("Search or enter address", addressBar!!.hint.toString())
+                assertNotNull("Address field should be present in browser chrome", address)
+                assertEquals("Search or enter address", address!!.hint.toString())
+
+                val toolbar = browserRoot.getChildAt(2) as? LinearLayout
+                assertNotNull("Navigation toolbar should be present below the renderer", toolbar)
+                assertTrue("Navigation toolbar should expose its controls", toolbar!!.childCount >= 5)
             }
         }
     }

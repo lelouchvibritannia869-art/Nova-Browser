@@ -62,7 +62,7 @@ class OfflineSnapshotRepositoryInstrumentedTest {
     fun savesOfflineArchiveLargerThanFormerTwentyFourMegabyteCeiling() {
         val repo = repository()
         val pageUrl = "https://offline-${UUID.randomUUID()}.example/large.html"
-        val body = ByteArray(25 * 1024 * 1024) { (it % 251).toByte() }
+        val body = ByteArray(25 * 1024 * 1024).also { java.util.Random(0x2048L).nextBytes(it) }
         val record = repo.saveSnapshot(
             pageUrl,
             "Large offline page",
