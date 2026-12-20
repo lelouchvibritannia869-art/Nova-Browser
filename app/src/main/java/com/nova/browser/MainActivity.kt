@@ -3815,6 +3815,7 @@ class MainActivity : ComponentActivity() {
                 "site_privacy" -> showSitePrivacySettings()
                 "vault" -> openPasswordVault()
                 "tabs" -> showTabs()
+                "compact_tab_selector" -> showCompactTabSelectorSettings()
                 "downloads" -> showDownloads()
                 "ai" -> showAiAssistant()
                 "api_keys" -> showAiKeyManager()
@@ -3825,6 +3826,56 @@ class MainActivity : ComponentActivity() {
                 "about" -> showAboutNova()
             }
         }.show()
+    }
+
+    private fun showCompactTabSelectorSettings() {
+        val preferences = getSharedPreferences("nova_ui_preferences", MODE_PRIVATE)
+        val purple = Color.rgb(155, 134, 200)
+        val isLight = settings.read().homePageTheme.name == "LIGHT"
+        val foreground = if (isLight) Color.rgb(44, 39, 52) else Color.rgb(239, 235, 246)
+        val secondary = if (isLight) Color.rgb(105, 98, 116) else Color.rgb(183, 175, 196)
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+        }
+        val labels = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        labels.addView(TextView(this).apply {
+            text = "Compact tab selector"
+            textSize = 16f
+            setTextColor(foreground)
+        })
+        labels.addView(TextView(this).apply {
+            text = "Show tabs above the address bar"
+            textSize = 12f
+            setTextColor(secondary)
+        })
+        row.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        val toggle = Switch(this).apply {
+            isChecked = preferences.getBoolean("compact_tab_selector", false)
+            contentDescription = "Compact tab selector"
+            thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            trackTintList = android.content.res.ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(purple, if (isLight) Color.rgb(205, 201, 211) else Color.rgb(91, 85, 101))
+            )
+        }
+        row.addView(toggle, LinearLayout.LayoutParams(dp(52), dp(48)))
+        toggle.setOnCheckedChangeListener { _, enabled ->
+            preferences.edit().putBoolean("compact_tab_selector", enabled).apply()
+        }
+        row.setOnClickListener { toggle.isChecked = !toggle.isChecked }
+
+        AlertDialog.Builder(this)
+            .setTitle("Tab layout")
+            .setView(row)
+            .setPositiveButton("Done", null)
+            .show()
     }
 
     private fun showAppearanceSettings() {

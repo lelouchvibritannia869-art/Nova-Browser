@@ -35,6 +35,7 @@ internal class NovaSettingsHub(
         )),
         Category("Tabs & Downloads", "Manage open tabs, groups and downloaded files.", listOf(
             Entry("Tabs and groups", "tabs"),
+            Entry("Compact tab selector", "compact_tab_selector"),
             Entry("Downloads", "downloads")
         )),
         Category("Languages & AI", "Open the existing Nova AI Assistant and provider key manager.", listOf(
