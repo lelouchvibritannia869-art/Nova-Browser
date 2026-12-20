@@ -39,7 +39,7 @@ class NovaHomePageTest {
         assertTrue(page.contains("position:absolute"))
         assertTrue(page.contains("latest news"))
         assertTrue(page.contains("input.addEventListener"))
-        assertTrue(!page.contains("<button type="))
+        assertTrue(!page.contains("type=\"submit\""))
     }
 
     @Test fun searchBarOffersVoiceSearchAndGoogleLensActions() {
@@ -66,4 +66,33 @@ class NovaHomePageTest {
         assertTrue(light.contains("--bg:#F5F4F8"))
         assertTrue(dark.contains("action=\"https://www.perplexity.ai/search\""))
     }
+    @Test fun offline2048OnlyAppearsWhenTheBrowserIsOffline() {
+        val page = html(SearchProvider.PERPLEXITY)
+        assertTrue(page.contains("id=\"offline-game\""))
+        assertTrue(page.contains("navigator.onLine===false"))
+        assertTrue(page.contains("window.addEventListener('offline',updateConnectionUi)"))
+        assertTrue(page.contains("window.addEventListener('online',updateConnectionUi)"))
+        assertTrue(page.contains("body.offline .offline-game{display:block}"))
+        assertTrue(page.contains("body.offline #online-home-content{display:none}"))
+        assertTrue(page.contains("Play till you wait for the website to load"))
+    }
+
+    @Test fun offline2048UsesUniformNovaPurpleAndSwipeInput() {
+        val page = html(SearchProvider.PERPLEXITY)
+        assertTrue(page.contains("background:#A77BE0"))
+        assertTrue(page.contains("touch-action:none"))
+        assertTrue(page.contains("pointerdown"))
+        assertTrue(page.contains("pointerup"))
+        assertTrue(page.contains("id=\"game-board\""))
+        assertTrue(page.contains("id=\"new-game\""))
+    }
+
+    @Test fun gameOverAnimationKeepsBoardFixedAndMovesNewGameBelowMessage() {
+        val page = html(SearchProvider.PERPLEXITY)
+        assertTrue(page.contains("GAME OVER!"))
+        assertTrue(page.contains("game-actions.ended .game-over"))
+        assertTrue(page.contains("game-actions.ended .new-game{transform:translateY(36px)}"))
+        assertTrue(page.contains("aspect-ratio:1"))
+    }
+
 }
