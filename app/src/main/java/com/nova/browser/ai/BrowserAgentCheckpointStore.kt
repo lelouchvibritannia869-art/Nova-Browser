@@ -43,7 +43,7 @@ class BrowserAgentCheckpointStore(context: Context) {
     /** Remove expired or corrupt encrypted checkpoint files and their Keystore aliases. */
     @Synchronized private fun cleanupExpiredCheckpoints() {
         val dir = File(appContext.noBackupFilesDir, "nova-ai-private")
-        val checkpointName = Regex("^agent-checkpoint-([a-f0-9]{64})\.bin$")
+        val checkpointName = Regex("^agent-checkpoint-([a-f0-9]{64})\\.bin$")
         dir.listFiles()?.forEach { file ->
             val match = checkpointName.matchEntire(file.name) ?: return@forEach
             val hash = match.groupValues[1]

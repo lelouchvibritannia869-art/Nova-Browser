@@ -489,9 +489,10 @@ class BrowserAgentTaskCoordinator(
                     failureMessage = message
                 )
                 entry.task = confirmed
-                if (entry.boundMode == TabMode.NORMAL && checkpointStore != null) {
+                val store = checkpointStore
+                if (entry.boundMode == TabMode.NORMAL && store != null) {
                     val saved = runCatching {
-                        checkpointStore.save(confirmed, entry.boundTabId, entry.boundMode, dispatching = false)
+                        store.save(confirmed, entry.boundTabId, entry.boundMode, dispatching = false)
                     }.isSuccess
                     if (!saved) entry.task = confirmed.copy(
                         failureMessage = message + " Confirmed progress could not be saved securely; Nova will not replay the last action automatically."
