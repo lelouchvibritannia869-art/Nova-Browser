@@ -24,4 +24,34 @@ class AiProviderClientTest {
             serialized.length
         )
     }
+    @Test
+    fun agentPlanOutputBudgetIsAppliedToEveryProviderProtocol() {
+        val messages = listOf(AiMessage("user", "Create a 20-action plan"))
+        val budget = AiProviderClient.MAX_OUTPUT_TOKENS
+
+        val openAi = AiProviderClient.buildPayload(AiProvider.CHATGPT, "test-model", "system", messages, budget)
+        assertEquals(budget, openAi.getInt("max_tokens"))
+
+        val anthropic = AiProviderClient.buildPayload(AiProvider.CLAUDE, "test-model", "system", messages, budget)
+        assertEquals(budget, anthropic.getInt("max_tokens"))
+
+        val gemini = AiProviderClient.buildPayload(AiProvider.GEMINI, "test-model", "system", messages, budget)
+        assertEquals(budget, gemini.getJSONObject("generationConfig").getInt("maxOutputTokens"))
+    }
+
+    @Test
+    fun normalAssistantOutputBudgetRemainsAtExistingDefault() {
+        val messages = listOf(AiMessage("user", "Hello"))
+        val payload = AiProviderClient.buildPayload(AiProvider.CHATGPT, "test-model", "system", messages)
+        assertEquals(1_400, payload.getInt("max_tokens"))
+    }
+
+    @Test
+    fun rejectsUnboundedProviderOutputBudgets() {
+        val messages = listOf(AiMessage("user", "Create a plan"))
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            AiProviderClient.buildPayload(AiProvider.CHATGPT, "test-model", "system", messages, 8_193)
+        }
+    }
+
 }

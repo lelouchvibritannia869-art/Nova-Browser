@@ -2,7 +2,7 @@
 
 ## Implemented in this change
 
-- The user-started agent plan and strict JSON parser allow up to 20 actions.
+- The user-started agent plan and strict JSON parser allow up to 20 actions. Planning requests receive an 8,192-token output budget across OpenAI-compatible, Anthropic and Gemini protocols; normal assistant requests retain the existing 1,400-token default. The budget is validated and capped.
 - The action allow-list is unchanged. The agent cannot execute arbitrary JavaScript, shell commands, native code, or unregistered browser operations.
 - The coordinator dispatches at most one action per call and binds a task to the original tab, browsing mode and engine instance.
 - Cancellation, one safe retry only when dispatch is confirmed not to have started, and fail-closed handling of unknown outcomes are retained.

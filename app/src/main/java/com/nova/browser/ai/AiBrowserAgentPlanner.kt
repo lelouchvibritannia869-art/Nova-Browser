@@ -91,7 +91,8 @@ class AiBrowserAgentPlanner(context: Context, private val providerProxy: () -> P
                 provider = provider, model = settings.model(provider), apiKey = apiKey,
                 history = listOf(AiMessage("user", prompt)),
                 pageContext = untrustedPageContext?.let { page -> BrowserAgentSensitiveDataPolicy.redactPageText(page) },
-                cancellation = cancellation, proxy = torProxy
+                cancellation = cancellation, proxy = torProxy,
+                maxOutputTokens = PLAN_MAX_OUTPUT_TOKENS
             )
             cancellation.throwIfCancelled()
             val plan = BrowserAgentPlanParser.parse(response)
@@ -113,6 +114,8 @@ class AiBrowserAgentPlanner(context: Context, private val providerProxy: () -> P
         const val MAX_INSTRUCTION_LENGTH = 4_000
         const val MAX_PAGE_CONTEXT_LENGTH = 12_000
         const val MAX_PLAN_STEPS = 20
+        // A full 20-action JSON plan can be several times larger than a normal chat answer.
+        const val PLAN_MAX_OUTPUT_TOKENS = AiProviderClient.MAX_OUTPUT_TOKENS
     }
 }
 
