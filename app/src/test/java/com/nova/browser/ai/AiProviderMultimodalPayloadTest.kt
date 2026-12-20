@@ -14,5 +14,15 @@ class AiProviderMultimodalPayloadTest {
    AiAttachment("image/jpeg", large, "one.jpg"), AiAttachment("image/jpeg", large, "two.jpg"), AiAttachment("image/jpeg", large, "three.jpg"))))
   assertTrue(runCatching { AiProviderClient.buildPayload(AiProvider.CHATGPT, "gpt", "system", messages) }.exceptionOrNull() is IllegalArgumentException)
  }
+ @Test fun rejectsUnsupportedMimeTypesAndMoreThanEightImagesPerMessage() {
+  val pdfLike = AiAttachment("application/pdf", "YWJj", "document.pdf")
+  assertTrue(runCatching { AiProviderClient.buildPayload(AiProvider.CHATGPT, "gpt", "system", listOf(AiMessage("user", "Read", attachments = listOf(pdfLike)))) }.exceptionOrNull() is IllegalArgumentException)
+  val tooMany = List(9) { image }
+  assertTrue(runCatching { AiProviderClient.buildPayload(AiProvider.CHATGPT, "gpt", "system", listOf(AiMessage("user", "Look", attachments = tooMany))) }.exceptionOrNull() is IllegalArgumentException)
+ }
+ @Test fun rejectsSingleImageAboveSixMegabyteEncodedLimit() {
+  val oversized = AiAttachment("image/jpeg", "a".repeat(6 * 1024 * 1024 + 1), "large.jpg")
+  assertTrue(runCatching { AiProviderClient.buildPayload(AiProvider.CHATGPT, "gpt", "system", listOf(AiMessage("user", "Look", attachments = listOf(oversized)))) }.exceptionOrNull() is IllegalArgumentException)
+ }
  @Test fun onlySupportedProvidersAcceptImages() { assertTrue(AiProviderClient.supportsImageInput(AiProvider.CHATGPT)); assertTrue(AiProviderClient.supportsImageInput(AiProvider.CLAUDE)); assertTrue(AiProviderClient.supportsImageInput(AiProvider.GEMINI)); assertFalse(AiProviderClient.supportsImageInput(AiProvider.PERPLEXITY)) }
 }

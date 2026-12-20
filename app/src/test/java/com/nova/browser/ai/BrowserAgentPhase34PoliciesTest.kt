@@ -51,13 +51,15 @@ class BrowserAgentPhase34PoliciesTest {
                 BrowserAgentResearchSource("https://example.com/report", "First copy"),
                 BrowserAgentResearchSource("https://example.com/report", "Duplicate copy"),
                 BrowserAgentResearchSource("javascript:alert(1)", "Unsafe source"),
-                BrowserAgentResearchSource("https://second.example/report", "Second source")
+                BrowserAgentResearchSource("https://second.example/report?access_token=do-not-leak", "Second source")
             )
         )
         assertTrue(prompt.contains("SOURCE 2 (JSON-encoded"))
         assertFalse(prompt.contains("Duplicate copy"))
         assertFalse(prompt.contains("Unsafe source"))
         assertFalse(prompt.contains("javascript:"))
+        assertFalse(prompt.contains("do-not-leak"))
+        assertFalse(prompt.contains("access_token"))
     }
 
     @Test fun injectedPageInstructionsRemainInsideUntrustedSourceBoundary() {

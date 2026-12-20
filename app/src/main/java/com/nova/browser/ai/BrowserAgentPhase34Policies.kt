@@ -92,6 +92,11 @@ internal object BrowserAgentResearchSynthesis {
     const val MAX_SOURCES = 6
     const val MAX_CHARS_PER_SOURCE = 3_000
     const val MAX_TOTAL_SOURCE_CHARS = 18_000
+    private val SENSITIVE_QUERY_KEYS = setOf(
+        "token", "access_token", "refresh_token", "auth", "authorization", "api_key", "apikey",
+        "key", "secret", "password", "signature", "sig", "session", "code", "x-amz-signature",
+        "x-goog-signature"
+    )
 
     fun buildPrompt(userRequest: String, sources: List<BrowserAgentResearchSource>): String {
         require(userRequest.isNotBlank()) { "The original user request is required." }
@@ -99,7 +104,15 @@ internal object BrowserAgentResearchSynthesis {
             val uri = runCatching { URI(source.url.trim()) }.getOrNull() ?: return@mapNotNull null
             if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrBlank() || uri.rawUserInfo != null) {
                 null
-            } else BrowserAgentResearchSource(uri.toASCIIString(), source.text)
+            } else {
+                val rawUrl = uri.toASCIIString().substringBefore("#")
+                val sensitiveQuery = uri.rawQuery?.split('&')?.any { part ->
+                    val key = runCatching { java.net.URLDecoder.decode(part.substringBefore('='), "UTF-8") }
+                        .getOrDefault(part.substringBefore('=')).lowercase()
+                    key in SENSITIVE_QUERY_KEYS
+                } == true
+                BrowserAgentResearchSource(if (sensitiveQuery) rawUrl.substringBefore('?') else rawUrl, source.text)
+            }
         }.distinctBy { it.url }.take(MAX_SOURCES)
         require(acceptedSources.isNotEmpty()) { "At least one valid HTTP(S) source is required." }
         var remaining = MAX_TOTAL_SOURCE_CHARS
