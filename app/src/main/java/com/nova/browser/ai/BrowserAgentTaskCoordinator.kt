@@ -83,7 +83,7 @@ class BrowserAgentTaskCoordinator(
         normalPermission: NormalBrowserAgentPermission = NormalBrowserAgentPermission.BALANCED
     ): BrowserAgentStepGate {
         val entry = tasks[taskId] ?: return missingTask()
-        synchronized(entry) {
+        val resumeTask = synchronized(entry) {
             if (normalPermission == NormalBrowserAgentPermission.CONFIRM_EVERY_ACTION) {
                 entry.normalPermission = NormalBrowserAgentPermission.CONFIRM_EVERY_ACTION
             }
@@ -109,48 +109,121 @@ class BrowserAgentTaskCoordinator(
                 entry.pendingApprovalDocumentGeneration = null
                 entry.task = entry.task.copy(status = BrowserAgentTaskStatus.READY)
             }
-            var task = entry.task
-            if (task.requiresResumeObservation) {
-                if (task.replanCount >= MAX_REPLANS) return failCheckpoint(entry, "Nova reached its safe resume limit. No saved action was run.")
-                val observed = runCatching { controlApi.execute(BrowserAgentAction(type = BrowserAgentActionType.EXTRACT_PAGE_TEXT,
-                    description = "Verify page before resuming"), context, BrowserAgentCancellationSignal(entry.cancellationFlag)) }
-                    .getOrNull()?.takeIf { it.succeeded }?.details?.get("untrustedPageText")
-                if (entry.cancellationFlag.get()) { entry.task = task.copy(status = BrowserAgentTaskStatus.CANCELLED); checkpointStore?.clear(); return gate(BrowserAgentGateStatus.CANCELLED, entry.task) }
-                if (observed.isNullOrBlank()) return failCheckpoint(entry, "Nova could not verify the current page. No saved action was resumed.")
-                val resumeCancellation = AiRequestCancellation()
-                entry.planningCancellation = resumeCancellation
+            val task = entry.task
+            if (!task.requiresResumeObservation) null
+            else {
+                if (task.replanCount >= MAX_REPLANS) {
+                    return failCheckpoint(entry, "Nova reached its safe resume limit. No saved action was run.")
+                }
+                entry.planningCancellation = AiRequestCancellation()
                 entry.actionInProgress = true
-                val refreshed = try {
-                    planner.replan(task.userInstruction, task.completedActions, context, observed, resumeCancellation)
-                } catch (error: Exception) {
+                task
+            }
+        }
+
+        if (resumeTask != null) {
+            val resumeCancellation = entry.planningCancellation
+                ?: return synchronized(entry) { failCheckpoint(entry, "Nova could not start safe checkpoint recovery.") }
+            val observed = runCatching {
+                controlApi.execute(
+                    BrowserAgentAction(type = BrowserAgentActionType.EXTRACT_PAGE_TEXT, description = "Verify page before resuming"),
+                    context,
+                    BrowserAgentCancellationSignal(entry.cancellationFlag)
+                )
+            }.getOrNull()?.takeIf { it.succeeded }?.details?.get("untrustedPageText")
+            if (entry.cancellationFlag.get()) {
+                synchronized(entry) {
+                    entry.planningCancellation = null
+                    entry.actionInProgress = false
+                    entry.task = resumeTask.copy(status = BrowserAgentTaskStatus.CANCELLED)
+                    checkpointStore?.clear()
+                    return gate(BrowserAgentGateStatus.CANCELLED, entry.task)
+                }
+            }
+            if (observed.isNullOrBlank()) {
+                synchronized(entry) {
+                    entry.planningCancellation = null
+                    entry.actionInProgress = false
+                    return failCheckpoint(entry, "Nova could not verify the current page. No saved action was resumed.")
+                }
+            }
+            val refreshed = try {
+                planner.replan(resumeTask.userInstruction, resumeTask.completedActions, context, observed, resumeCancellation)
+            } catch (error: Exception) {
+                synchronized(entry) {
+                    entry.planningCancellation = null
+                    entry.actionInProgress = false
                     if (entry.cancellationFlag.get() || resumeCancellation.isCancelled) {
-                        entry.task = task.copy(status = BrowserAgentTaskStatus.CANCELLED)
+                        entry.task = resumeTask.copy(status = BrowserAgentTaskStatus.CANCELLED)
                         checkpointStore?.clear()
                         return gate(BrowserAgentGateStatus.CANCELLED, entry.task)
                     }
                     return failCheckpoint(entry, "Nova could not safely replan: ${error.message ?: "Planning failed."}")
-                } finally {
-                    entry.planningCancellation = null
-                    entry.actionInProgress = false
                 }
-                if (entry.cancellationFlag.get()) {
-                    entry.task = task.copy(status = BrowserAgentTaskStatus.CANCELLED)
+            }
+            synchronized(entry) {
+                entry.planningCancellation = null
+                entry.actionInProgress = false
+                if (entry.cancellationFlag.get() || resumeCancellation.isCancelled) {
+                    entry.task = resumeTask.copy(status = BrowserAgentTaskStatus.CANCELLED)
                     checkpointStore?.clear()
                     return gate(BrowserAgentGateStatus.CANCELLED, entry.task)
                 }
+                if (!matchesBoundTarget(entry, context)) return failTargetChanged(entry)
+                if (entry.task.id != resumeTask.id || !entry.task.requiresResumeObservation) {
+                    return failCheckpoint(entry, "The saved task changed during recovery. No action was resumed.")
+                }
                 if (refreshed.clarification != null) {
-                    entry.task = task.copy(status = BrowserAgentTaskStatus.NEEDS_CLARIFICATION, summary = refreshed.clarification, requiresResumeObservation = false)
+                    entry.task = resumeTask.copy(
+                        status = BrowserAgentTaskStatus.NEEDS_CLARIFICATION,
+                        summary = refreshed.clarification,
+                        requiresResumeObservation = false
+                    )
                     checkpointStore?.save(entry.task, entry.boundTabId, entry.boundMode)
                     return gate(BrowserAgentGateStatus.NEEDS_CLARIFICATION, entry.task, message = refreshed.clarification)
                 }
-                val remaining = refreshed.steps.take((MAX_ACTIONS - task.completedActions.size).coerceAtLeast(0))
-                task = task.copy(steps = task.completedActions + remaining, nextStepIndex = task.completedActions.size,
+                val remaining = refreshed.steps.take((MAX_ACTIONS - resumeTask.completedActions.size).coerceAtLeast(0))
+                val recovered = resumeTask.copy(
+                    steps = resumeTask.completedActions + remaining,
+                    nextStepIndex = resumeTask.completedActions.size,
                     status = if (remaining.isEmpty()) BrowserAgentTaskStatus.COMPLETED else BrowserAgentTaskStatus.READY,
-                    requiresResumeObservation = false, replanCount = task.replanCount + 1)
-                entry.task = task
-                if (task.status == BrowserAgentTaskStatus.COMPLETED) { checkpointStore?.clear(); return gate(BrowserAgentGateStatus.COMPLETED, task) }
-                checkpointStore?.save(task, entry.boundTabId, entry.boundMode)
+                    requiresResumeObservation = false,
+                    replanCount = resumeTask.replanCount + 1
+                )
+                entry.task = recovered
+                if (recovered.status == BrowserAgentTaskStatus.COMPLETED) {
+                    checkpointStore?.clear()
+                    return gate(BrowserAgentGateStatus.COMPLETED, recovered)
+                }
+                checkpointStore?.save(recovered, entry.boundTabId, entry.boundMode)
             }
+        }
+
+        synchronized(entry) {
+            if (normalPermission == NormalBrowserAgentPermission.CONFIRM_EVERY_ACTION) {
+                entry.normalPermission = NormalBrowserAgentPermission.CONFIRM_EVERY_ACTION
+            }
+            if (entry.task.status == BrowserAgentTaskStatus.COMPLETED) return gate(BrowserAgentGateStatus.COMPLETED, entry.task)
+            if (entry.actionInProgress) {
+                return gate(BrowserAgentGateStatus.ACTION_IN_PROGRESS, entry.task,
+                    message = "A browser action is already running for this task.")
+            }
+            if (!matchesBoundTarget(entry, context)) return failTargetChanged(entry)
+            if (entry.cancellationFlag.get()) {
+                entry.pendingApprovalToken = null
+                entry.pendingApprovalDocumentGeneration = null
+                entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
+                return gate(BrowserAgentGateStatus.CANCELLED, entry.task)
+            }
+            if (entry.task.status == BrowserAgentTaskStatus.AWAITING_CONFIRMATION) {
+                if (entry.pendingApprovalDocumentGeneration == context.documentGeneration) {
+                    return gate(BrowserAgentGateStatus.NEEDS_CONFIRMATION, entry.task, entry.task.currentAction, entry.pendingApprovalToken)
+                }
+                entry.pendingApprovalToken = null
+                entry.pendingApprovalDocumentGeneration = null
+                entry.task = entry.task.copy(status = BrowserAgentTaskStatus.READY)
+            }
+            val task = entry.task
             when (task.status) {
                 BrowserAgentTaskStatus.NEEDS_CLARIFICATION ->
                     return gate(BrowserAgentGateStatus.NEEDS_CLARIFICATION, task, message = task.summary)
