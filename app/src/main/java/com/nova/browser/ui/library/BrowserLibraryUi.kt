@@ -34,6 +34,7 @@ import com.nova.browser.data.ReadingListEntry
 import com.nova.browser.data.ReadingListRepository
 import com.nova.browser.engine.BrowserTabManager
 import com.nova.browser.ui.CurrentValueProvider
+import com.nova.browser.ui.CurrentLibraryPageProvider
 import com.nova.browser.engine.TabMode
 
 /** Owns bookmarks, Reading List, history, and downloads presentation. */
@@ -51,6 +52,15 @@ internal class BrowserLibraryUi(
     private val navigate: (String) -> Unit,
     private val promptText: (String, String, (String) -> Unit) -> Unit
 ) {
+    private val currentPageProvider = CurrentLibraryPageProvider(
+        managerProvider = tabManagerProvider,
+        activeTab = { it.active() },
+        isNormalTab = { it.mode == TabMode.NORMAL },
+        url = { it.url },
+        title = { it.title },
+        fallbackUrl = currentUrl
+    )
+
     fun addCurrentBookmark() {
         val pageUrl = currentUrl()
         val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
@@ -112,14 +122,12 @@ internal class BrowserLibraryUi(
     }
 
     fun addCurrentToReadingList() {
-        val activeTab = tabManagerProvider.current().active()
-        if (activeTab?.mode != TabMode.NORMAL) {
+        val currentPage = currentPageProvider.currentPage()
+        if (currentPage == null) {
             Toast.makeText(context, "Reading List saves pages only from Normal tabs", Toast.LENGTH_LONG).show()
             return
         }
-        val pageUrl = activeTab.url.takeIf { it.isNotBlank() } ?: currentUrl()
-        val title = activeTab.title.takeIf { it.isNotBlank() } ?: pageUrl
-        val message = runCatching { readingList.add(pageUrl, title) }.fold(
+        val message = runCatching { readingList.add(currentPage.url, currentPage.title) }.fold(
             onSuccess = { entry -> if (entry == null) "Only HTTP(S) pages can be saved" else "Saved to Reading List" },
             onFailure = { "Reading List couldn't be saved. Please try again." }
         )
