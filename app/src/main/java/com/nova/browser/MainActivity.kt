@@ -807,7 +807,10 @@ class MainActivity : ComponentActivity() {
         if (pendingPageSummaryRequest?.tabId == id) pendingPageSummaryRequest = null
         activeBrowserAgentCancellations.remove(id)?.invoke()
         if (closingMode != TabMode.NORMAL) aiConversations.clear(id, false)
-        else runCatching { com.nova.browser.ai.BrowserAgentCheckpointStore(this).clear(id) }
+        else {
+            aiConversations.clearLiveAttachments(id)
+            runCatching { com.nova.browser.ai.BrowserAgentCheckpointStore(this).clear(id) }
+        }
         val next = tabManager.close(id)
         EphemeralContextRegistry.unregisterTab(this, closingMode)
         if (pendingBrowserSyncRefresh) {
