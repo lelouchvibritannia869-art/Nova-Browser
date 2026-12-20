@@ -195,13 +195,7 @@ class CefriumBrowserEngine(
                 val source = chunk.asReadOnlyBuffer()
                 val size = source.remaining()
                 if (size <= 0) return
-                val total = state.bufferedBytes.addAndGet(size.toLong())
-                if (total > MAX_CAPTURE_BYTES) {
-                    state.overflow = true
-                    state.buffers.clear()
-                    state.resources.clear()
-                    return
-                }
+                state.bufferedBytes.addAndGet(size.toLong())
                 val bytes = ByteArray(size)
                 source.get(bytes)
                 val output = state.buffers.computeIfAbsent(normalizedUrl) { ByteArrayOutputStream() }
@@ -550,7 +544,7 @@ class CefriumBrowserEngine(
         captureState = null
         if (!state.mainFrameSucceeded || state.overflow || state.resources[state.targetUrl] == null) {
             val reason = when {
-                state.overflow -> "The page exceeded the offline capture limits (24 MB or 512 resources)"
+                state.overflow -> "The page exceeded the offline capture resource-count limit (512 resources)"
                 !state.mainFrameSucceeded -> "The page did not finish loading successfully"
                 else -> "The main page response was not captured; try reloading and saving again"
             }
@@ -814,7 +808,6 @@ class CefriumBrowserEngine(
               } catch (_) { return false; }
             })();
         """.trimIndent()
-        const val MAX_CAPTURE_BYTES = 24L * 1024L * 1024L
         const val MAX_CAPTURE_RESOURCES = 512
         const val MEDIA_PLAYING_SCRIPT =
             "Array.from(document.querySelectorAll('video,audio')).some(m => !m.paused && !m.ended && m.readyState >= 2)"

@@ -2376,7 +2376,10 @@ class MainActivity : ComponentActivity() {
         }
         val records = engine.offlinePageList()
         if (records.isEmpty()) {
-            Toast.makeText(this, "No offline pages saved on this device", Toast.LENGTH_SHORT).show()
+            AlertDialog.Builder(this).setTitle("Offline pages")
+                .setMessage("No offline pages have been saved on this device yet. Save a page from a Cefrium Normal tab to read it without a connection. Offline copies stay on this device and are not included in cloud sync.")
+                .setPositiveButton("Save current page") { _, _ -> saveCurrentPageOffline() }
+                .setNegativeButton("Done", null).show()
             return
         }
         val list = ListView(this)
@@ -2386,7 +2389,7 @@ class MainActivity : ComponentActivity() {
         }
         val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
         list.adapter = adapter
-        val dialog = AlertDialog.Builder(this).setTitle("Offline pages").setView(list)
+        val dialog = AlertDialog.Builder(this).setTitle("Offline pages · tap to open · hold to delete").setView(list)
             .setPositiveButton("Done", null).create()
         list.setOnItemClickListener { _, _, position, _ ->
             val selected = records[position]

@@ -77,10 +77,11 @@ class OfflineSnapshotRepository(context: Context) {
                 hasNoKnownGaps = complete
             )
             check(record.isWellFormed()) { "Offline archive failed metadata validation" }
-            val retained = (all() + record).sortedByDescending { it.createdAt }.take(MAX_SNAPSHOTS)
-            val retainedIds = retained.mapTo(mutableSetOf()) { it.id }
-            all().filterNot { it.id in retainedIds }.forEach { File(it.archivePath).delete() }
+            val previous = all()
+            val retained = (previous + record).sortedByDescending { it.createdAt }.take(MAX_SNAPSHOTS)
             check(persist(retained)) { "Failed to persist offline archive metadata" }
+            val retainedIds = retained.mapTo(mutableSetOf()) { it.id }
+            previous.filterNot { it.id in retainedIds }.forEach { File(it.archivePath).delete() }
             verifiedIds[id] = archiveStamp(target)
             record
         }.getOrNull().also { if (it == null) { temporary.delete(); target.delete() } }
@@ -92,7 +93,7 @@ class OfflineSnapshotRepository(context: Context) {
             for (i in 0 until array.length()) {
                 val item = array.optJSONObject(i) ?: continue
                 val record = item.toRecord() ?: continue
-                if (File(record.archivePath).isFile && record.isWellFormed()) add(record)
+                if (record.isWellFormed() && isManagedArchive(record) && File(record.archivePath).isFile) add(record)
             }
         }
     }.getOrDefault(emptyList()).sortedByDescending { it.createdAt }
@@ -127,6 +128,7 @@ class OfflineSnapshotRepository(context: Context) {
             require(manifest.optString("originalUrl") == record.originalUrl)
             val resources = manifest.optJSONArray("resources") ?: JSONArray()
             require(resources.length() in 1..MAX_ARCHIVE_RESOURCES)
+            require(resources.length() == record.resourceCount)
             var metadata: JSONObject? = null
             for (index in 0 until resources.length()) {
                 val candidate = resources.optJSONObject(index) ?: continue
@@ -136,6 +138,9 @@ class OfflineSnapshotRepository(context: Context) {
             val entryName = item.getString("entry")
             require(entryName.startsWith("resources/") && !entryName.contains(".."))
             val entry = zip.getEntry(entryName) ?: error("Missing archive resource")
+            val expectedLength = item.optLong("byteCount", -1L)
+            require(expectedLength >= 0L && entry.size == expectedLength)
+            require(OfflineSnapshotPolicy.isSuccessfulResourceStatus(item.optInt("statusCode")))
             val stream = zip.getInputStream(entry)
             val closingStream = object : FilterInputStream(stream) {
                 override fun close() {
@@ -179,6 +184,14 @@ class OfflineSnapshotRepository(context: Context) {
         if (valid) verifiedIds[record.id] = archiveStamp(file) else verifiedIds.remove(record.id)
         return valid
     }
+
+    /** Metadata is untrusted: never read or delete a path outside this repository's archive directory. */
+    private fun isManagedArchive(record: OfflineSnapshotRecord): Boolean = runCatching {
+        val canonicalId = UUID.fromString(record.id).toString()
+        canonicalId.equals(record.id, ignoreCase = true) &&
+            File(record.archivePath).canonicalFile == File(directory, "$canonicalId.novaarchive").canonicalFile &&
+            File(record.archivePath).canonicalFile.parentFile == directory.canonicalFile
+    }.getOrDefault(false)
 
     private fun persist(records: List<OfflineSnapshotRecord>): Boolean {
         val array = JSONArray()
