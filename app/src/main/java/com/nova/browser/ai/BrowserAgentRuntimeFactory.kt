@@ -95,6 +95,7 @@ object BrowserAgentRuntimeFactory {
             BrowserAgentActionResult(false, "Agent downloads are unavailable in this browser session.")
         },
         appControl: BrowserAgentAppControlApi? = null,
+        onDesktopModeChanged: (Boolean) -> Unit = {},
         providerProxy: () -> Proxy? = { null }
     ): BrowserAgentRuntime {
         require(tabId.isNotBlank()) { "A browser agent runtime needs a tab ID." }
@@ -109,7 +110,8 @@ object BrowserAgentRuntimeFactory {
             searchUrlForQuery = searchUrlForQuery,
             isNavigationAllowed = isNavigationAllowed,
             downloadFile = downloadFile,
-            appControl = appControl
+            appControl = appControl,
+            onDesktopModeChanged = onDesktopModeChanged
         )
         val checkpoints = if (mode == TabMode.NORMAL) BrowserAgentCheckpointStore(context.applicationContext) else null
         val coordinator = BrowserAgentTaskCoordinator(AiBrowserAgentPlanner(context, providerProxy), controlApi, checkpointStore = checkpoints)

@@ -34,7 +34,8 @@ class EngineBrowserAgentControlApi(
     private val downloadFile: (String, String, BrowserAgentContext, BrowserAgentCancellationSignal) -> BrowserAgentActionResult = { _, _, _, _ ->
         BrowserAgentActionResult(false, "Agent downloads are unavailable in this browser session.")
     },
-    private val appControl: BrowserAgentAppControlApi? = null
+    private val appControl: BrowserAgentAppControlApi? = null,
+    private val onDesktopModeChanged: (Boolean) -> Unit = {}
 ) : BrowserAgentControlApi {
     @Volatile private var lastFindEngine: BrowserEngine? = null
     @Volatile private var lastFindGeneration: Long = -1L
@@ -87,6 +88,7 @@ class EngineBrowserAgentControlApi(
                     ?: return failed("Desktop mode must be explicitly set to true or false.")
                 dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) {
                     engine.setDesktopMode(enabled)
+                    runCatching { onDesktopModeChanged(enabled) }
                     succeeded(if (enabled) "Requested desktop-site mode for this tab." else "Requested mobile-site mode for this tab.")
                 }
             }

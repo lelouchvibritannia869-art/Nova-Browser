@@ -190,6 +190,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var aiAttachmentPicker: ActivityResultLauncher<Array<String>>
     private lateinit var aiVoiceLauncher: ActivityResultLauncher<Intent>
     private val pendingAiAttachments = mutableListOf<AiAttachment>()
+    @Volatile private var activeAiAttachmentSessionId: String? = null
+    @Volatile private var pendingAiAttachmentRequestSessionId: String? = null
     private var activeAiComposerInput: EditText? = null
     private var activeAiAttachmentStatus: TextView? = null
     private lateinit var folderPicker: ActivityResultLauncher<Uri?>
@@ -215,9 +217,12 @@ class MainActivity : ComponentActivity() {
         currentAddressSuggestions = emptyList()
         filePicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { completeFilePrompt(it) }
         aiAttachmentPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-            aiExecutor.execute {
+            val requestSessionId = pendingAiAttachmentRequestSessionId
+            pendingAiAttachmentRequestSessionId = null
+            if (requestSessionId != null) aiExecutor.execute {
                 val items = prepareAiAttachments(uris)
                 runOnUiThread {
+                    if (requestSessionId != activeAiAttachmentSessionId) return@runOnUiThread
                     var used = pendingAiAttachments.sumOf { it.base64Data.length }
                     items.forEach { item -> if (pendingAiAttachments.size < 8 && used + item.base64Data.length <= 12 * 1024 * 1024) { pendingAiAttachments += item; used += item.base64Data.length } }
                     activeAiAttachmentStatus?.text = if (pendingAiAttachments.isEmpty()) "No attachments" else "${pendingAiAttachments.size} attachment(s) ready"
@@ -1616,6 +1621,9 @@ class MainActivity : ComponentActivity() {
                     ).route
                     !BrowserNetworkRoutingPolicy.blocksLoopbackDestination(route, url)
                 },
+                onDesktopModeChanged = { enabled ->
+                    if (tabManager.activeTabId == tab.id && browser === agentEngine) desktopMode = enabled
+                },
                 downloadFile = { url, title, actionContext, cancellation ->
                     val result = java.util.concurrent.atomic.AtomicReference<com.nova.browser.ai.BrowserAgentActionResult?>(null)
                     val latch = java.util.concurrent.CountDownLatch(1)
@@ -2312,7 +2320,10 @@ class MainActivity : ComponentActivity() {
         plusButton = chip("＋") {
             AlertDialog.Builder(this).setTitle("Add to Nova AI").setItems(arrayOf("Attach image or PDF", "Capture page screenshot", "Voice input", "Manage API keys")) { _, choice ->
                 when (choice) {
-                    0 -> aiAttachmentPicker.launch(arrayOf("image/*", "application/pdf"))
+                    0 -> {
+                        pendingAiAttachmentRequestSessionId = activeAiAttachmentSessionId
+                        aiAttachmentPicker.launch(arrayOf("image/*", "application/pdf"))
+                    }
                     1 -> runCatching {
                         val view = browser.view; require(view.width > 0 && view.height > 0)
                         val factor = minOf(1f, 1400f / maxOf(view.width, view.height).toFloat())
@@ -2332,6 +2343,9 @@ class MainActivity : ComponentActivity() {
         composerControls.addView(modelButton!!, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)).apply { leftMargin = dp(6) })
         composerControls.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         val attachmentStatus = label("No attachments", 10f, colors()[4])
+        pendingAiAttachments.clear()
+        activeAiAttachmentSessionId = "${tab.id}:${System.nanoTime()}"
+        pendingAiAttachmentRequestSessionId = null
         activeAiComposerInput = messageInput; activeAiAttachmentStatus = attachmentStatus
         fun submitComposer() {
             val attachments = pendingAiAttachments.toList()
@@ -2351,7 +2365,7 @@ class MainActivity : ComponentActivity() {
         composerCard.addView(composerControls)
         composer.addView(composerCard)
         composer.addView(attachmentStatus)
-        composer.addView(label("AI can make mistakes. Check important information.", 10f, colors()[4]).apply { gravity = Gravity.CENTER; setPadding(0, dp(5), 0, 0) })
+        composer.addView(label("Attachments apply to one message only; reattach them for follow-ups. AI can make mistakes.", 10f, colors()[4]).apply { gravity = Gravity.CENTER; setPadding(0, dp(5), 0, 0) })
         root.addView(composer)
 
         var lastCatalogProvider = selectedProvider
@@ -2441,6 +2455,8 @@ class MainActivity : ComponentActivity() {
             if (activeAiRequests[tab.id] != null) AiConversationGenerationRegistry.invalidate(tab.id)
             activeAiRequests[tab.id]?.cancel()
             if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
+            activeAiAttachmentSessionId = null
+            pendingAiAttachmentRequestSessionId = null
             pendingAiAttachments.clear(); activeAiComposerInput = null; activeAiAttachmentStatus = null
         }
         dialog.show()
