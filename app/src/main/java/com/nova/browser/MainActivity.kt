@@ -4,6 +4,7 @@ import com.nova.browser.ui.tabs.BrowserTabSwitcherUi
 import com.nova.browser.ui.navigation.BrowserFindInPageUi
 import com.nova.browser.ui.settings.BrowserQuickSettingsUi
 import com.nova.browser.ui.library.BrowserLibraryUi
+import com.nova.browser.ui.library.DownloadPresentationFormatter
 
 import android.app.AlertDialog
 import android.app.ActivityManager
@@ -3037,7 +3038,7 @@ class MainActivity : ComponentActivity() {
     private fun showReadingList() = libraryUi.showReadingList()
     private fun showHistory() = libraryUi.showHistory()
     private fun showDownloads() = libraryUi.showDownloads()
-    private fun formatBytes(value: Long): String = libraryUi.formatBytes(value)
+    private fun formatBytes(value: Long): String = DownloadPresentationFormatter.formatBytes(value)
 
     private fun openPasswordVault() {
         val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager

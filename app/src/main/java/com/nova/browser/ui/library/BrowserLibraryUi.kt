@@ -90,7 +90,7 @@ internal class BrowserLibraryUi(
         refresh()
     }
 
-    fun showBookmarkActions(bookmark: Bookmark) {
+    private fun showBookmarkActions(bookmark: Bookmark) {
         val actions = arrayOf("Open", "Rename", "Move to folder", "Delete")
         AlertDialog.Builder(context).setTitle(bookmark.title).setItems(actions) { _, which -> when (which) {
             0 -> navigate(bookmark.url)
@@ -103,7 +103,7 @@ internal class BrowserLibraryUi(
         } }.show()
     }
 
-    fun performBookmarkEdit(action: () -> Unit) {
+    private fun performBookmarkEdit(action: () -> Unit) {
         runCatching(action).onFailure {
             Toast.makeText(context, "Bookmark edit wasn't saved. Please try again.", Toast.LENGTH_LONG).show()
         }
@@ -164,7 +164,7 @@ internal class BrowserLibraryUi(
         refresh()
     }
 
-    fun showReadingListActions(entry: ReadingListEntry, onChanged: () -> Unit) {
+    private fun showReadingListActions(entry: ReadingListEntry, onChanged: () -> Unit) {
         val toggleAction = if (entry.isRead) "Mark unread" else "Mark read"
         AlertDialog.Builder(context).setTitle(entry.title)
             .setItems(arrayOf("Open", toggleAction, "Remove from Reading List")) { _, which ->
@@ -483,7 +483,7 @@ internal class BrowserLibraryUi(
                     row.addView(ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
                         max = 100; this.progress = progress.percent
                     })
-                    row.addView(TextView(context).apply { text = "${progress.percent}% · ${formatBytes(progress.downloadedBytes)} / ${formatBytes(progress.totalBytes)}"; setTextColor(Color.LTGRAY) })
+                    row.addView(TextView(context).apply { text = "${progress.percent}% · ${DownloadPresentationFormatter.formatBytes(progress.downloadedBytes)} / ${DownloadPresentationFormatter.formatBytes(progress.totalBytes)}"; setTextColor(Color.LTGRAY) })
                 }
                 val actions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
                 val open = Button(context).apply { text = "Open"; isAllCaps = false; setOnClickListener { openDownload(record) } }
@@ -531,7 +531,7 @@ internal class BrowserLibraryUi(
             }
     }
 
-    fun downloadStatusLabel(progress: com.nova.browser.data.DownloadProgress?): String = when (progress?.status) {
+    private private fun downloadStatusLabel(progress: DownloadProgress?): String = when (progress?.status) {
         DownloadManager.STATUS_PENDING -> "Queued"
         DownloadManager.STATUS_RUNNING -> "Downloading"
         DownloadManager.STATUS_PAUSED -> "Paused"
@@ -539,16 +539,20 @@ internal class BrowserLibraryUi(
         DownloadManager.STATUS_FAILED -> "Failed (reason ${progress.reason})"
         else -> "Status unavailable"
     }
-    fun formatBytes(value: Long): String = when {
-        value < 1024 -> "$value B"
-        value < 1024 * 1024 -> "%.1f KB".format(value / 1024.0)
-        else -> "%.1f MB".format(value / (1024.0 * 1024.0))
-    }
-    fun openDownload(record: DownloadRecord) {
+    private fun openDownload(record: DownloadRecord) {
         val uri = downloads.resolveContentUri(record)
         if (uri == null) { Toast.makeText(context, "Download is not complete or file is unavailable", Toast.LENGTH_SHORT).show(); return }
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, context.contentResolver.getType(uri) ?: "*/*")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
             .onFailure { Toast.makeText(context, "No app can open this download", Toast.LENGTH_SHORT).show() }
+    }
+}
+
+/** Pure download-size formatting shared by browser surfaces. */
+internal object DownloadPresentationFormatter {
+    fun formatBytes(value: Long): String = when {
+        value < 1024 -> "$value B"
+        value < 1024 * 1024 -> "%.1f KB".format(value / 1024.0)
+        else -> "%.1f MB".format(value / (1024.0 * 1024.0))
     }
 }
