@@ -1,6 +1,6 @@
 # Phase 2 — Opera-inspired browser feature audit
 
-Last audited: 2026-12-06 against Reading List PR #108 at `580a564`, based on `main` at `1c46e69`.
+Last audited: 2026-12-09 against `main` at `18b12f00`. Phase status distinguishes merged code, open pull requests, CI results and physical-device acceptance.
 
 This is a source-status matrix for the browser features requested for the Phase 2 experience. “Implemented” means the current source contains the behavior; it does not imply physical-device acceptance. Nova is not an Opera rebrand or a feature-for-feature Opera clone.
 
@@ -18,7 +18,7 @@ This is a source-status matrix for the browser features requested for the Phase 
 | Bookmarks and history | Implemented | Local storage, filtering/search and deletion exist. They do not share engine cookies or web storage. |
 | Downloads | Implemented with engine limits | Normal downloads use Android DownloadManager and browser response handling. Isolated Private/Guest browser downloads are disabled in the audited `main` UI. |
 | Offline pages | Partial | Cefrium Normal-tab capture and integrity-checked replay exist. Dynamic, authenticated, lazy-loaded and GeckoView content may be missing. |
-| Data Saver | Partial | Cefrium Normal tabs block selected images, media and prefetches. Nova reports received bytes and blocked requests separately; it does not compute measured savings or cumulative session totals. |
+| Data Saver | Partial | Cefrium Normal tabs block selected images, media and prefetches. PR #111 adds session and lifetime totals for eligible received bytes and blocked requests. These are not measured savings; GeckoView, Private/Guest and offline replay are outside this accounting. Device acceptance remains pending. |
 | Nova Shield | Partial and engine-specific | Tracking protections, GPC, secure DNS and best-effort filters exist. Complete ad blocking and cross-engine privacy parity are not claimed. |
 | 1VPN | Implemented as a browser proxy | Normal Cefrium tabs only. It is not an Android-wide VPN and does not protect unrelated app traffic. |
 | Discover/news | Implemented on demand | RSS feed requests are user-triggered; they are not scheduled or backgrounded and are unavailable on routes they cannot inherit. |

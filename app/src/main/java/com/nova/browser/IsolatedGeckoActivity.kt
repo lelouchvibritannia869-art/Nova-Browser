@@ -16,6 +16,7 @@ import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
 import com.nova.browser.data.BrowserSettingsRepository
+import com.nova.browser.data.FirewallRuleRepository
 import com.nova.browser.ai.BrowserAgentRuntime
 import com.nova.browser.ai.BrowserAgentRuntimeFactory
 import com.nova.browser.ai.AiCredentialStore
@@ -59,6 +60,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     }
     private lateinit var mode: TabMode
     private lateinit var settings: BrowserSettingsRepository
+    private val firewallRules by lazy { FirewallRuleRepository(applicationContext) }
     private lateinit var address: EditText
     private lateinit var status: TextView
     private lateinit var web: GeckoView
@@ -173,7 +175,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
             hint = "Search or enter address"; setSingleLine(true)
             setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            imeOptions = EditorInfo.IME_ACTION_GO
+            imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             setOnEditorActionListener { _, action, _ ->
                 if (action == EditorInfo.IME_ACTION_GO) { navigate(text.toString()); true } else false
             }
@@ -193,6 +195,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
             hint = "Find on this page"
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT
+            imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         }
         val count = TextView(this).apply {
             text = "Enter text to search"
@@ -205,6 +208,8 @@ class IsolatedGeckoActivity : ComponentActivity() {
             addView(count)
         }
         var generation = 0
+        var pendingSearch: Runnable? = null
+        var lastSubmittedQuery = ""
         var searchNeedsRestart = false
         var dialog: AlertDialog? = null
         fun updateCount(value: String) {
@@ -215,13 +220,20 @@ class IsolatedGeckoActivity : ComponentActivity() {
             val text = query.text.toString().trim()
             if (text.isEmpty()) {
                 generation++
+                lastSubmittedQuery = ""
                 updateCount("Enter text to search")
                 activeSession.finder.clear()
                 return
             }
+            val beginNewSearch = FindInPageQueryPolicy.shouldStartNewSearch(
+                query = text,
+                lastSubmittedQuery = lastSubmittedQuery,
+                isNewSearch = isNewSearch,
+                needsRestart = searchNeedsRestart
+            )
+            lastSubmittedQuery = text
             val request = ++generation
             val pageGeneration = loadedPageGeneration
-            val beginNewSearch = isNewSearch || searchNeedsRestart
             searchNeedsRestart = false
             val flags = if (forward) GeckoSession.FINDER_FIND_FORWARD else GeckoSession.FINDER_FIND_BACKWARDS
             activeSession.finder.displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL
@@ -249,6 +261,8 @@ class IsolatedGeckoActivity : ComponentActivity() {
         }
         val pageInvalidation: () -> Unit = {
             generation++
+            pendingSearch?.let(query::removeCallbacks)
+            lastSubmittedQuery = ""
             searchNeedsRestart = query.text.isNotBlank()
             activeSession.finder.clear()
             updateCount("Page changed · search again")
@@ -262,18 +276,45 @@ class IsolatedGeckoActivity : ComponentActivity() {
             .setPositiveButton("Done", null)
             .create()
         dialog = created
+        val watcher = object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: android.text.Editable?) {
+                pendingSearch?.let(query::removeCallbacks)
+                val text = s?.toString().orEmpty()
+                searchNeedsRestart = text.trim() != lastSubmittedQuery
+                if (text.isBlank()) {
+                    search(true, true)
+                    return
+                }
+                val task = Runnable { search(true, true) }
+                pendingSearch = task
+                query.postDelayed(task, 220)
+            }
+        }
         created.setOnShowListener {
-            created.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { search(false, false) }
-            created.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { search(true, false) }
-            query.addTextChangedListener(object : android.text.TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                override fun afterTextChanged(s: android.text.Editable?) { search(true, true) }
-            })
+            created.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                pendingSearch?.let(query::removeCallbacks)
+                search(false, query.text.toString().trim() != lastSubmittedQuery)
+            }
+            created.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                pendingSearch?.let(query::removeCallbacks)
+                search(true, query.text.toString().trim() != lastSubmittedQuery)
+            }
+            query.setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_GO) {
+                    pendingSearch?.let(query::removeCallbacks)
+                    search(true, true)
+                    true
+                } else false
+            }
+            query.addTextChangedListener(watcher)
             query.requestFocus()
         }
         created.setOnDismissListener {
             generation++
+            pendingSearch?.let(query::removeCallbacks)
+            query.removeTextChangedListener(watcher)
             activeSession.finder.clear()
             if (findDialogPageInvalidation === pageInvalidation) findDialogPageInvalidation = null
         }
@@ -385,14 +426,24 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     pageLoading = false
                 }
             }
-            next.navigationDelegate = object : GeckoSession.NavigationDelegate {
-                override fun onLoadRequest(
-                    session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest
-                ): GeckoResult<AllowOrDeny>? = GeckoResult.fromValue(AllowOrDeny.ALLOW)
-            }
             next.contentDelegate = object : GeckoSession.ContentDelegate {
                 override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
                     handleExternalResponse(response)
+                }
+            }
+            next.navigationDelegate = object : GeckoSession.NavigationDelegate {
+                override fun onLoadRequest(
+                    session: GeckoSession,
+                    request: GeckoSession.NavigationDelegate.LoadRequest
+                ): GeckoResult<AllowOrDeny>? {
+                    val blocked = if (!BrowserFirewallRuntimeState.isEnabled(this@IsolatedGeckoActivity)) {
+                        false
+                    } else {
+                        val firewallPolicy = firewallRules.policySnapshot()
+                        BrowserFirewallPolicy.shouldBlock(request.uri, firewallPolicy.rules, firewallPolicy.available)
+                    }
+                    if (blocked) BrowserFirewallRuntimeState.recordCustomRuleBlock(this@IsolatedGeckoActivity)
+                    return GeckoResult.fromValue(if (blocked) AllowOrDeny.DENY else AllowOrDeny.ALLOW)
                 }
             }
             GeckoPageReaderBridge.registerSession(next, pageReaderOwnerId)
@@ -401,9 +452,32 @@ class IsolatedGeckoActivity : ComponentActivity() {
             web.setSession(next)
             session = next
             agentEngineAdapter = createAgentEngineAdapter(created, next)
-            val initial = intent.getStringExtra(EXTRA_INITIAL_URL).orEmpty().ifBlank { homeUrl() }
-            navigate(initial)
             runtimeStarted = true
+            GeckoFirewallBridge.registerSession(created, next, applicationContext, privateBrowsing = true) { ready ->
+                runOnUiThread {
+                    if (closing || isFinishing || isDestroyed) return@runOnUiThread
+                    if (!ready) {
+                        runtimeStarted = false
+                        agentEngineAdapter = null
+                        session = null
+                        GeckoFirewallBridge.unregisterSession(next)
+                        GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
+                        GeckoPageReaderBridge.unregisterSession(next)
+                        runCatching { web.releaseSession() }
+                        runCatching { next.close() }
+                        runCatching { created.shutdown() }
+                        runtime = null
+                        isolatedProfileDir?.let { runCatching { it.deleteRecursively() } }
+                        isolatedProfileDir = null
+                        fail("Nova Firewall could not initialise for this GeckoView session. Navigation is paused.", retry = {
+                            if (guest) { stopTor(); startTor() } else startGecko(null)
+                        })
+                    } else {
+                        val initial = intent.getStringExtra(EXTRA_INITIAL_URL).orEmpty().ifBlank { homeUrl() }
+                        navigate(initial)
+                    }
+                }
+            }
         } catch (error: Throwable) {
             createdSession?.let {
                 GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
@@ -1306,6 +1380,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         agentEngineAdapter = null
         runCatching { web.releaseSession() }
         session?.let { currentSession ->
+            GeckoFirewallBridge.unregisterSession(currentSession)
             GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
             GeckoPageReaderBridge.unregisterSession(currentSession)
             runCatching { currentSession.close() }

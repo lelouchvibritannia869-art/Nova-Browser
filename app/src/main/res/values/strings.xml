@@ -1,3 +1,5 @@
 <resources>
     <string name="autofill_service_description">Nova Password Vault</string>
+    <string name="nova_firewall_shortcut">Firewall</string>
+    <string name="nova_firewall_shortcut_long">Open Nova Firewall</string>
 </resources>

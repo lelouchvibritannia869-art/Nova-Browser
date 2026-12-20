@@ -125,4 +125,3 @@ internal object BrowserEngineEvictionPolicy {
     fun canEvict(mode: TabMode?, isActive: Boolean): Boolean =
         !isActive && mode == TabMode.NORMAL
 }
-

@@ -42,6 +42,7 @@ The repository contains an email-OTP client, encrypted sync payload handling, an
 
 ## Previously merged release work
 
+- Data Saver statistics track session and lifetime received-byte totals plus blocked-request counts for eligible Cefrium Normal network-resource completions. These counters are not measured bytes saved and still require on-device persistence/accounting validation.
 - Automatic sync now persists per-account deletion fingerprints for bookmarks, history and normal tabs, applies those markers before cloud upload, and acknowledges only the snapshot confirmed in the cloud. The journal stores hashes rather than URLs/titles.
 - Browser snapshot application and combined browser/password-vault restore attempt rollback if any repository write fails.
 - Auto-sync recovery credentials are persisted only after the selected upload or restore succeeds.

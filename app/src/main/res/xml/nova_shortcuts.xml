@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="nova_firewall"
+        android:enabled="true"
+        android:icon="@drawable/nova_firewall_shortcut"
+        android:shortcutShortLabel="@string/nova_firewall_shortcut"
+        android:shortcutLongLabel="@string/nova_firewall_shortcut_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.nova.browser"
+            android:targetClass="com.nova.browser.NovaFirewallActivity" />
+    </shortcut>
+</shortcuts>
