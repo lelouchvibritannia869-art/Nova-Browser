@@ -19,9 +19,17 @@ class BrowserAgentCheckpointStore(context: Context) {
         if (root.optString("tab") != digest(tabId) || System.currentTimeMillis() - root.optLong("at") !in 0..MAX_AGE) return null
         val task = runCatching { parseTask(root.getJSONObject("task")) }.getOrNull() ?: return null
         if (task.status in setOf(BrowserAgentTaskStatus.COMPLETED, BrowserAgentTaskStatus.CANCELLED, BrowserAgentTaskStatus.NEEDS_CLARIFICATION)) return null
-        return if (root.optBoolean("dispatching")) task.copy(status = BrowserAgentTaskStatus.FAILED,
-            failureMessage = "Nova stopped during action dispatch. The result is unknown; check the page before starting again.")
-        else task.copy(status = BrowserAgentTaskStatus.READY, requiresResumeObservation = true)
+        val outcomeMayBeUnknown = task.failureMessage?.let { message ->
+            message.contains("may have taken effect", ignoreCase = true) ||
+                message.contains("result is unknown", ignoreCase = true) ||
+                message.contains("outcome is unknown", ignoreCase = true)
+        } == true
+        return if (root.optBoolean("dispatching") || outcomeMayBeUnknown) task.copy(
+            status = BrowserAgentTaskStatus.FAILED,
+            requiresResumeObservation = false,
+            failureMessage = task.failureMessage
+                ?: "Nova stopped during action dispatch. The result is unknown; check the page before starting again."
+        ) else task.copy(status = BrowserAgentTaskStatus.READY, requiresResumeObservation = true)
     }
     @Synchronized fun clear() = store.clear()
     private fun taskJson(t: BrowserAgentTask) = JSONObject().put("id", t.id).put("summary", t.summary).put("instruction", t.userInstruction)
