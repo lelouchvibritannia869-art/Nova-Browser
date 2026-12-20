@@ -21,8 +21,6 @@ import android.speech.RecognizerIntent
 import android.util.Base64
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
-import android.net.ConnectivityManager
-import android.net.Network
 import android.os.Bundle
 import android.content.res.Configuration
 import android.util.Rational
@@ -229,8 +227,7 @@ class MainActivity : ComponentActivity() {
     private var activeWorkspace = "Default"
     private var currentUrl = NOVA_HOME_URL
     private var splitSecondaryTabId: String? = null
-    private var homeConnectivityManager: ConnectivityManager? = null
-    private var homeConnectivityCallback: ConnectivityManager.NetworkCallback? = null
+    private var homeConnectivityMonitor: HomeConnectivityMonitor? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -281,17 +278,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun registerHomeConnectivityCallback() {
-        if (homeConnectivityCallback != null) return
-        val manager = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = dispatchHomeConnectivity()
-            override fun onLost(network: Network) = dispatchHomeConnectivity()
-            override fun onCapabilitiesChanged(network: Network, capabilities: android.net.NetworkCapabilities) = dispatchHomeConnectivity()
-        }
-        runCatching { manager.registerDefaultNetworkCallback(callback) }.onSuccess {
-            homeConnectivityManager = manager
-            homeConnectivityCallback = callback
-        }
+        if (homeConnectivityMonitor != null) return
+        homeConnectivityMonitor = HomeConnectivityMonitor(this, ::dispatchHomeConnectivity).also { it.start() }
     }
 
     private fun dispatchHomeConnectivity() {
@@ -305,11 +293,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun unregisterHomeConnectivityCallback() {
-        val manager = homeConnectivityManager
-        val callback = homeConnectivityCallback
-        if (manager != null && callback != null) runCatching { manager.unregisterNetworkCallback(callback) }
-        homeConnectivityManager = null
-        homeConnectivityCallback = null
+        homeConnectivityMonitor?.stop()
+        homeConnectivityMonitor = null
     }
 
     private fun buildBrowserUi() {
