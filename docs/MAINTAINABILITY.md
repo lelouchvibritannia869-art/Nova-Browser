@@ -52,6 +52,7 @@ The browser Activity now delegates these cohesive responsibilities to focused co
 - `ui/tabs/BrowserTabSwitcherUi.kt` owns tab-switcher presentation and receives tab actions through callbacks.
 - `ui/navigation/BrowserFindInPageUi.kt` owns the find-in-page dialog and stale-search invalidation; engine and tab identity checks are supplied by the Activity.
 - `ui/settings/BrowserQuickSettingsUi.kt` owns the compact quick-settings popup; privacy-session restart and navigation actions remain injected from the Activity.
+- `ui/library/BrowserLibraryUi.kt` owns bookmarks, Reading List, history, and downloads presentation; repositories, navigation, URL state, and prompt helpers are injected.
 - `HomeConnectivityMonitor` and `BrowserSyncReceiver` own Android callback/receiver registration and cleanup.
 - `ai/AiConversationGenerationRegistry` and `ai/BrowserAgentConfirmationFormatter` keep request-generation state and confirmation formatting outside the Activity.
 
