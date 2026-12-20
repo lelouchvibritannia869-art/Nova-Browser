@@ -14,13 +14,16 @@ class BrowserAgentRuntime internal constructor(
     private val mode: TabMode,
     private val engine: BrowserEngine,
     private val isCurrentTarget: () -> Boolean,
+    private val isOneVpnEnabled: () -> Boolean,
     val coordinator: BrowserAgentTaskCoordinator
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun currentContext(): BrowserAgentContext {
         val current = runCatching(isCurrentTarget).getOrDefault(false)
-        return BrowserAgentContext(mode, current, current, tabId, engine, engine.documentGeneration)
+        return BrowserAgentContext(mode, current, current, tabId, engine, engine.documentGeneration,
+            supportsStopLoading = engine.supportsStopLoading, supportsDesktopMode = engine.supportsDesktopMode,
+            isOneVpnEnabled = runCatching(isOneVpnEnabled).getOrDefault(false))
     }
 
     /** Call only when the explicit user request needs the current page as reference data. */
@@ -76,6 +79,8 @@ class BrowserAgentRuntime internal constructor(
         coordinator.retryFailedAction(taskId, currentContext())
 
     fun cancelTask(taskId: String): BrowserAgentTask? = coordinator.cancelTask(taskId)
+    fun recordResearchSource(taskId: String, source: BrowserAgentResearchSource): Boolean = coordinator.recordResearchSource(taskId, source)
+    fun restoreCheckpoint(): BrowserAgentTask? = coordinator.restoreCheckpoint(currentContext())
 
     private companion object { const val MAX_PAGE_CONTEXT_LENGTH = 12_000 }
 }
@@ -87,12 +92,14 @@ object BrowserAgentRuntimeFactory {
         mode: TabMode,
         engine: BrowserEngine,
         isCurrentTarget: () -> Boolean,
+        isOneVpnEnabled: () -> Boolean = { false },
         searchUrlForQuery: (String) -> String? = { null },
         isNavigationAllowed: (String) -> Boolean = { true },
         downloadFile: (String, String, BrowserAgentContext, BrowserAgentCancellationSignal) -> BrowserAgentActionResult = { _, _, _, _ ->
             BrowserAgentActionResult(false, "Agent downloads are unavailable in this browser session.")
         },
         appControl: BrowserAgentAppControlApi? = null,
+        onDesktopModeChanged: (Boolean) -> Unit = {},
         providerProxy: () -> Proxy? = { null }
     ): BrowserAgentRuntime {
         require(tabId.isNotBlank()) { "A browser agent runtime needs a tab ID." }
@@ -107,9 +114,11 @@ object BrowserAgentRuntimeFactory {
             searchUrlForQuery = searchUrlForQuery,
             isNavigationAllowed = isNavigationAllowed,
             downloadFile = downloadFile,
-            appControl = appControl
+            appControl = appControl,
+            onDesktopModeChanged = onDesktopModeChanged
         )
-        val coordinator = BrowserAgentTaskCoordinator(AiBrowserAgentPlanner(context, providerProxy), controlApi)
-        return BrowserAgentRuntime(tabId, mode, engine, isCurrentTarget, coordinator)
+        val checkpoints = if (mode == TabMode.NORMAL) BrowserAgentCheckpointStore(context.applicationContext) else null
+        val coordinator = BrowserAgentTaskCoordinator(AiBrowserAgentPlanner(context, providerProxy), controlApi, checkpointStore = checkpoints)
+        return BrowserAgentRuntime(tabId, mode, engine, isCurrentTarget, isOneVpnEnabled, coordinator)
     }
 }

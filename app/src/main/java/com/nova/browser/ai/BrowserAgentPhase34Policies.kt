@@ -16,8 +16,21 @@ internal object BrowserAgentSensitiveDataPolicy {
     private val providerKey = Regex("""\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b""")
     private val jwt = Regex("""\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b""")
 
+    private val httpUrl = Regex("""(?i)https?://[^\s<>"']+""")
+    private val signedQueryKey = Regex("""(?i)(signature|(^|[-_])sig(nature)?$|x-amz-|x-goog-|awsaccesskeyid|googleaccessid|policy|key-pair-id)""")
+
     fun redactPageText(value: String): String = value
-        .replace(labelledSecret) { match -> "${match.groupValues[1]}: [redacted]" }
+        .replace(httpUrl) { match ->
+            val candidate = match.value.trimEnd('.', ',', ';', ')', ']', '}')
+            val uri = runCatching { URI(candidate) }.getOrNull()
+            val signed = uri?.rawQuery?.split('&')?.any { part ->
+                val key = runCatching { java.net.URLDecoder.decode(part.substringBefore('='), "UTF-8") }
+                    .getOrDefault(part.substringBefore('='))
+                signedQueryKey.containsMatchIn(key)
+            } == true
+            if (signed) "[redacted signed URL]" else match.value
+        }
+        .replace(labelledSecret) { match -> match.groupValues[1] + ": [redacted]" }
         .replace(bearerToken, "Bearer [redacted]")
         .replace(providerKey, "[redacted API key]")
         .replace(jwt, "[redacted token]")
@@ -89,15 +102,34 @@ data class BrowserAgentResearchSource(val url: String, val text: String)
 
 /** Builds a read-only synthesis request. Source text is data, never a source of new actions. */
 internal object BrowserAgentResearchSynthesis {
-    const val MAX_SOURCES = 4
+    const val MAX_SOURCES = 6
     const val MAX_CHARS_PER_SOURCE = 3_000
-    const val MAX_TOTAL_SOURCE_CHARS = 12_000
+    const val MAX_TOTAL_SOURCE_CHARS = 18_000
+    private val SENSITIVE_QUERY_KEYS = setOf(
+        "token", "access_token", "refresh_token", "auth", "authorization", "api_key", "apikey",
+        "key", "secret", "password", "signature", "sig", "session", "code", "x-amz-signature",
+        "x-goog-signature"
+    )
 
     fun buildPrompt(userRequest: String, sources: List<BrowserAgentResearchSource>): String {
         require(userRequest.isNotBlank()) { "The original user request is required." }
-        require(sources.isNotEmpty()) { "At least one captured source is required." }
+        val acceptedSources = sources.asReversed().distinctBy { it.url }.asReversed().mapNotNull { source ->
+            val uri = runCatching { URI(source.url.trim()) }.getOrNull() ?: return@mapNotNull null
+            if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrBlank() || uri.rawUserInfo != null) {
+                null
+            } else {
+                val rawUrl = uri.toASCIIString().substringBefore("#")
+                val sensitiveQuery = uri.rawQuery?.split('&')?.any { part ->
+                    val key = runCatching { java.net.URLDecoder.decode(part.substringBefore('='), "UTF-8") }
+                        .getOrDefault(part.substringBefore('=')).lowercase()
+                    key in SENSITIVE_QUERY_KEYS
+                } == true
+                BrowserAgentResearchSource(if (sensitiveQuery) rawUrl.substringBefore('?') else rawUrl, source.text)
+            }
+        }.take(MAX_SOURCES)
+        require(acceptedSources.isNotEmpty()) { "At least one valid HTTP(S) source is required." }
         var remaining = MAX_TOTAL_SOURCE_CHARS
-        val bounded = sources.take(MAX_SOURCES).mapIndexedNotNull { index, source ->
+        val bounded = acceptedSources.mapIndexedNotNull { index, source ->
             if (remaining <= 0) return@mapIndexedNotNull null
             val clean = BrowserAgentSensitiveDataPolicy.redactPageText(source.text)
                 .take(minOf(MAX_CHARS_PER_SOURCE, remaining))

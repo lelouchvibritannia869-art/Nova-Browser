@@ -34,8 +34,9 @@ class NavigationHistoryRepositoryInstrumentedTest {
         repository.record("https://new.example/path", "New page", EngineType.CEFRIUM)
 
         val stored = JSONArray(preferences.getString("entries", "[]"))
-        assertTrue(stored.toString().contains(legacyUrl))
-        assertTrue(stored.toString().contains(originalUrl))
+        val storedUrls = (0 until stored.length()).map { stored.getJSONObject(it).optString("url") }
+        assertTrue(storedUrls.contains(legacyUrl))
+        assertTrue(storedUrls.contains(originalUrl))
         assertEquals(2, repository.recent().size)
     }
     @Test fun largeLegacySetDoesNotConsumeVisibleHistoryBudget() {

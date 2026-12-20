@@ -3,12 +3,17 @@ package com.nova.browser.data
 import java.net.IDN
 import java.net.URI
 
-/** Canonical HTTP(S) origin shared by password storage and autofill matching. */
+/** Canonical HTTPS-only origin shared by password storage and autofill matching. */
 object VaultOrigin {
-    fun normalize(value: String): String? = runCatching {
+    fun normalize(value: String): String? = normalizeInternal(value, allowHttp = false)
+
+    /** Compatibility path for authenticated restores of credentials saved by older HTTP-capable releases. */
+    fun normalizeForRestore(value: String): String? = normalizeInternal(value, allowHttp = true)
+
+    private fun normalizeInternal(value: String, allowHttp: Boolean): String? = runCatching {
         val uri = URI(value.trim())
         val scheme = uri.scheme?.lowercase() ?: return null
-        if (scheme !in setOf("http", "https")) return null
+        if (scheme != "https" && !(allowHttp && scheme == "http")) return null
         val authority = uri.rawAuthority ?: return null
         if ('@' in authority) return null
 
@@ -40,12 +45,8 @@ object VaultOrigin {
             rawHost = IDN.toASCII(hostPart.removeSuffix(".").lowercase())
         }
         if (rawHost.isBlank() || port !in -1..65535 || port == 0) return null
-        val effectivePort = when {
-            port == -1 -> ""
-            scheme == "https" && port == 443 -> ""
-            scheme == "http" && port == 80 -> ""
-            else -> ":$port"
-        }
+        val isDefaultPort = port == -1 || (scheme == "https" && port == 443) || (scheme == "http" && port == 80)
+        val effectivePort = if (isDefaultPort) "" else ":$port"
         "$scheme://$rawHost$effectivePort"
     }.getOrNull()
 }

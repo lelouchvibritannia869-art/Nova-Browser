@@ -24,7 +24,8 @@ class BrowserSyncLocalSettingsPolicyTest {
     @Test fun cloudSyncKeepsPrivacyAndDnsPreferencesLocalButSyncsAppearance() {
         val local = BrowserSettings(dataSaver = true, trackingProtection = false, secureDnsEnabled = true,
             secureDnsUrl = "https://dns.example/dns-query", globalPrivacyControl = false,
-            fingerprintingProtection = true, secureDnsStrict = true, oneVpnEnabled = true, firewallEnabled = false)
+            fingerprintingProtection = true, secureDnsStrict = true, oneVpnEnabled = true,
+            firewallEnabled = false, compactTabSelectorEnabled = true)
         val cloud = BrowserSettings(homePage = "https://example.com", darkMode = false,
             dataSaver = false, trackingProtection = true, secureDnsEnabled = false,
             globalPrivacyControl = true, fingerprintingProtection = false, secureDnsStrict = false)
@@ -40,5 +41,6 @@ class BrowserSyncLocalSettingsPolicyTest {
         assertTrue(merged.secureDnsStrict)
         assertTrue(merged.oneVpnEnabled)
         assertFalse(merged.firewallEnabled)
+        assertTrue(merged.compactTabSelectorEnabled)
     }
 }

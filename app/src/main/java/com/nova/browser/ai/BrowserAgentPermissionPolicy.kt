@@ -10,7 +10,8 @@ object BrowserAgentPermissionPolicy {
         normalPermission: NormalBrowserAgentPermission = NormalBrowserAgentPermission.BALANCED
     ): BrowserAgentPermissionDecision {
         if (!context.isActiveTab || !context.isSameEngine) return BrowserAgentPermissionDecision.DENY
-        if (context.mode == TabMode.PRIVATE || context.mode == TabMode.GUEST) {
+        if (context.mode == TabMode.PRIVATE || context.mode == TabMode.GUEST ||
+            action.arguments["__novaReplanObservation"] == "true") {
             return BrowserAgentPermissionDecision.REQUIRE_CONFIRMATION
         }
         if (normalPermission == NormalBrowserAgentPermission.CONFIRM_EVERY_ACTION ||

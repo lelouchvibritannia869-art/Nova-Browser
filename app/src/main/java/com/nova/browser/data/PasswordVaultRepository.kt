@@ -52,7 +52,7 @@ class PasswordVaultRepository(context: Context) {
     fun replaceAll(credentials: List<VaultCredential>) {
         requireUnlocked()
         val clean = credentials.asSequence().mapNotNull { item ->
-            val origin = VaultOrigin.normalize(item.origin) ?: return@mapNotNull null
+            val origin = VaultOrigin.normalizeForRestore(item.origin) ?: return@mapNotNull null
             val username = item.username.trim().take(320)
             if (username.isBlank() || item.password.isEmpty() || item.password.length > 4096) return@mapNotNull null
             item.copy(id = item.id.take(80).ifBlank { java.util.UUID.randomUUID().toString() },
@@ -65,7 +65,7 @@ class PasswordVaultRepository(context: Context) {
     fun save(origin: String, username: String, password: String): VaultCredential {
         requireUnlocked()
         val normalizedOrigin = VaultOrigin.normalize(origin)
-            ?: throw IllegalArgumentException("Enter a valid HTTP or HTTPS site without embedded credentials")
+            ?: throw IllegalArgumentException("Enter a valid HTTPS site without embedded credentials")
         val cleanUser = username.trim().take(320)
         require(cleanUser.isNotEmpty()) { "Username is required" }
         require(password.isNotEmpty() && password.length <= 4096) { "Password is required" }

@@ -2,7 +2,7 @@
 
 This checklist separates implemented source from external configuration and real-device acceptance. Passing CI does not certify every browser behavior.
 
-Last audited: 2026-12-09 against `main` at `18b12f00`. Phase status distinguishes merged code, open pull requests, CI results and physical-device acceptance.
+Last audited: 2026-12-18 against `main` at `18b12f0`; PR #122 adds Phase 4–6 regression coverage and the Supabase sync migration.
 
 ## Phase 6 — account and encrypted sync
 
@@ -10,8 +10,8 @@ Last audited: 2026-12-09 against `main` at `18b12f00`. Phase status distinguishe
 - Manual sync can include bookmarks, history, normal tabs, settings and the unlocked password vault. The recovery passphrase is user-held and is never uploaded.
 - Opt-in background sync runs approximately every six hours when Android WorkManager has network/battery opportunity. It updates browser ciphertext only and preserves the encrypted password-vault payload; password-vault changes still require manual sync.
 - Private/Guest browsing state, downloads and offline archives are not uploaded.
-- The repository migration and client expect owner-scoped access and `nova_upload_sync_bundle`; the live project's schema, policies, grants, RPC and SMTP delivery have not been independently verified in this audit. Treat backend readiness as blocked until checked with the authorized project and real OTP delivery.
-- Email OTP delivery must be verified with a real SMTP provider in Supabase Dashboard. Do not put SMTP credentials in app source or Git.
+- The reconciliation migration `supabase/migrations/20261218112639_nova_sync_state.sql` was applied to the restored project as version `20261218112639`. The live `nova_sync_state` table has RLS enabled with owner-scoped SELECT/INSERT/UPDATE/DELETE policies, a monotonic timestamp trigger, and a SECURITY INVOKER `nova_upload_sync_bundle` RPC with bundle-format validation, row locking and optimistic concurrency. Function grants and hardened search path were verified.
+- Supabase security, performance and health advisors returned no findings after migration. Real-inbox OTP delivery and two-device restore/conflict behavior still need end-to-end acceptance; SMTP settings were not changed. Never put SMTP credentials in app source or Git.
 
 ## Phase 7 — Nova Shield
 
@@ -29,7 +29,7 @@ Last audited: 2026-12-09 against `main` at `18b12f00`. Phase status distinguishe
 - Offline capture is currently limited to Cefrium Normal tabs and resources observed during a page reload/capture window.
 - HTTP 206 partial responses are excluded; HEAD replay has no response body. SHA-256 archive verification is cached only while the archive file stamp remains unchanged.
 - Lazy/dynamic resources, service workers, authenticated POST state and GeckoView pages are not guaranteed to be archived. A capture can be partial; the UI reports capture gaps.
-- Data Saver PR #111 records session and lifetime received-byte totals plus blocked-request counts for eligible Cefrium Normal resource completions. Verify persistence and accounting on-device; these are not measured bytes saved.
+- Data Saver reports received bytes and blocked request counts separately. Verify on-device; blocked request counts are not claimed as measured byte savings.
 
 ## Phase 10 — media and PiP
 
@@ -43,9 +43,9 @@ Last audited: 2026-12-09 against `main` at `18b12f00`. Phase status distinguishe
 
 ## Phase 12 — release quality
 
-- Android CI runs unit tests, selected instrumentation tests, ABI-split debug/release packaging and a 250 MiB per-APK size gate.
+- Android CI runs unit tests, the full API 35 emulator instrumentation suite, ABI-split debug/release packaging and a 250 MB per-APK size gate.
 - CodeQL and shared Rust/web/structure checks run on PRs; desktop/iOS CI runs separately.
-- BrowserStack launch/address-bar smoke is manually dispatched and requires `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY` repository secrets. It was not verified in this audit.
+- BrowserStack is optional and was not used; GitHub Actions emulator instrumentation is the automated browser smoke path.
 - Signed Android release requires `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_PASSWORD`. Without them, release artifacts are unsigned.
 
 ## Batch C — AI assistant and memory
@@ -64,6 +64,6 @@ Last audited: 2026-12-09 against `main` at `18b12f00`. Phase status distinguishe
 - Save an offline page, enable airplane mode and inspect captured resources, missing-resource messages and capture-gap reporting.
 - Test video playback, PiP entry/exit, audio continuity and process recovery.
 - Sign in with email OTP, perform manual encrypted sync, enable browser-only automatic sync, restore on a second device with the same passphrase and test a concurrent update conflict.
-- Configure SMTP and signing secrets; run BrowserStack smoke; verify signed release output.
+- Configure SMTP and signing secrets; pass emulator CI; verify signed release output.
 
 Do not mark the release accepted until the external configuration and physical-device checks above pass.
