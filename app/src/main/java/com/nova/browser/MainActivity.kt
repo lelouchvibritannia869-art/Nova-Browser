@@ -2050,6 +2050,10 @@ class MainActivity : ComponentActivity() {
             }
             usageStatusView?.visibility = View.GONE
             if (pageRequest == null && isExplicitBrowserAgentRequest(cleanPrompt)) {
+                if (attachments.isNotEmpty()) {
+                    Toast.makeText(this, "Attachments are supported in AI chat, not browser-agent task execution yet.", Toast.LENGTH_LONG).show()
+                    AiConversationGenerationRegistry.inFlightTabs.remove(tab.id); return
+                }
                 runBrowserAgentPrompt(cleanPrompt)
                 return
             }
@@ -2071,7 +2075,8 @@ class MainActivity : ComponentActivity() {
             lastFailedHistory = null
             retryAction?.visibility = View.GONE
             if (appendUserMessage) {
-                conversations.append(tab.id, AiMessage("user", cleanPrompt), persistentHistory)
+                val attachmentLabel = if (attachments.isEmpty()) "" else attachments.joinToString(prefix = "\n[Attachments: ", postfix = "]") { it.displayName.take(80) }
+                conversations.append(tab.id, AiMessage("user", cleanPrompt + attachmentLabel), persistentHistory)
             }
             val cancellation = AiRequestCancellation()
             activeAiRequests.put(tab.id, cancellation)?.cancel()

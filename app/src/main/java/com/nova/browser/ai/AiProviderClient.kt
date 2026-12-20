@@ -278,6 +278,9 @@ object AiProviderClient {
         require(history.all { it.attachments.size <= 8 && it.attachments.all { a -> a.mimeType in IMAGE_MIMES && a.base64Data.length <= MAX_ATTACHMENT_CHARS } }) {
             "An AI image attachment is invalid or too large."
         }
+        require(history.sumOf { message -> message.attachments.sumOf { it.base64Data.length.toLong() } } <= MAX_TOTAL_ATTACHMENT_CHARS) {
+            "Combined AI attachments exceed the 12 MB request budget."
+        }
         return when (provider.protocol) {
             AiProvider.Protocol.ANTHROPIC -> anthropicPayload(model, system, history, maxOutputTokens)
             AiProvider.Protocol.GEMINI -> geminiPayload(system, history, maxOutputTokens)
@@ -346,5 +349,6 @@ object AiProviderClient {
     private const val MAX_MESSAGE_CHARS = 8_000
     private const val MAX_RESPONSE_CHARS = 100_000
     private const val MAX_ATTACHMENT_CHARS = 6 * 1024 * 1024
+    private const val MAX_TOTAL_ATTACHMENT_CHARS = 12L * 1024 * 1024
     private val IMAGE_MIMES = setOf("image/jpeg", "image/png", "image/webp")
 }
