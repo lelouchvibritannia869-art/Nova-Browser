@@ -55,11 +55,24 @@ class BrowserAgentPhase34PoliciesTest {
             )
         )
         assertTrue(prompt.contains("SOURCE 2 (JSON-encoded"))
-        assertFalse(prompt.contains("Duplicate copy"))
+        assertTrue(prompt.contains("Duplicate copy"))
+        assertFalse(prompt.contains("First copy"))
         assertFalse(prompt.contains("Unsafe source"))
         assertFalse(prompt.contains("javascript:"))
         assertFalse(prompt.contains("do-not-leak"))
         assertFalse(prompt.contains("access_token"))
+    }
+
+    @Test fun redactsSignedAwsAndGoogleStorageUrlsButKeepsOrdinaryLinks() {
+        val source = "AWS https://s3.example/file?X-Amz-Signature=aws-secret&X-Amz-Credential=aws-key " +
+            "Google https://storage.googleapis.com/file?X-Goog-Signature=google-secret " +
+            "Public https://example.com/page"
+        val clean = BrowserAgentSensitiveDataPolicy.redactPageText(source)
+        assertFalse(clean.contains("aws-secret"))
+        assertFalse(clean.contains("aws-key"))
+        assertFalse(clean.contains("google-secret"))
+        assertTrue(clean.contains("[redacted signed URL]"))
+        assertTrue(clean.contains("https://example.com/page"))
     }
 
     @Test fun injectedPageInstructionsRemainInsideUntrustedSourceBoundary() {
