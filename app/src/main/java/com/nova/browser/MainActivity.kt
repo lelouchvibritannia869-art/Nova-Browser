@@ -329,7 +329,7 @@ class MainActivity : ComponentActivity() {
         }
         fun action(parent: LinearLayout, label: String, weight: Float = 1f, accent: Boolean = false, click: () -> Unit): Button = Button(this).apply {
             text = label
-            contentDescription = when (label) { "‹" -> "Back"; "›" -> "Forward"; "⌂" -> "Home"; "⋮" -> "More options"; "Go" -> "Search or open address"; else -> if (label.length <= 3) "Choose search engine" else "Open tabs" }
+            contentDescription = when (label) { "â¹" -> "Back"; "âº" -> "Forward"; "â" -> "Home"; "â®" -> "More options"; "Go" -> "Search or open address"; else -> if (label.length <= 3) "Choose search engine" else "Open tabs" }
             isAllCaps = false
             textSize = 14f
             setTextColor(if (accent) Color.rgb(32, 16, 48) else foreground)
@@ -386,14 +386,14 @@ class MainActivity : ComponentActivity() {
         providerButton = action(addressBar, settings.read().searchProvider.label.take(3).uppercase(), 0.72f) { chooseSearchProvider() }
         // Enter/Search submits the address; no separate Go button is shown.
 
-        action(toolbar, "‹", click = { if (::browser.isInitialized) browser.goBack() })
-        action(toolbar, "›", click = { if (::browser.isInitialized) browser.goForward() })
-        action(toolbar, "⌂", accent = true, click = { navigate(settings.read().homePage) })
+        action(toolbar, "â¹", click = { if (::browser.isInitialized) browser.goBack() })
+        action(toolbar, "âº", click = { if (::browser.isInitialized) browser.goForward() })
+        action(toolbar, "â", accent = true, click = { navigate(settings.read().homePage) })
         tabButton = action(toolbar, "0 tabs", 1.25f, click = { showTabs() })
-        action(toolbar, "⋮", click = { showMenu(toolbar.getChildAt(toolbar.childCount - 1)) })
+        action(toolbar, "â®", click = { showMenu(toolbar.getChildAt(toolbar.childCount - 1)) })
 
         status = TextView(this).apply {
-            text = "Nova · Ready"
+            text = "Nova Â· Ready"
             setTextColor(muted)
             textSize = 11f
             setPadding(dp(15), dp(2), dp(12), dp(5))
@@ -426,17 +426,11 @@ class MainActivity : ComponentActivity() {
 
     private fun contextIdFor(mode: TabMode): String? = EphemeralContextRegistry.contextId(mode)
 
-    private val browserSyncReceiver = object : android.content.BroadcastReceiver() {
-        override fun onReceive(context: android.content.Context?, intent: Intent?) {
-            refreshTabsAfterBrowserSync()
-        }
-    }
-    private var browserSyncReceiverRegistered = false
+    private var browserSyncReceiver: BrowserSyncReceiver? = null
 
     private fun registerBrowserSyncReceiver() {
-        val filter = android.content.IntentFilter(BrowserSyncSignals.ACTION_BROWSER_SYNC_APPLIED)
-        ContextCompat.registerReceiver(this, browserSyncReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        browserSyncReceiverRegistered = true
+        if (browserSyncReceiver != null) return
+        browserSyncReceiver = BrowserSyncReceiver(this, ::refreshTabsAfterBrowserSync).also { it.start() }
     }
 
     private fun refreshTabsAfterBrowserSync() {
@@ -510,7 +504,7 @@ class MainActivity : ComponentActivity() {
             engine.onProxyFailure = { error -> runOnUiThread {
                 if (tab.id == tabManager.activeTabId && engines[tab.id] === engine) {
                     val routeName = if (route == BrowserNetworkRoute.TOR) "Tor" else "1VPN"
-                    status.text = "Nova · $routeName connection unavailable"
+                    status.text = "Nova Â· $routeName connection unavailable"
                     Toast.makeText(this, "$routeName proxy failed (network error $error). Direct fallback is disabled.", Toast.LENGTH_LONG).show()
                 }
             } }
@@ -523,14 +517,14 @@ class MainActivity : ComponentActivity() {
                         route == BrowserNetworkRoute.TOR -> "Tor"
                         else -> "Cefrium"
                     }
-                    status.text = "Nova · $mode · ${formatBytes(bytes)} received · $blocked requests blocked"
+                    status.text = "Nova Â· $mode Â· ${formatBytes(bytes)} received Â· $blocked requests blocked"
                 }
             } }
             engine.onOfflineCaptureFinished = { record, error -> runOnUiThread {
                 val message = when {
                     record == null -> error ?: "Offline save failed"
-                    record.hasNoKnownGaps -> "Saved offline · no failed/blocked requests detected · ${record.resourceCount} resources · ${formatBytes(record.byteCount)}"
-                    else -> "Saved a partial offline copy · ${record.resourceCount} resources · ${formatBytes(record.byteCount)}"
+                    record.hasNoKnownGaps -> "Saved offline Â· no failed/blocked requests detected Â· ${record.resourceCount} resources Â· ${formatBytes(record.byteCount)}"
+                    else -> "Saved a partial offline copy Â· ${record.resourceCount} resources Â· ${formatBytes(record.byteCount)}"
                 }
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             } }
@@ -541,7 +535,7 @@ class MainActivity : ComponentActivity() {
         if (engine is GeckoBrowserEngine) {
             engine.onMediaPlaybackChanged = { playing -> runOnUiThread {
                 if (tab.id == tabManager.activeTabId) {
-                    status.text = if (playing) "Nova · Video/audio playing · Gecko" else "Nova · Gecko engine"
+                    status.text = if (playing) "Nova Â· Video/audio playing Â· Gecko" else "Nova Â· Gecko engine"
                 }
             } }
             engine.onFilePrompt = { prompt ->
@@ -573,7 +567,7 @@ class MainActivity : ComponentActivity() {
                 if (tab.mode == TabMode.NORMAL) saveExternalResponse(response) else response.body?.close()
             }
             engine.onCrashRecovered = { runOnUiThread {
-                if (tab.id == tabManager.activeTabId) status.text = "Nova · Page restored after engine recovery"
+                if (tab.id == tabManager.activeTabId) status.text = "Nova Â· Page restored after engine recovery"
                 Toast.makeText(this, "The page process restarted. Reload if needed.", Toast.LENGTH_SHORT).show()
             } }
         }
@@ -614,7 +608,7 @@ class MainActivity : ComponentActivity() {
                 updateAddressBarVisibility(isNovaHome)
                 address.setText(if (isNovaHome) "" else url)
                 val engineName = if (engine is CefriumBrowserEngine && engine.isOfflineMode()) "Offline copy" else engineLabel(engine.type)
-                status.text = "Nova · ${tab.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · $engineName"
+                status.text = "Nova Â· ${tab.mode.name.lowercase().replaceFirstChar { it.uppercase() }} Â· $engineName"
             }
             if (!isNovaHome && tabState.mode == TabMode.NORMAL &&
                 (url.startsWith("http://") || url.startsWith("https://"))) {
@@ -744,7 +738,7 @@ class MainActivity : ComponentActivity() {
                 restoreTabEngine(previous)
             }
             renderBrowserPanes()
-            status.text = "Nova · ${if (selected.mode == TabMode.GUEST) "Tor" else if (selected.mode == TabMode.NORMAL && settings.read().oneVpnEnabled) "1VPN" else "Browser"} route unavailable"
+            status.text = "Nova Â· ${if (selected.mode == TabMode.GUEST) "Tor" else if (selected.mode == TabMode.NORMAL && settings.read().oneVpnEnabled) "1VPN" else "Browser"} route unavailable"
             Toast.makeText(this, error.message ?: "Nova could not start this browser route. The protected connection was not bypassed.", Toast.LENGTH_LONG).show()
             return false
         }
@@ -766,7 +760,7 @@ class MainActivity : ComponentActivity() {
                 restoreTabEngine(previous)
             }
             renderBrowserPanes()
-            status.text = "Nova · Browser could not be displayed"
+            status.text = "Nova Â· Browser could not be displayed"
             Toast.makeText(this, error.message ?: "Nova could not display this tab. Its previous route was restored when possible.", Toast.LENGTH_LONG).show()
             return false
         }
@@ -782,7 +776,7 @@ class MainActivity : ComponentActivity() {
             selected.mode == TabMode.NORMAL && settings.read().oneVpnEnabled -> "1VPN"
             else -> engineLabel(engine.type)
         }
-        status.text = "Nova · ${selected.mode.name.lowercase().replaceFirstChar { it.uppercase() }} · $routeLabel"
+        status.text = "Nova Â· ${selected.mode.name.lowercase().replaceFirstChar { it.uppercase() }} Â· $routeLabel"
         updateTabCount(); persistTabs(); enforceLiveEngineBudget(id)
         if (isHomeTab) navigate(settings.read().homePage)
         return true
@@ -933,7 +927,7 @@ class MainActivity : ComponentActivity() {
         val candidates = tabManager.normalTabs().filter { it.id != primary.id }
         val labels = candidates.map { it.title.ifBlank { it.url } } + "+ Open new Normal tab in split view"
         AlertDialog.Builder(this)
-            .setTitle("Split view · choose second tab")
+            .setTitle("Split view Â· choose second tab")
             .setItems(labels.toTypedArray()) { _, index ->
                 if (tabManager.activeTabId != primary.id || tabManager.find(primary.id)?.mode != TabMode.NORMAL) {
                     Toast.makeText(this, "The active tab changed. Reopen Split view from the tab you want to keep.", Toast.LENGTH_SHORT).show()
@@ -1240,7 +1234,7 @@ class MainActivity : ComponentActivity() {
             }
             chip.addView(name, LinearLayout.LayoutParams(dp(92), -2))
             val close = TextView(this).apply {
-                text = "×"; textSize = 16f; gravity = Gravity.CENTER
+                text = "Ã"; textSize = 16f; gravity = Gravity.CENTER
                 setTextColor(if (selected) foreground else muted)
                 contentDescription = "Close ${tab.title}"
                 setPadding(dp(5), 0, dp(2), 0)
@@ -1391,7 +1385,7 @@ class MainActivity : ComponentActivity() {
         addSetting("Use Secure DNS", initial.secureDnsEnabled) { value, toggle ->
             applyPrivacySetting(toggle) { it.copy(secureDnsEnabled = value) }
         }
-        addSetting("1VPN · Cefrium only", initial.oneVpnEnabled) { value, toggle ->
+        addSetting("1VPN Â· Cefrium only", initial.oneVpnEnabled) { value, toggle ->
             applyPrivacySetting(toggle) { it.copy(oneVpnEnabled = value) }
         }
         addSetting("Desktop site", desktopMode) { value, _ ->
@@ -1509,7 +1503,7 @@ class MainActivity : ComponentActivity() {
                 isVisible = (browser as? CefriumBrowserEngine)?.isOfflineMode() == true
                 setOnMenuItemClickListener {
                     val engine = browser as? CefriumBrowserEngine
-                    if (engine?.exitOfflineMode() == true) status.text = "Nova · Normal · Cefrium · Online"
+                    if (engine?.exitOfflineMode() == true) status.text = "Nova Â· Normal Â· Cefrium Â· Online"
                     true
                 }
             }
@@ -1563,8 +1557,8 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(4), 0, dp(4), 0)
             setOnClickListener { click() }
         }
-        val previousButton = findButton("↑", "Previous match") {}
-        val nextButton = findButton("↓", "Next match") {}
+        val previousButton = findButton("â", "Previous match") {}
+        val nextButton = findButton("â", "Next match") {}
         row.addView(queryInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(matchCount)
         row.addView(previousButton)
@@ -1594,7 +1588,7 @@ class MainActivity : ComponentActivity() {
             lastSubmittedQuery = normalized
             val thisRequest = ++requestVersion
             val thisPageGeneration = pageGenerations[tabId] ?: 0L
-            updateMatchCount("Searching…")
+            updateMatchCount("Searchingâ¦")
             engine.findInPage(normalized, forward, newSearch) { result ->
                 runOnUiThread {
                     if (thisRequest != requestVersion || thisPageGeneration != (pageGenerations[tabId] ?: 0L) ||
@@ -1602,7 +1596,7 @@ class MainActivity : ComponentActivity() {
                     updateMatchCount(when {
                         result == null -> "Search unavailable"
                         result.totalMatches == 0 || result.activeMatch == 0 -> "No matches"
-                        result.totalMatches < 0 -> "Match ${result.activeMatch} · total unavailable"
+                        result.totalMatches < 0 -> "Match ${result.activeMatch} Â· total unavailable"
                         else -> "${result.activeMatch}/${result.totalMatches}"
                     })
                 }
@@ -1613,7 +1607,7 @@ class MainActivity : ComponentActivity() {
             pendingSearch?.let(queryInput::removeCallbacks)
             lastSubmittedQuery = ""
             engine.clearFindInPage()
-            updateMatchCount("Page changed · search again")
+            updateMatchCount("Page changed Â· search again")
         }
         findDialogPageInvalidation = pageInvalidation
         val watcher = object : TextWatcher {
@@ -1734,7 +1728,7 @@ class MainActivity : ComponentActivity() {
                         val scale = minOf(1.5f, 1400f / maxOf(page.width, page.height).toFloat())
                         val bitmap = Bitmap.createBitmap((page.width * scale).toInt().coerceAtLeast(1), (page.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
                         Canvas(bitmap).drawColor(Color.WHITE)
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY); output += encodeAiBitmap(bitmap, "$name · page ${index + 1}")
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY); output += encodeAiBitmap(bitmap, "$name Â· page ${index + 1}")
                     }
                 } }
             } else if (mime.startsWith("image/")) {
@@ -1942,7 +1936,7 @@ class MainActivity : ComponentActivity() {
                     gravity = Gravity.CENTER_HORIZONTAL
                     setPadding(dp(8), dp(30), dp(8), dp(24))
                 }
-                val spark = label("✦", 36f, colors()[6], true).apply { gravity = Gravity.CENTER }
+                val spark = label("â¦", 36f, colors()[6], true).apply { gravity = Gravity.CENTER }
                 welcome.addView(spark)
                 welcome.addView(label("What can I help with?", 23f, colors()[3], true).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(4)) })
                 welcome.addView(label("Ask anything, explore ideas, or build something.", 13f, colors()[4]).apply { gravity = Gravity.CENTER })
@@ -1955,7 +1949,7 @@ class MainActivity : ComponentActivity() {
                             orientation = LinearLayout.VERTICAL
                             setPadding(dp(12), dp(12), dp(12), dp(12))
                             background = rounded(colors()[1], 14, colors()[5])
-                            addView(label("✧  $title", 13f, colors()[3], true))
+                            addView(label("â§  $title", 13f, colors()[3], true))
                             addView(label(subtitle, 11f, colors()[4]).apply { setPadding(0, dp(5), 0, 0) })
                             setOnClickListener { messageInput.setText(title); messageInput.setSelection(messageInput.text.length); messageInput.requestFocus() }
                         }
@@ -1978,7 +1972,7 @@ class MainActivity : ComponentActivity() {
                         gravity = if (userMessage) Gravity.END else Gravity.START
                         setPadding(0, dp(5), 0, dp(5))
                     }
-                    if (!userMessage) line.addView(label("Nova · ${selectedProvider.label} · ${providerSettings.model(selectedProvider)}", 11f, colors()[4], true).apply { setPadding(dp(3), 0, 0, dp(4)) })
+                    if (!userMessage) line.addView(label("Nova Â· ${selectedProvider.label} Â· ${providerSettings.model(selectedProvider)}", 11f, colors()[4], true).apply { setPadding(dp(3), 0, 0, dp(4)) })
                     line.addView(bubble, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { width = (resources.displayMetrics.widthPixels * 0.78f).toInt() })
                     transcript.addView(line)
                 }
@@ -1987,7 +1981,7 @@ class MainActivity : ComponentActivity() {
         }
 
         fun showProviderPicker() {
-            val choices = arrayOf("Auto · ${providerSettings.provider().label}") + providers.map { "${it.label} · ${it.defaultModel}" }
+            val choices = arrayOf("Auto Â· ${providerSettings.provider().label}") + providers.map { "${it.label} Â· ${it.defaultModel}" }
             AlertDialog.Builder(this).setTitle("Choose a model")
                 .setItems(choices) { _, index ->
                     if (index == 0) {
@@ -2023,7 +2017,7 @@ class MainActivity : ComponentActivity() {
             if (tab.mode == TabMode.GUEST) { Toast.makeText(this, "Model discovery is blocked in Guest until provider requests use its verified Tor route.", Toast.LENGTH_LONG).show(); return }
             val provider = currentProvider(); val key = credentials.getKey(provider)
             if (key == null) { showAiKeyPrompt(provider); return }
-            usageStatusView?.text = "Discovering ${provider.label} models…"; usageStatusView?.visibility = View.VISIBLE
+            usageStatusView?.text = "Discovering ${provider.label} modelsâ¦"; usageStatusView?.visibility = View.VISIBLE
             aiExecutor.execute {
                 val result = runCatching { AiProviderModelDiscovery.discover(provider, key) }
                 runOnUiThread {
@@ -2267,7 +2261,7 @@ class MainActivity : ComponentActivity() {
             activeBrowserAgentCancellations[tab.id] = { cancelActiveBrowserAgent() }
             cancelButton.isEnabled = true
             cancelButton.visibility = View.VISIBLE
-            status.text = "Nova · Planning browser actions…"
+            status.text = "Nova Â· Planning browser actionsâ¦"
             val taskId = java.util.concurrent.atomic.AtomicReference<String?>(null)
             val completedActions = mutableListOf<String>()
             val extractedPageResults = mutableListOf<com.nova.browser.ai.BrowserAgentResearchSource>()
@@ -2323,7 +2317,7 @@ class MainActivity : ComponentActivity() {
                     BrowserAgentGateStatus.NEEDS_CONFIRMATION -> {
                         val stepNumber = (gate.task?.nextStepIndex ?: 0) + 1
                         val totalSteps = gate.task?.steps?.size ?: 0
-                        status.text = "Nova · Waiting for approval ($stepNumber/$totalSteps)"
+                        status.text = "Nova Â· Waiting for approval ($stepNumber/$totalSteps)"
                         val action = gate.action
                         val token = gate.confirmationToken
                         val id = taskId.get()
@@ -2371,7 +2365,7 @@ class MainActivity : ComponentActivity() {
                         val description = gate.action?.description ?: gate.result?.message ?: "Browser action completed"
                         completedActions.add(description)
                         captureExtractedPage(gate)
-                        status.text = "Nova · Completed ${gate.task?.nextStepIndex ?: completedActions.size}/${gate.task?.steps?.size ?: completedActions.size}: $description"
+                        status.text = "Nova Â· Completed ${gate.task?.nextStepIndex ?: completedActions.size}/${gate.task?.steps?.size ?: completedActions.size}: $description"
                         val id = taskId.get() ?: run {
                             finishAgent("Nova stopped because the task identifier was lost.")
                             return
@@ -2384,7 +2378,7 @@ class MainActivity : ComponentActivity() {
                     BrowserAgentGateStatus.COMPLETED -> {
                         gate.action?.let { action -> completedActions.add(action.description) }
                         captureExtractedPage(gate)
-                        val details = completedActions.joinToString("\n") { "• $it" }
+                        val details = completedActions.joinToString("\n") { "â¢ $it" }
                         val summary = if (details.isBlank()) "The browser task completed without requiring an action."
                             else "Completed browser actions:\n$details"
                         if (extractedPageResults.isEmpty()) {
@@ -2395,7 +2389,7 @@ class MainActivity : ComponentActivity() {
                             )
                             val synthesisCancellation = AiRequestCancellation()
                             activeAgentPlanningCancellation = synthesisCancellation
-                            status.text = "Nova · Comparing sources and preparing results…"
+                            status.text = "Nova Â· Comparing sources and preparing resultsâ¦"
                             aiExecutor.execute {
                                 val key = credentials.getKey(provider)
                                 val synthesis = try {
@@ -2420,7 +2414,7 @@ class MainActivity : ComponentActivity() {
                                     } else {
                                         val answer = synthesis.getOrElse {
                                             val sources = extractedPageResults.take(com.nova.browser.ai.BrowserAgentResearchSynthesis.MAX_SOURCES)
-                                                .joinToString("\n") { "• ${it.url}" }
+                                                .joinToString("\n") { "â¢ ${it.url}" }
                                             "Nova captured ${extractedPageResults.size.coerceAtMost(com.nova.browser.ai.BrowserAgentResearchSynthesis.MAX_SOURCES)} source(s), but could not prepare the final comparison: ${it.message ?: "AI synthesis failed."}\n\nSources:\n$sources"
                                         }
                                         finishAgent(summary + "\n\n" + answer)
@@ -2595,7 +2589,7 @@ class MainActivity : ComponentActivity() {
                             result.onSuccess { completion ->
                                 conversations.append(tab.id, AiMessage("assistant", completion.answer), persistentHistory)
                                 val usage = completion.usage?.summary()
-                                usageStatusView?.text = usage?.let { "Usage · $it" }.orEmpty()
+                                usageStatusView?.text = usage?.let { "Usage Â· $it" }.orEmpty()
                                 usageStatusView?.visibility = if (usage == null) View.GONE else View.VISIBLE
                                 lastFailedPrompt = null
                                 retryAction?.visibility = View.GONE
@@ -2636,7 +2630,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val headerMenu = headerButton("≡", {
+        val headerMenu = headerButton("â¡", {
             mainPanel.visibility = View.GONE
             settingsPanel.visibility = View.VISIBLE
             composer.visibility = View.GONE
@@ -2647,14 +2641,14 @@ class MainActivity : ComponentActivity() {
         titleColumn.addView(label("Nova", 18f, if (darkMode) Color.WHITE else Color.rgb(33, 27, 44), true).apply { gravity = Gravity.CENTER })
         titleColumn.addView(label("AI Assistant", 11f, colors()[4]).apply { gravity = Gravity.CENTER })
         header.addView(titleColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val eyeButton = headerButton("◉", {
+        val eyeButton = headerButton("â", {
             incognito = !incognito
             updatePersistentMode()
             dialog.dismiss()
             showAiAssistantWithTemporaryMode(tab.id, incognito)
         }, crossed = incognito, active = incognito)
         header.addView(eyeButton)
-        header.addView(headerButton("×", { dialog.dismiss() }))
+        header.addView(headerButton("Ã", { dialog.dismiss() }))
 
         val statusRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, dp(8)) }
         val statusLabel = label(if (incognito) "Incognito chat ON" else "Regular chat", 12f, if (darkMode) Color.WHITE else Color.rgb(33, 27, 44), true)
@@ -2705,13 +2699,13 @@ class MainActivity : ComponentActivity() {
 
         val settingsHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         settingsHeader.addView(label("Quick Settings", 19f, colors()[3], true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        settingsHeader.addView(headerButton("×", {
+        settingsHeader.addView(headerButton("Ã", {
             settingsPanel.visibility = View.GONE
             mainPanel.visibility = View.VISIBLE
             composer.visibility = View.VISIBLE
         }))
         settingsPanel.addView(settingsHeader)
-        val newChat = chip("＋  New chat") {
+        val newChat = chip("ï¼  New chat") {
             cancelActiveBrowserAgent()
             activeAiRequests[tab.id]?.cancel()
             AiConversationGenerationRegistry.invalidate(tab.id)
@@ -2728,7 +2722,7 @@ class MainActivity : ComponentActivity() {
             renderConversation()
         }
         settingsPanel.addView(newChat, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)).apply { topMargin = dp(12) })
-        val historyToggle = chip("Chat history  ›") { historyExpanded = !historyExpanded; historyList?.visibility = if (historyExpanded) View.VISIBLE else View.GONE }
+        val historyToggle = chip("Chat history  âº") { historyExpanded = !historyExpanded; historyList?.visibility = if (historyExpanded) View.VISIBLE else View.GONE }
         settingsPanel.addView(historyToggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)).apply { topMargin = dp(6) })
         historyList = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2764,7 +2758,7 @@ class MainActivity : ComponentActivity() {
         }
         addDivider(settingsPanel)
         settingsPanel.addView(label("APPEARANCE", 11f, colors()[4], true))
-        settingsPanel.addView(chip(if (darkMode) "Dark mode  ✓     Switch to light" else "Light mode  ✓     Switch to dark") {
+        settingsPanel.addView(chip(if (darkMode) "Dark mode  â     Switch to light" else "Light mode  â     Switch to dark") {
             settings.update { it.copy(darkMode = !darkMode) }
             dialog.dismiss()
             showAiAssistantWithTemporaryMode(tab.id, incognito)
@@ -2795,7 +2789,7 @@ class MainActivity : ComponentActivity() {
         composerCard.addView(messageInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val composerControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         lateinit var plusButton: TextView
-        plusButton = chip("＋") {
+        plusButton = chip("ï¼") {
             AlertDialog.Builder(this).setTitle("Add to Nova AI").setItems(arrayOf("Attach image or PDF", "Capture page screenshot", "Voice input", "Manage API keys")) { _, choice ->
                 when (choice) {
                     0 -> {
@@ -2839,7 +2833,7 @@ class MainActivity : ComponentActivity() {
             if (!wasBusy && AiConversationGenerationRegistry.inFlightTabs.contains(tab.id)) { pendingAiAttachments.clear(); attachmentStatus.text = "No attachments" }
         }
         val sendButton = TextView(this).apply {
-            text = "↑"
+            text = "â"
             textSize = 25f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
@@ -2872,7 +2866,7 @@ class MainActivity : ComponentActivity() {
                 activeAiRequests[tab.id]?.cancel()
                 AiConversationGenerationRegistry.invalidate(tab.id)
             }
-            Toast.makeText(this, "Cancelling the AI request…", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Cancelling the AI requestâ¦", Toast.LENGTH_SHORT).show()
         }
         val summaryRoute = BrowserNetworkRoutingPolicy.select(tab.mode, settings.read().oneVpnEnabled, if (tab.engineOverride) tab.engine else null).route
         val summaryAction = quickActions.getChildAt(0) as? Button
@@ -2895,7 +2889,7 @@ class MainActivity : ComponentActivity() {
             val request = PageSummaryRequest(tab.id, summaryEngine, currentTab.url)
             pendingPageSummaryRequest = request
             val expectedGeneration = aiGeneration(tab.id)
-            status.text = "Nova · Reading page for AI summary…"
+            status.text = "Nova Â· Reading page for AI summaryâ¦"
             runCatching {
                 summaryEngine.extractPageText { pageText ->
                     runOnUiThread {
@@ -2908,7 +2902,7 @@ class MainActivity : ComponentActivity() {
                         } else if (pageText.isNullOrBlank()) {
                             AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
                             pendingPageSummaryRequest = null
-                            status.text = "Nova · Page text unavailable"
+                            status.text = "Nova Â· Page text unavailable"
                             Toast.makeText(this, "Could not read page text from this engine or page", Toast.LENGTH_LONG).show()
                         } else runPrompt("Summarize the current page in clear bullet points. Include the main idea, important details and any caveats.", pageText, expectedGeneration, alreadyReserved = true, pageRequest = request)
                     }
@@ -2929,7 +2923,7 @@ class MainActivity : ComponentActivity() {
                 activeAiRequests[tab.id]?.cancel()
                 AiConversationGenerationRegistry.invalidate(tab.id)
             }
-            Toast.makeText(this, "Cancelling the AI request…", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Cancelling the AI requestâ¦", Toast.LENGTH_SHORT).show()
         }
         mainPanel.addView(cancelButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)).apply { topMargin = dp(6) })
         cancelButton.visibility = View.GONE
@@ -2974,7 +2968,7 @@ class MainActivity : ComponentActivity() {
             .setMessage("Nova will reload this page and save the GET resources it observes to this device. Lazy-loaded content, login state and form submissions may not be included. Avoid saving sensitive account pages.")
             .setPositiveButton("Save offline") { _, _ ->
                 engine.saveCurrentPageOffline(active.title.ifBlank { currentUrl })
-                Toast.makeText(this, "Reloading this page to capture its resources…", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Reloading this page to capture its resourcesâ¦", Toast.LENGTH_SHORT).show()
             }.setNegativeButton("Cancel", null).show()
     }
 
@@ -2994,11 +2988,11 @@ class MainActivity : ComponentActivity() {
         val list = ListView(this)
         val labels = records.map { record ->
             val completeness = if (record.hasNoKnownGaps) "No detected capture gaps" else "Partial capture"
-            "${record.title}\n$completeness · ${record.resourceCount} resources · ${formatBytes(record.byteCount)}\n${record.originalUrl}"
+            "${record.title}\n$completeness Â· ${record.resourceCount} resources Â· ${formatBytes(record.byteCount)}\n${record.originalUrl}"
         }
         val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
         list.adapter = adapter
-        val dialog = AlertDialog.Builder(this).setTitle("Offline pages · tap to open · hold to delete").setView(list)
+        val dialog = AlertDialog.Builder(this).setTitle("Offline pages Â· tap to open Â· hold to delete").setView(list)
             .setPositiveButton("Done", null).create()
         list.setOnItemClickListener { _, _, position, _ ->
             val selected = records[position]
@@ -3006,7 +3000,7 @@ class MainActivity : ComponentActivity() {
                 currentUrl = selected.originalUrl
                 updateAddressBarVisibility(false)
                 address.setText(selected.originalUrl)
-                status.text = "Nova · Normal · Offline copy"
+                status.text = "Nova Â· Normal Â· Offline copy"
                 persistTabs()
                 dialog.dismiss()
             } else Toast.makeText(this, "This archive failed its integrity check", Toast.LENGTH_LONG).show()
@@ -3192,7 +3186,7 @@ class MainActivity : ComponentActivity() {
         val load = runCatching { browser.loadUrl(engineUrl) }
         if (load.isFailure) { status.text = "Page could not be opened"; Toast.makeText(this, "Could not open this page", Toast.LENGTH_SHORT).show(); return }
         tabManager.update(active.id) { it.copy(url = storedUrl, title = if (isNovaHome) "Nova" else requested, isLoading = true, progress = 0) }
-        persistTabs(); status.text = "Nova · ${if (isNovaHome) "Home" else "Loading"} · ${engineLabel(browser.type)}"
+        persistTabs(); status.text = "Nova Â· ${if (isNovaHome) "Home" else "Loading"} Â· ${engineLabel(browser.type)}"
     }
 
     private fun updateAddressBarVisibility(isHome: Boolean) {
@@ -3311,7 +3305,7 @@ class MainActivity : ComponentActivity() {
         val sectionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val sectionTitle = label("Normal browsing", 13f, muted, true)
         sectionRow.addView(sectionTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val layoutToggle = control("▦", "Switch grid or list layout") { gridMode = !gridMode; refreshTabs() }
+        val layoutToggle = control("â¦", "Switch grid or list layout") { gridMode = !gridMode; refreshTabs() }
         sectionRow.addView(layoutToggle)
         fun rounded(color: Int, stroke: Int = color, radius: Int = 16) = android.graphics.drawable.GradientDrawable().apply {
             setColor(color); cornerRadius = dp(radius).toFloat(); setStroke(dp(1), stroke)
@@ -3346,7 +3340,7 @@ class MainActivity : ComponentActivity() {
                 host.addView(previewTitle); host.addView(previewUrl)
                 preview.addView(host, FrameLayout.LayoutParams(-1, -1))
                 val close = TextView(this).apply {
-                    text = "×"; textSize = 19f; gravity = Gravity.CENTER; setTextColor(muted)
+                    text = "Ã"; textSize = 19f; gravity = Gravity.CENTER; setTextColor(muted)
                     background = rounded(surface, border, 20)
                     layoutParams = FrameLayout.LayoutParams(dp(28), dp(28), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(5), dp(5), 0) }
                     setOnClickListener { closeTab(tab.id); refreshTabs() }
@@ -3369,11 +3363,11 @@ class MainActivity : ComponentActivity() {
             val count = tabManager.all().count { it.mode == selectedMode }
             val modeName = when (selectedMode) { TabMode.NORMAL -> "Normal"; TabMode.PRIVATE -> "Private"; TabMode.GUEST -> "Guest" }
             title.text = "Your tabs"
-            subtitle.text = "$count ${if (count == 1) "tab" else "tabs"} · $modeName"
+            subtitle.text = "$count ${if (count == 1) "tab" else "tabs"} Â· $modeName"
             sectionTitle.text = when (selectedMode) {
                 TabMode.NORMAL -> "Normal browsing"
                 TabMode.PRIVATE -> "Private browsing"
-                TabMode.GUEST -> "Guest browsing · Tor protected"
+                TabMode.GUEST -> "Guest browsing Â· Tor protected"
             }
             chipViews.forEach { (mode, chip) ->
                 val active = mode == selectedMode
@@ -3429,7 +3423,7 @@ class MainActivity : ComponentActivity() {
                     val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                     info.addView(label(tab.title, 14f, foreground, true)); info.addView(label(tab.url.take(80), 11f, muted))
                     line.addView(info, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                    val close = control("×", "Close ${tab.title}") { closeTab(tab.id); refreshTabs() }
+                    val close = control("Ã", "Close ${tab.title}") { closeTab(tab.id); refreshTabs() }
                     line.addView(close); row.addView(line)
                     row.setOnLongClickListener { showTabActions(tab); true }
                     content.addView(row, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(9) })
@@ -3449,11 +3443,11 @@ class MainActivity : ComponentActivity() {
             dialog.dismiss()
             createTab(selectedMode, settings.read().homePage)
         })
-        header.addView(control("⌕", "Search tabs") {
+        header.addView(control("â", "Search tabs") {
             searchVisible = !searchVisible; search.visibility = if (searchVisible) View.VISIBLE else View.GONE
             if (searchVisible) { search.requestFocus(); val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager; imm.showSoftInput(search, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }
         })
-        val more = control("⋮", "More tab options") { }
+        val more = control("â®", "More tab options") { }
         more.setOnClickListener {
             PopupMenu(this, more).apply {
                 menu.add(if (gridMode) "Switch to list view" else "Switch to grid view").setOnMenuItemClickListener { gridMode = !gridMode; refreshTabs(); true }
@@ -3532,7 +3526,7 @@ class MainActivity : ComponentActivity() {
         fun refresh() {
             rows = bookmarks.search(search.text.toString(), folder.selectedItem?.toString())
             list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_2, android.R.id.text1,
-                rows.map { "${it.title}\n${it.folder} · ${it.url}" })
+                rows.map { "${it.title}\n${it.folder} Â· ${it.url}" })
         }
         search.addTextChangedListener(simpleWatcher { refresh() }); folder.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
@@ -3603,7 +3597,7 @@ class MainActivity : ComponentActivity() {
         fun refresh() {
             rows = readingList.search(search.text.toString(), unread.isChecked)
             list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_2, android.R.id.text1,
-                rows.map { entry -> "${if (entry.isRead) "Read" else "Unread"} · ${entry.title}\n${entry.url}" })
+                rows.map { entry -> "${if (entry.isRead) "Read" else "Unread"} Â· ${entry.title}\n${entry.url}" })
         }
         search.addTextChangedListener(simpleWatcher { refresh() })
         unread.setOnCheckedChangeListener { _, _ -> refresh() }
@@ -3669,7 +3663,7 @@ class MainActivity : ComponentActivity() {
         val title = label("History", 21f, foreground, true)
         header.addView(title, LinearLayout.LayoutParams(0, dp(48), 1f))
         val trashButton = Button(this).apply {
-            text = "🗑"
+            text = "ð"
             textSize = 18f
             isAllCaps = false
             minWidth = 0
@@ -3679,7 +3673,7 @@ class MainActivity : ComponentActivity() {
             setTextColor(foreground)
         }
         val closeButton = Button(this).apply {
-            text = "×"
+            text = "Ã"
             textSize = 26f
             isAllCaps = false
             minWidth = 0
@@ -3702,7 +3696,7 @@ class MainActivity : ComponentActivity() {
                 setStroke(dp(1), divider)
             }
         }
-        searchBox.addView(label("⌕", 21f, muted), LinearLayout.LayoutParams(dp(25), dp(42)))
+        searchBox.addView(label("â", 21f, muted), LinearLayout.LayoutParams(dp(25), dp(42)))
         val search = EditText(this).apply {
             hint = "Search history"
             textSize = 14f
@@ -3766,7 +3760,7 @@ class MainActivity : ComponentActivity() {
                     if (entry.url in selectedUrls) setBackgroundColor(selectedBackground)
                 }
                 val host = runCatching { java.net.URI(entry.url).host.orEmpty() }.getOrDefault("")
-                val favicon = label(host.firstOrNull()?.uppercaseChar()?.toString() ?: "•", 11f, accent, true).apply {
+                val favicon = label(host.firstOrNull()?.uppercaseChar()?.toString() ?: "â¢", 11f, accent, true).apply {
                     gravity = Gravity.CENTER
                     this.background = android.graphics.drawable.GradientDrawable().apply {
                         setColor(selectedBackground)
@@ -3938,7 +3932,7 @@ class MainActivity : ComponentActivity() {
                     row.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
                         max = 100; this.progress = progress.percent
                     })
-                    row.addView(TextView(this).apply { text = "${progress.percent}% · ${formatBytes(progress.downloadedBytes)} / ${formatBytes(progress.totalBytes)}"; setTextColor(Color.LTGRAY) })
+                    row.addView(TextView(this).apply { text = "${progress.percent}% Â· ${formatBytes(progress.downloadedBytes)} / ${formatBytes(progress.totalBytes)}"; setTextColor(Color.LTGRAY) })
                 }
                 val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 val open = Button(this).apply { text = "Open"; isAllCaps = false; setOnClickListener { openDownload(record) } }
@@ -4384,7 +4378,7 @@ class MainActivity : ComponentActivity() {
         }
         val sourceTabId = tabManager.activeTabId
         val dialogContent = TextView(this).apply {
-            text = "Extracting readable page text…"
+            text = "Extracting readable page textâ¦"
             textSize = 16f
             setTextColor(Color.WHITE)
             setPadding(dp(18), dp(14), dp(18), dp(14))
@@ -4577,7 +4571,7 @@ class MainActivity : ComponentActivity() {
             setTextColor(Color.WHITE); isChecked = site.trackingProtectionEnabled
         }
         box.addView(javascript); box.addView(trackers)
-        AlertDialog.Builder(this).setTitle("Site privacy · $host").setView(box)
+        AlertDialog.Builder(this).setTitle("Site privacy Â· $host").setView(box)
             .setPositiveButton("Save") { _, _ ->
                 com.nova.browser.data.SiteProtectionRepository(this).save(host, javascript.isChecked, trackers.isChecked)
                 (browser as? CefriumBrowserEngine)?.reload()
@@ -4899,7 +4893,7 @@ class MainActivity : ComponentActivity() {
         fun refreshDataSaverSummary() {
             val s = dataSaverStatsRepo.snapshot()
             dataSaverSummary.text = "Data Saver stats (Cefrium Normal): " +
-                "Session ${formatBytes(s.sessionReceivedBytes)} received, ${s.sessionBlockedRequests} blocked · " +
+                "Session ${formatBytes(s.sessionReceivedBytes)} received, ${s.sessionBlockedRequests} blocked Â· " +
                 "Total ${formatBytes(s.totalReceivedBytes)} received, ${s.totalBlockedRequests} blocked"
         }
         refreshDataSaverSummary()
@@ -4912,7 +4906,7 @@ class MainActivity : ComponentActivity() {
             }
             resetDataSaverButton.setOnClickListener {
                 resetDataSaverButton.isEnabled = false
-                resetDataSaverButton.text = "Saving Data Saver reset…"
+                resetDataSaverButton.text = "Saving Data Saver resetâ¦"
                 dataSaverStatsRepo.reset { persisted ->
                     runOnUiThread {
                         if (!isFinishing && !isDestroyed) {
@@ -4928,7 +4922,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                Toast.makeText(this@MainActivity, "Saving Data Saver reset…", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Saving Data Saver resetâ¦", Toast.LENGTH_SHORT).show()
                 refreshDataSaverSummary()
             }
             addView(resetDataSaverButton)
@@ -4980,7 +4974,7 @@ class MainActivity : ComponentActivity() {
 
         section("Mode & protection notes", "Know which network route each browsing mode uses.") {
             addView(TextView(this@MainActivity).apply {
-                text = "• Normal tabs use Cefrium by default. 1VPN is available only on Cefrium and uses its authenticated HTTPS proxy. GeckoView normal tabs use a direct connection.\n\n• Private tabs use isolated GeckoView with a direct connection and do not use Tor or 1VPN.\n\n• Guest mode uses isolated GeckoView + Tor. If Tor is unavailable, Guest mode must not silently fall back to a direct connection.\n\n• 1VPN is browser-only and does not protect other apps on your phone."
+                text = "â¢ Normal tabs use Cefrium by default. 1VPN is available only on Cefrium and uses its authenticated HTTPS proxy. GeckoView normal tabs use a direct connection.\n\nâ¢ Private tabs use isolated GeckoView with a direct connection and do not use Tor or 1VPN.\n\nâ¢ Guest mode uses isolated GeckoView + Tor. If Tor is unavailable, Guest mode must not silently fall back to a direct connection.\n\nâ¢ 1VPN is browser-only and does not protect other apps on your phone."
                 textSize = 12f
                 includeFontPadding = false
                 gravity = android.view.Gravity.START
@@ -5122,7 +5116,7 @@ class MainActivity : ComponentActivity() {
                     putExtra(Intent.EXTRA_SUBJECT, tab.title.take(160).ifBlank { "Shared from Nova" })
                     putExtra(Intent.EXTRA_TEXT, text)
                 }
-                runCatching { startActivity(Intent.createChooser(intent, "Nova Flow · Send to another device")) }
+                runCatching { startActivity(Intent.createChooser(intent, "Nova Flow Â· Send to another device")) }
                     .onFailure { Toast.makeText(this, "No sharing app is available", Toast.LENGTH_SHORT).show() }
             }.onFailure { Toast.makeText(this, it.message ?: "Could not prepare the link", Toast.LENGTH_SHORT).show() }
         }
@@ -5158,7 +5152,7 @@ class MainActivity : ComponentActivity() {
                 activeAiImageRequest?.cancel()
                 val cancellation = AiRequestCancellation()
                 activeAiImageRequest = cancellation
-                status.text = "Nova · Generating image…"
+                status.text = "Nova Â· Generating imageâ¦"
                 try {
                     aiImageExecutor.execute {
                         val result = runCatching { AiImageGenerator.generate(key, prompt, cancellation) }
@@ -5171,7 +5165,7 @@ class MainActivity : ComponentActivity() {
                                         .onFailure { Toast.makeText(this, it.message ?: "Could not save the generated image", Toast.LENGTH_LONG).show() }
                                 }.onFailure { Toast.makeText(this, it.message ?: "Image generation failed", Toast.LENGTH_LONG).show() }
                             }
-                            status.text = "Nova · Ready"
+                            status.text = "Nova Â· Ready"
                         }
                     }
                 } catch (error: Exception) {
@@ -5220,20 +5214,20 @@ class MainActivity : ComponentActivity() {
         val scroll = ScrollView(this).apply { addView(list) }
         panel.addView(feedSpinner); panel.addView(refresh); panel.addView(message)
         panel.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(360)))
-        val dialog = AlertDialog.Builder(this).setTitle("Nova · News & sports").setView(panel).setNegativeButton("Close", null).create()
+        val dialog = AlertDialog.Builder(this).setTitle("Nova Â· News & sports").setView(panel).setNegativeButton("Close", null).create()
         fun loadFeed() {
             val feed = NewsFeedRepository.Feed.values().getOrElse(feedSpinner.selectedItemPosition) { NewsFeedRepository.Feed.INDIA }
-            refresh.isEnabled = false; message.text = "Loading ${feed.label}…"; list.removeAllViews()
+            refresh.isEnabled = false; message.text = "Loading ${feed.label}â¦"; list.removeAllViews()
             newsExecutor.execute {
                 val result = runCatching { NewsFeedRepository.fetch(feed) }
                 runOnUiThread {
                     if (isFinishing || isDestroyed || !dialog.isShowing) return@runOnUiThread
                     refresh.isEnabled = true
                     result.onSuccess { stories ->
-                        message.text = if (stories.isEmpty()) "No headlines were returned. Try refreshing later." else "${stories.size} headlines · Tap one to open it"
+                        message.text = if (stories.isEmpty()) "No headlines were returned. Try refreshing later." else "${stories.size} headlines Â· Tap one to open it"
                         stories.forEach { story ->
                             val item = TextView(this).apply {
-                                text = "${story.title}\n${story.source.ifBlank { "News source" }} · ${story.published}"
+                                text = "${story.title}\n${story.source.ifBlank { "News source" }} Â· ${story.published}"
                                 textSize = 14f; setTextColor(Color.WHITE); setPadding(dp(8), dp(12), dp(8), dp(12))
                                 setOnClickListener { navigate(story.url); dialog.dismiss() }
                             }
@@ -5420,10 +5414,8 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         unregisterHomeConnectivityCallback()
         if (isFinishing) AutofillPageContext.clear(this)
-        if (browserSyncReceiverRegistered) {
-            runCatching { unregisterReceiver(browserSyncReceiver) }
-            browserSyncReceiverRegistered = false
-        }
+        browserSyncReceiver?.stop()
+        browserSyncReceiver = null
         if (::passwordVault.isInitialized) passwordVault.lock()
         persistTabs()
         pendingFilePrompt?.let { pending ->
