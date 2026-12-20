@@ -36,6 +36,10 @@ class EngineBrowserAgentControlApi(
     },
     private val appControl: BrowserAgentAppControlApi? = null
 ) : BrowserAgentControlApi {
+    @Volatile private var lastFindEngine: BrowserEngine? = null
+    @Volatile private var lastFindGeneration: Long = -1L
+    @Volatile private var lastFindQuery: String? = null
+
     override fun execute(
         action: BrowserAgentAction,
         context: BrowserAgentContext,
@@ -89,7 +93,7 @@ class EngineBrowserAgentControlApi(
             BrowserAgentActionType.EXTRACT_PAGE_TEXT -> readPageText(target, context, cancellation)
             BrowserAgentActionType.FIND_IN_PAGE -> findInPage(target, action, context, cancellation)
             BrowserAgentActionType.CLEAR_FIND_IN_PAGE -> dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) {
-                engine.clearFindInPage(); succeeded("Cleared page search.")
+                engine.clearFindInPage(); lastFindEngine = null; lastFindGeneration = -1L; lastFindQuery = null; succeeded("Cleared page search.")
             }
             BrowserAgentActionType.CLICK,
             BrowserAgentActionType.TYPE_TEXT,
@@ -215,9 +219,20 @@ class EngineBrowserAgentControlApi(
         val latch = CountDownLatch(1)
         val posted = mainHandler.post {
             if (cancellation.isCancelled() || !isTargetCurrent(target, context)) latch.countDown()
-            else target.engine.findInPage(query, forward, true) { value ->
-                if (isTargetCurrent(target, context)) result.set(value)
-                latch.countDown()
+            else {
+                val isNewSearch = lastFindEngine !== target.engine ||
+                    lastFindGeneration != context.documentGeneration || lastFindQuery != query
+                target.engine.findInPage(if (isNewSearch) query else null, forward, isNewSearch) { value ->
+                    if (isTargetCurrent(target, context)) {
+                        result.set(value)
+                        if (value != null) {
+                            lastFindEngine = target.engine
+                            lastFindGeneration = context.documentGeneration
+                            lastFindQuery = query
+                        }
+                    }
+                    latch.countDown()
+                }
             }
         }
         if (!posted) return failed("The engine could not start page search.")

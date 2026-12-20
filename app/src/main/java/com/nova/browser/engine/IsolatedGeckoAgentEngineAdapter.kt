@@ -58,6 +58,26 @@ class IsolatedGeckoAgentEngineAdapter(
         session.reload()
     }
 
+    override fun findInPage(query: String?, forward: Boolean, isNewSearch: Boolean, callback: (FindInPageResult?) -> Unit) {
+        if (!isSessionAvailable()) { callback(null); return }
+        val text = query?.trim().orEmpty()
+        if (isNewSearch && text.isEmpty()) { callback(null); return }
+        val flags = if (forward) GeckoSession.FINDER_FIND_FORWARD else GeckoSession.FINDER_FIND_BACKWARDS
+        runCatching {
+            session.finder.apply {
+                displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL
+                find(if (isNewSearch) text else null, flags).accept(
+                    { result -> callback(result?.let { FindInPageResult(it.current, it.total) }) },
+                    { callback(null) }
+                )
+            }
+        }.onFailure { callback(null) }
+    }
+
+    override fun clearFindInPage() {
+        if (isSessionAvailable()) runCatching { session.finder.clear() }
+    }
+
     override fun stopLoading(): Boolean = isSessionAvailable() && runCatching { session.stop(); true }.getOrDefault(false)
 
     override fun setDesktopMode(enabled: Boolean) {

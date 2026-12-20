@@ -1,5 +1,6 @@
 package com.nova.browser.ai
 
+import com.nova.browser.engine.BrowserEngine
 import com.nova.browser.engine.TabMode
 import java.util.Collections
 import java.util.LinkedHashMap
@@ -25,7 +26,8 @@ class BrowserAgentTaskCoordinator(
         var pendingApprovalDocumentGeneration: Long? = null,
         var lastActionResult: BrowserAgentActionResult? = null,
         var retryCount: Int = 0,
-        @Volatile var actionInProgress: Boolean = false
+        @Volatile var actionInProgress: Boolean = false,
+        @Volatile var planningCancellation: AiRequestCancellation? = null
     )
     private val tasks = ConcurrentHashMap<String, Entry>()
 
@@ -115,8 +117,27 @@ class BrowserAgentTaskCoordinator(
                     .getOrNull()?.takeIf { it.succeeded }?.details?.get("untrustedPageText")
                 if (entry.cancellationFlag.get()) { entry.task = task.copy(status = BrowserAgentTaskStatus.CANCELLED); checkpointStore?.clear(); return gate(BrowserAgentGateStatus.CANCELLED, entry.task) }
                 if (observed.isNullOrBlank()) return failCheckpoint(entry, "Nova could not verify the current page. No saved action was resumed.")
-                val refreshed = runCatching { planner.replan(task.userInstruction, task.completedActions, context, observed, AiRequestCancellation()) }
-                    .getOrElse { return failCheckpoint(entry, "Nova could not safely replan: ${it.message ?: "Planning failed."}") }
+                val resumeCancellation = AiRequestCancellation()
+                entry.planningCancellation = resumeCancellation
+                entry.actionInProgress = true
+                val refreshed = try {
+                    planner.replan(task.userInstruction, task.completedActions, context, observed, resumeCancellation)
+                } catch (error: Exception) {
+                    if (entry.cancellationFlag.get() || resumeCancellation.isCancelled) {
+                        entry.task = task.copy(status = BrowserAgentTaskStatus.CANCELLED)
+                        checkpointStore?.clear()
+                        return gate(BrowserAgentGateStatus.CANCELLED, entry.task)
+                    }
+                    return failCheckpoint(entry, "Nova could not safely replan: ${error.message ?: "Planning failed."}")
+                } finally {
+                    entry.planningCancellation = null
+                    entry.actionInProgress = false
+                }
+                if (entry.cancellationFlag.get()) {
+                    entry.task = task.copy(status = BrowserAgentTaskStatus.CANCELLED)
+                    checkpointStore?.clear()
+                    return gate(BrowserAgentGateStatus.CANCELLED, entry.task)
+                }
                 if (refreshed.clarification != null) {
                     entry.task = task.copy(status = BrowserAgentTaskStatus.NEEDS_CLARIFICATION, summary = refreshed.clarification, requiresResumeObservation = false)
                     checkpointStore?.save(entry.task, entry.boundTabId, entry.boundMode)
@@ -249,6 +270,7 @@ class BrowserAgentTaskCoordinator(
     fun cancelTask(taskId: String): BrowserAgentTask? {
         val entry = tasks[taskId] ?: return null
         entry.cancellationFlag.set(true)
+        entry.planningCancellation?.cancel()
         if (entry.actionInProgress) return entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED)
         synchronized(entry) {
             if (entry.task.status == BrowserAgentTaskStatus.COMPLETED) return entry.task
@@ -332,12 +354,18 @@ class BrowserAgentTaskCoordinator(
             }
             if (remaining.isNotEmpty() && action.type in REPLAN_AFTER) {
                 if (entry.task.replanCount >= MAX_REPLANS) return failAfterSuccessfulAction("Nova reached its safe replanning limit. Remaining stale actions were stopped.")
+                if (context.mode != TabMode.NORMAL) {
+                    return failAfterSuccessfulAction("The page changed. Private and Guest tasks will not read page content automatically for replanning; start a new task and approve any page read separately.")
+                }
+                val observationContext = context.copy(
+                    documentGeneration = (context.engineIdentity as? BrowserEngine)?.documentGeneration ?: context.documentGeneration
+                )
                 val observation = runCatching { controlApi.execute(BrowserAgentAction(type = BrowserAgentActionType.EXTRACT_PAGE_TEXT,
-                    description = "Observe latest page before replanning"), context, signal) }.getOrNull()
+                    description = "Observe latest page before replanning"), observationContext, signal) }.getOrNull()
                     ?.takeIf { it.succeeded }?.details?.get("untrustedPageText")
                 if (observation.isNullOrBlank()) return failAfterSuccessfulAction("Nova could not verify the page after the last action. Remaining actions were stopped.")
                 if (entry.cancellationFlag.get()) { entry.task = entry.task.copy(status = BrowserAgentTaskStatus.CANCELLED); checkpointStore?.clear(); return gate(BrowserAgentGateStatus.CANCELLED, entry.task, action, result = result) }
-                val fresh = runCatching { planner.replan(entry.task.userInstruction, completed, context, observation, AiRequestCancellation()) }
+                val fresh = runCatching { planner.replan(entry.task.userInstruction, completed, observationContext, observation, AiRequestCancellation()) }
                     .getOrElse { return failAfterSuccessfulAction("Nova could not safely replan from the latest page: ${it.message ?: "Planning failed."}") }
                 if (fresh.clarification != null) {
                     entry.task = entry.task.copy(steps = completed + remaining, nextStepIndex = completed.size, completedActions = completed,
