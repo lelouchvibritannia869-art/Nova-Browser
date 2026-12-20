@@ -93,6 +93,8 @@ import com.nova.browser.ai.AiAttachment
 import com.nova.browser.ai.AiPersistentMemoryRepository
 import com.nova.browser.ai.AiProviderModelDiscovery
 import com.nova.browser.ai.BrowserAgentTaskStatus
+import com.nova.browser.ai.AiConversationGenerationRegistry
+import com.nova.browser.ai.BrowserAgentConfirmationFormatter
 import com.nova.browser.ai.BrowserAgentRequestIntent
 import com.nova.browser.ai.BrowserAgentRuntime
 import com.nova.browser.ai.BrowserAgentRuntimeFactory
@@ -127,39 +129,8 @@ import java.net.URLEncoder
 import java.io.File
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicBoolean
 
-private fun formatAgentActionForConfirmation(
-    action: com.nova.browser.ai.BrowserAgentAction,
-    currentPageUrl: String
-): String = buildString {
-    append("Current page: ").append(currentPageUrl.take(1_200)).append("\n")
-    append("Action: ").append(action.type.name).append("\n")
-    append(action.description.take(500))
-    action.arguments.toSortedMap().forEach { (key, value) ->
-        append("\n").append(key).append(": ").append(value.take(2_000))
-    }
-    if (action.type.name == "CLICK") {
-        append("\n\nImportant: this click may run website code, including submitting data or changing your account. Review the exact target before allowing it.")
-    }
-    if (action.type.name == "SUBMIT_FORM") {
-        append("\n\nImportant: submitting this form sends its entered values to the website and may create an account change, order, or other side effect. Review the form before allowing it.")
-    }
-    if (action.type.name == "DOWNLOAD_FILE") {
-        append("\n\nImportant: Android Download Manager performs a direct GET request and may follow HTTP redirects. Verify the source and destination before allowing this download.")
-    }
-}
-
-private fun isExplicitBrowserAgentRequest(prompt: String): Boolean = BrowserAgentRequestIntent.isExplicit(prompt)
-
-private object AiConversationGenerationRegistry {
-    val generations = ConcurrentHashMap<String, AtomicLong>()
-    val inFlightTabs = ConcurrentHashMap.newKeySet<String>()
-    fun generation(tabId: String): Long = generations.computeIfAbsent(tabId) { AtomicLong(0L) }.get()
-    fun invalidate(tabId: String): Long = generations.computeIfAbsent(tabId) { AtomicLong(0L) }.incrementAndGet()
-}
 
 class MainActivity : ComponentActivity() {
     private data class PageSummaryRequest(val tabId: String, val engine: BrowserEngine, val url: String)
@@ -2351,7 +2322,7 @@ class MainActivity : ComponentActivity() {
                             .setView(android.widget.ScrollView(this@MainActivity).apply {
                                 isFillViewport = true
                                 addView(android.widget.TextView(this@MainActivity).apply {
-                                    text = formatAgentActionForConfirmation(action, tab.url)
+                                    text = BrowserAgentConfirmationFormatter.format(action, tab.url)
                                     textSize = 14f
                                     setPadding(dp(20), dp(12), dp(20), dp(12))
                                 }, ViewGroup.LayoutParams(
@@ -2550,7 +2521,7 @@ class MainActivity : ComponentActivity() {
                 return
             }
             usageStatusView?.visibility = View.GONE
-            if (pageRequest == null && isExplicitBrowserAgentRequest(cleanPrompt)) {
+            if (pageRequest == null && BrowserAgentRequestIntent.isExplicit(cleanPrompt)) {
                 if (attachments.isNotEmpty()) {
                     Toast.makeText(this, "Attachments are supported in AI chat, not browser-agent task execution yet.", Toast.LENGTH_LONG).show()
                     AiConversationGenerationRegistry.inFlightTabs.remove(tab.id); return
