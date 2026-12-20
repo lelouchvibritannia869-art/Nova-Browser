@@ -30,6 +30,7 @@ class IsolatedGeckoAgentEngineAdapter(
     override val supportsDesktopMode: Boolean get() = true
     override val documentGeneration: Long get() = runCatching(documentGenerationProvider).getOrDefault(0L)
     override var onPageStarted: ((String) -> Unit)? = null
+    override var onPageFinished: ((String) -> Unit)? = null
     override var onPageError: ((String?) -> Unit)? = null
     override var onTitleChanged: ((String) -> Unit)? = null
     override var onInternalNavigation: ((String) -> Boolean)? = null

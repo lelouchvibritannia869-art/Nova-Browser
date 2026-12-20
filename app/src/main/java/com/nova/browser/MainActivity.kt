@@ -805,6 +805,7 @@ class MainActivity : ComponentActivity() {
         AiConversationGenerationRegistry.inFlightTabs.remove(id)
         if (pendingPageSummaryRequest?.tabId == id) pendingPageSummaryRequest = null
         if (closingMode != TabMode.NORMAL) aiConversations.clear(id, false)
+        else runCatching { com.nova.browser.ai.BrowserAgentCheckpointStore(this).clear(id) }
         val next = tabManager.close(id)
         EphemeralContextRegistry.unregisterTab(this, closingMode)
         if (pendingBrowserSyncRefresh) {
@@ -1810,7 +1811,9 @@ class MainActivity : ComponentActivity() {
                 val sourceUrl = tabManager.find(tab.id)?.url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
                     ?: tab.url
                 val source = com.nova.browser.ai.BrowserAgentResearchSource(sourceUrl, text.take(16_000))
-                if (extractedPageResults.none { it.url == source.url }) extractedPageResults += source
+                val existingSource = extractedPageResults.indexOfFirst { it.url == source.url }
+                if (existingSource >= 0) extractedPageResults[existingSource] = source
+                else extractedPageResults += source
                 taskId.get()?.let { runtime.recordResearchSource(it, source) }
             }
 
@@ -2091,7 +2094,7 @@ class MainActivity : ComponentActivity() {
             retryAction?.visibility = View.GONE
             if (appendUserMessage) {
                 val attachmentLabel = if (attachments.isEmpty()) "" else attachments.joinToString(prefix = "\n[Attachments: ", postfix = "]") { it.displayName.take(80) }
-                conversations.append(tab.id, AiMessage("user", cleanPrompt + attachmentLabel), persistentHistory)
+                conversations.append(tab.id, AiMessage("user", cleanPrompt + attachmentLabel, attachments = attachments.take(8)), persistentHistory)
             }
             val cancellation = AiRequestCancellation()
             activeAiRequests.put(tab.id, cancellation)?.cancel()

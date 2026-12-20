@@ -16,8 +16,21 @@ internal object BrowserAgentSensitiveDataPolicy {
     private val providerKey = Regex("""\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b""")
     private val jwt = Regex("""\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b""")
 
+    private val httpUrl = Regex("""(?i)https?://[^\s<>"']+""")
+    private val signedQueryKey = Regex("""(?i)(signature|(^|[-_])sig(nature)?$|x-amz-|x-goog-|awsaccesskeyid|googleaccessid|policy|key-pair-id)""")
+
     fun redactPageText(value: String): String = value
-        .replace(labelledSecret) { match -> "${match.groupValues[1]}: [redacted]" }
+        .replace(httpUrl) { match ->
+            val candidate = match.value.trimEnd('.', ',', ';', ')', ']', '}')
+            val uri = runCatching { URI(candidate) }.getOrNull()
+            val signed = uri?.rawQuery?.split('&')?.any { part ->
+                val key = runCatching { java.net.URLDecoder.decode(part.substringBefore('='), "UTF-8") }
+                    .getOrDefault(part.substringBefore('='))
+                signedQueryKey.containsMatchIn(key)
+            } == true
+            if (signed) "[redacted signed URL]" else match.value
+        }
+        .replace(labelledSecret) { match -> match.groupValues[1] + ": [redacted]" }
         .replace(bearerToken, "Bearer [redacted]")
         .replace(providerKey, "[redacted API key]")
         .replace(jwt, "[redacted token]")
@@ -100,7 +113,7 @@ internal object BrowserAgentResearchSynthesis {
 
     fun buildPrompt(userRequest: String, sources: List<BrowserAgentResearchSource>): String {
         require(userRequest.isNotBlank()) { "The original user request is required." }
-        val acceptedSources = sources.distinctBy { it.url }.mapNotNull { source ->
+        val acceptedSources = sources.asReversed().distinctBy { it.url }.asReversed().mapNotNull { source ->
             val uri = runCatching { URI(source.url.trim()) }.getOrNull() ?: return@mapNotNull null
             if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrBlank() || uri.rawUserInfo != null) {
                 null

@@ -481,12 +481,23 @@ class BrowserAgentTaskCoordinator(
             var remaining = entry.task.steps.drop(nextIndex)
             var replanned = false
             fun failAfterSuccessfulAction(message: String): BrowserAgentStepGate {
-                entry.task = entry.task.copy(
+                val confirmed = entry.task.copy(
                     steps = completedForTask + remaining,
                     nextStepIndex = completedForTask.size,
-                    completedActions = completedForTask
+                    completedActions = completedForTask,
+                    status = BrowserAgentTaskStatus.FAILED,
+                    failureMessage = message
                 )
-                return failCheckpoint(entry, message)
+                entry.task = confirmed
+                if (entry.boundMode == TabMode.NORMAL && checkpointStore != null) {
+                    val saved = runCatching {
+                        checkpointStore.save(confirmed, entry.boundTabId, entry.boundMode, dispatching = false)
+                    }.isSuccess
+                    if (!saved) entry.task = confirmed.copy(
+                        failureMessage = message + " Confirmed progress could not be saved securely; Nova will not replay the last action automatically."
+                    )
+                }
+                return gate(BrowserAgentGateStatus.FAILED, entry.task, message = entry.task.failureMessage)
             }
             val shouldReplan = isReplanObservation || (remaining.isNotEmpty() && action.type in REPLAN_AFTER)
             if (shouldReplan) {

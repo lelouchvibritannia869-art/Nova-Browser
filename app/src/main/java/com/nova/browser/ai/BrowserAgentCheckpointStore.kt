@@ -5,10 +5,12 @@ import com.nova.browser.engine.TabMode
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.io.File
 
 /** Encrypted Normal-tab checkpoints. Private and Guest tasks are never persisted. */
 class BrowserAgentCheckpointStore(context: Context) {
     private val appContext = context.applicationContext
+    init { cleanupExpiredCheckpoints() }
     private fun storeFor(tabId: String) = AiEncryptedStore(appContext, "agent-checkpoint-${digest(tabId)}.bin", "nova_agent_checkpoint_${digest(tabId).take(24)}")
     @Synchronized fun save(task: BrowserAgentTask, tabId: String, mode: TabMode, dispatching: Boolean = false) {
         if (mode != TabMode.NORMAL) return
@@ -16,8 +18,12 @@ class BrowserAgentCheckpointStore(context: Context) {
             .put("dispatching", dispatching).put("task", taskJson(task)).toString().toByteArray())
     }
     @Synchronized fun load(tabId: String): BrowserAgentTask? {
-        val root = runCatching { storeFor(tabId).read()?.toString(Charsets.UTF_8)?.let(::JSONObject) }.getOrNull() ?: return null
-        if (root.optString("tab") != digest(tabId) || System.currentTimeMillis() - root.optLong("at") !in 0..MAX_AGE) return null
+        val store = storeFor(tabId)
+        val root = runCatching { store.read()?.toString(Charsets.UTF_8)?.let(::JSONObject) }.getOrNull() ?: return null
+        if (root.optString("tab") != digest(tabId) || System.currentTimeMillis() - root.optLong("at") !in 0..MAX_AGE) {
+            runCatching { store.clear() }
+            return null
+        }
         val task = runCatching { parseTask(root.getJSONObject("task")) }.getOrNull() ?: return null
         if (task.status in setOf(BrowserAgentTaskStatus.COMPLETED, BrowserAgentTaskStatus.CANCELLED, BrowserAgentTaskStatus.NEEDS_CLARIFICATION)) return null
         val outcomeMayBeUnknown = task.failureMessage?.let { message ->
@@ -33,6 +39,23 @@ class BrowserAgentCheckpointStore(context: Context) {
         ) else task.copy(status = BrowserAgentTaskStatus.READY, requiresResumeObservation = true)
     }
     @Synchronized fun clear(tabId: String) = storeFor(tabId).clear()
+
+    /** Remove expired or corrupt encrypted checkpoint files and their Keystore aliases. */
+    @Synchronized private fun cleanupExpiredCheckpoints() {
+        val dir = File(appContext.noBackupFilesDir, "nova-ai-private")
+        val checkpointName = Regex("^agent-checkpoint-([a-f0-9]{64})\.bin$")
+        dir.listFiles()?.forEach { file ->
+            val match = checkpointName.matchEntire(file.name) ?: return@forEach
+            val hash = match.groupValues[1]
+            val store = AiEncryptedStore(appContext, file.name, "nova_agent_checkpoint_" + hash.take(24))
+            val expiredOrInvalid = runCatching {
+                val root = store.read()?.toString(Charsets.UTF_8)?.let(::JSONObject) ?: return@runCatching true
+                System.currentTimeMillis() - root.optLong("at", 0L) !in 0..MAX_AGE
+            }.getOrDefault(true)
+            if (expiredOrInvalid) runCatching { store.clear() }
+        }
+    }
+
     private fun taskJson(t: BrowserAgentTask) = JSONObject().put("id", t.id).put("summary", t.summary).put("instruction", t.userInstruction)
         .put("status", t.status.name).put("next", t.nextStepIndex).put("failure", t.failureMessage).put("replans", t.replanCount)
         .put("normalPermission", t.normalPermission.name)

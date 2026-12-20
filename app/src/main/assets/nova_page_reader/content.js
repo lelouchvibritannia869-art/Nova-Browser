@@ -59,8 +59,9 @@ function extractPageText(includeFieldHints = false) {
       try {
         const url = new URL(el.href, location.href);
         if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
-        const sensitive = /^(token|access_token|refresh_token|auth|authorization|api_key|apikey|key|secret|password|signature|sig|session|code)$/i;
-        if (Array.from(url.searchParams.keys()).some(key => sensitive.test(key))) url.search = "";
+        const sensitive = /^(token|access_token|refresh_token|auth|authorization|api_key|apikey|key|secret|password|signature|sig|session|code|awsaccesskeyid|googleaccessid|policy|key-pair-id)$/i;
+        const keys = Array.from(url.searchParams.keys());
+        if (keys.some(key => sensitive.test(key) || /^(x-amz-|x-goog-)/i.test(key))) return null;
         return (el.innerText || el.getAttribute("aria-label") || "Link").trim().slice(0,100) + " — " + url.href.slice(0,500);
       } catch (_) { return null; }
     }).filter(Boolean).slice(0,20) : [];

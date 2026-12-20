@@ -70,11 +70,11 @@ class EngineBrowserAgentControlApi(
                 }
             }
             BrowserAgentActionType.GO_BACK ->
-                dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) { engine.goBack(); succeeded("Went back one page.") }
+                dispatchNavigationActionAndWait(target, context, cancellation, "Went back one page.") { engine.goBack() }
             BrowserAgentActionType.GO_FORWARD ->
-                dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) { engine.goForward(); succeeded("Went forward one page.") }
+                dispatchNavigationActionAndWait(target, context, cancellation, "Went forward one page.") { engine.goForward() }
             BrowserAgentActionType.RELOAD ->
-                dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) { engine.reload(); succeeded("Reloaded the current page.") }
+                dispatchNavigationActionAndWait(target, context, cancellation, "Reloaded the current page.") { engine.reload() }
             BrowserAgentActionType.STOP_LOADING -> {
                 if (!engine.supportsStopLoading) return failed("The active engine does not support native stop-loading.")
                 dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) {
@@ -210,6 +210,83 @@ class EngineBrowserAgentControlApi(
             mapOf("outcome" to "unknown")
         ) }
         return succeeded("The requested page finished loading.")
+    }
+
+    private fun dispatchNavigationActionAndWait(
+        target: BrowserAgentBrowserTarget,
+        context: BrowserAgentContext,
+        cancellation: BrowserAgentCancellationSignal,
+        successMessage: String,
+        action: () -> Unit
+    ): BrowserAgentActionResult {
+        val engine = target.engine
+        val startingGeneration = engine.documentGeneration
+        val pageStarted = CountDownLatch(1)
+        val pageFinished = CountDownLatch(1)
+        val pageError = AtomicReference<String?>(null)
+        val previousStarted = AtomicReference<((String) -> Unit)?>(null)
+        val previousFinished = AtomicReference<((String) -> Unit)?>(null)
+        val previousError = AtomicReference<((String?) -> Unit)?>(null)
+        val installedStarted = AtomicReference<((String) -> Unit)?>(null)
+        val installedFinished = AtomicReference<((String) -> Unit)?>(null)
+        val installedError = AtomicReference<((String?) -> Unit)?>(null)
+        val listenersInstalled = AtomicBoolean(false)
+        fun restoreListeners() {
+            if (!listenersInstalled.compareAndSet(true, false)) return
+            mainHandler.post {
+                installedStarted.get()?.let { if (engine.onPageStarted === it) engine.onPageStarted = previousStarted.get() }
+                installedFinished.get()?.let { if (engine.onPageFinished === it) engine.onPageFinished = previousFinished.get() }
+                installedError.get()?.let { if (engine.onPageError === it) engine.onPageError = previousError.get() }
+            }
+        }
+        val dispatched = dispatchMain(cancellation, verifyTarget = { isTargetCurrent(target, context) }) {
+            val oldStarted = engine.onPageStarted
+            val oldFinished = engine.onPageFinished
+            val oldError = engine.onPageError
+            previousStarted.set(oldStarted); previousFinished.set(oldFinished); previousError.set(oldError)
+            val startListener: (String) -> Unit = { url ->
+                runCatching { oldStarted?.invoke(url) }
+                pageStarted.countDown()
+            }
+            val finishListener: (String) -> Unit = { url ->
+                runCatching { oldFinished?.invoke(url) }
+                if (engine.documentGeneration > startingGeneration) pageFinished.countDown()
+            }
+            val errorListener: (String?) -> Unit = { url ->
+                runCatching { oldError?.invoke(url) }
+                pageError.set(url ?: "navigation")
+                pageFinished.countDown()
+            }
+            installedStarted.set(startListener); installedFinished.set(finishListener); installedError.set(errorListener)
+            engine.onPageStarted = startListener; engine.onPageFinished = finishListener; engine.onPageError = errorListener
+            listenersInstalled.set(true)
+            action()
+            succeeded(successMessage + " Waiting for the new page when navigation occurs.")
+        }
+        if (!dispatched.succeeded) {
+            restoreListeners()
+            return dispatched
+        }
+        val started = try { pageStarted.await(350, TimeUnit.MILLISECONDS) }
+            catch (_: InterruptedException) { Thread.currentThread().interrupt(); restoreListeners(); return cancelled() }
+        val navigationStarted = started || engine.documentGeneration > startingGeneration
+        if (!navigationStarted) {
+            restoreListeners()
+            return succeeded(successMessage)
+        }
+        val completed = await(pageFinished, cancellation, NAVIGATION_TIMEOUT_MS, ::restoreListeners)
+        restoreListeners()
+        if (!completed) return BrowserAgentActionResult(
+            false,
+            if (cancellation.isCancelled()) "Navigation was cancelled before the new page finished loading. Check the page before continuing."
+            else "The new page did not finish loading in time. Check the page before retrying.",
+            mapOf("outcome" to "unknown")
+        )
+        if (pageError.get() != null) return BrowserAgentActionResult(
+            false, "The new page reported a load error. The workflow stopped before reading page content.",
+            mapOf("outcome" to "unknown")
+        )
+        return succeeded(successMessage)
     }
 
     private fun findInPage(target: BrowserAgentBrowserTarget, action: BrowserAgentAction,

@@ -375,6 +375,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     pageLoading = true
                     loadedPageUrl = url
                     loadedPageGeneration += 1L
+                    agentEngineAdapter?.onPageStarted?.invoke(url)
                     runOnUiThread {
                         findDialogPageInvalidation?.invoke()
                         address.setText(url)
@@ -383,6 +384,9 @@ class IsolatedGeckoActivity : ComponentActivity() {
                 }
                 override fun onPageStop(session: GeckoSession, success: Boolean) {
                     pageLoading = false
+                    val finishedUrl = loadedPageUrl
+                    if (success) agentEngineAdapter?.onPageFinished?.invoke(finishedUrl)
+                    else agentEngineAdapter?.onPageError?.invoke(finishedUrl)
                 }
             }
             next.navigationDelegate = object : GeckoSession.NavigationDelegate {
