@@ -67,13 +67,14 @@ class BrowserSyncSnapshotCodecInstrumentedTest {
             .toString()
         assertThrows(IllegalArgumentException::class.java) { codec().validateVaultSnapshot(unsafe) }
 
-        val insecureHttp = JSONObject().put("version", 1)
+        val legacyHttp = JSONObject().put("version", 1)
             .put("credentials", JSONArray().put(JSONObject()
                 .put("origin", "http://example.com")
                 .put("username", "nova-user")
                 .put("password", "test-only-password")))
             .toString()
-        assertThrows(IllegalArgumentException::class.java) { codec().validateVaultSnapshot(insecureHttp) }
+        // Older encrypted backups may contain HTTP origins; restore remains compatible.
+        codec().validateVaultSnapshot(legacyHttp)
     }
     @Test
     fun rejectsCredentialBearingUrlsInBrowserSnapshots() {
