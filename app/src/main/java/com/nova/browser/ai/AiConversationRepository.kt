@@ -30,7 +30,10 @@ class AiConversationRepository(context: Context) {
 
     fun append(tabId: String, message: AiMessage, persistent: Boolean) = synchronized(lock(tabId)) {
         if (message.attachments.isNotEmpty()) {
-            liveAttachments.computeIfAbsent(tabId) { ConcurrentHashMap() }[message.createdAt] = message.attachments.take(8)
+            liveAttachments.computeIfAbsent(tabId) { ConcurrentHashMap() }[message.createdAt] = message.attachments
+                .filter { it.mimeType in IMAGE_MIMES && it.base64Data.length <= MAX_ATTACHMENT_CHARS }
+                .take(8)
+            pruneAttachmentsToBudget(tabId)
         }
         if (!persistent) {
             val items = ephemeral.getOrPut(tabId) { mutableListOf() }
@@ -48,6 +51,25 @@ class AiConversationRepository(context: Context) {
         }
     }
 
+    /** Keep the newest valid images within the same aggregate budget enforced by AiProviderClient. */
+    private fun pruneAttachmentsToBudget(tabId: String) {
+        val byMessage = liveAttachments[tabId] ?: return
+        var remaining = MAX_TOTAL_ATTACHMENT_CHARS
+        byMessage.keys.sortedDescending().forEach { messageTime ->
+            val attachments = byMessage[messageTime].orEmpty()
+            val retained = mutableListOf<AiAttachment>()
+            for (attachment in attachments) {
+                val size = attachment.base64Data.length.toLong()
+                if (size <= remaining) {
+                    retained += attachment
+                    remaining -= size
+                }
+            }
+            if (retained.isEmpty()) byMessage.remove(messageTime)
+            else byMessage[messageTime] = retained
+        }
+    }
+
     fun clearLiveAttachments(tabId: String) {
         synchronized(lock(tabId)) { liveAttachments.remove(tabId) }
     }
@@ -61,5 +83,10 @@ class AiConversationRepository(context: Context) {
 
     private fun lock(id: String) = id.intern()
     private fun key(id: String) = "tab_${id.take(96)}"
-    private companion object { const val MAX_MESSAGES = 40 }
+    private companion object {
+        const val MAX_MESSAGES = 40
+        const val MAX_ATTACHMENT_CHARS = 6 * 1024 * 1024
+        const val MAX_TOTAL_ATTACHMENT_CHARS = 12L * 1024 * 1024
+        val IMAGE_MIMES = setOf("image/jpeg", "image/png", "image/webp")
+    }
 }

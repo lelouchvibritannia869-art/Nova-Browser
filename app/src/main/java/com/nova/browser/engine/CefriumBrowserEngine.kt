@@ -54,6 +54,8 @@ private object CefriumProxyFailureRegistry {
 }
 
 @Suppress("DEPRECATION")
+private const val MAX_AI_PAGE_OBSERVATION_CHARS = 12_000
+
 class CefriumBrowserEngine(
     activity: Activity,
     val networkRoute: BrowserNetworkRoute = BrowserNetworkRoute.DIRECT
@@ -616,7 +618,7 @@ class CefriumBrowserEngine(
                 }
                 val title = payload?.optString("title").orEmpty()
                 val text = payload?.optString("text").orEmpty()
-                callback(listOf(title, text).filter { it.isNotBlank() }.joinToString("\n\n").take(16_000).ifBlank { null })
+                callback(listOf(title, text).filter { it.isNotBlank() }.joinToString("\n\n").take(MAX_AI_PAGE_OBSERVATION_CHARS).ifBlank { null })
             })
         }.onFailure { callback(null) }
     }
