@@ -1267,7 +1267,7 @@ class MainActivity : ComponentActivity() {
             context = this,
             settings = settings,
             isCefriumEngine = browser is CefriumBrowserEngine,
-            tabManagerProvider = currentTabManagerProvider,
+            tabManager = tabManager,
             desktopMode = desktopMode,
             dp = ::dp,
             actions = BrowserQuickSettingsUi.Actions(
@@ -3032,7 +3032,7 @@ class MainActivity : ComponentActivity() {
         history = history,
         downloads = downloads,
         settings = settings,
-        tabManager = tabManager,
+        tabManagerProvider = currentTabManagerProvider,
         currentUrl = { currentUrl },
         dp = ::dp,
         simpleWatcher = ::simpleWatcher,
