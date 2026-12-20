@@ -26,8 +26,11 @@ class IsolatedGeckoAgentEngineAdapter(
     }
 
     override val type: EngineType = EngineType.GECKO
+    override val supportsStopLoading: Boolean get() = true
+    override val supportsDesktopMode: Boolean get() = true
     override val documentGeneration: Long get() = runCatching(documentGenerationProvider).getOrDefault(0L)
     override var onPageStarted: ((String) -> Unit)? = null
+    override var onPageFinished: ((String) -> Unit)? = null
     override var onPageError: ((String?) -> Unit)? = null
     override var onTitleChanged: ((String) -> Unit)? = null
     override var onInternalNavigation: ((String) -> Boolean)? = null
@@ -53,6 +56,35 @@ class IsolatedGeckoAgentEngineAdapter(
 
     override fun reload() {
         check(isSessionAvailable()) { "The isolated Gecko session or its protected route is unavailable." }
+        session.reload()
+    }
+
+    override fun findInPage(query: String?, forward: Boolean, isNewSearch: Boolean, callback: (FindInPageResult?) -> Unit) {
+        if (!isSessionAvailable()) { callback(null); return }
+        val text = query?.trim().orEmpty()
+        if (isNewSearch && text.isEmpty()) { callback(null); return }
+        val flags = if (forward) GeckoSession.FINDER_FIND_FORWARD else GeckoSession.FINDER_FIND_BACKWARDS
+        runCatching {
+            session.finder.apply {
+                displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL
+                find(if (isNewSearch) text else null, flags).accept(
+                    { result -> callback(result?.let { FindInPageResult(it.current, it.total) }) },
+                    { callback(null) }
+                )
+            }
+        }.onFailure { callback(null) }
+    }
+
+    override fun clearFindInPage() {
+        if (isSessionAvailable()) runCatching { session.finder.clear() }
+    }
+
+    override fun stopLoading(): Boolean = isSessionAvailable() && runCatching { session.stop(); true }.getOrDefault(false)
+
+    override fun setDesktopMode(enabled: Boolean) {
+        check(isSessionAvailable()) { "The isolated Gecko session or protected route is unavailable." }
+        session.settings.setUserAgentMode(if (enabled) org.mozilla.geckoview.GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else org.mozilla.geckoview.GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
+        session.settings.setViewportMode(if (enabled) org.mozilla.geckoview.GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else org.mozilla.geckoview.GeckoSessionSettings.VIEWPORT_MODE_MOBILE)
         session.reload()
     }
 

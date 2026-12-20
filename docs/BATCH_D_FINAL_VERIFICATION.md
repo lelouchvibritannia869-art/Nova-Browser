@@ -1,21 +1,21 @@
 # Batch D — final verification and release readiness
 
-Batch D is the final verification layer for the Batch A/B/C feature stack and Phases 1–12. It distinguishes automated repository checks from acceptance that requires external credentials, a physical device, or a second authenticated device. A green CI result alone is not a release certification.
+Batch D is the final verification layer for the Batch A/B/C feature stack and Phases 1–12. Last updated: 2026-12-18. It distinguishes automated repository checks from acceptance that requires external credentials, a physical device, or a second authenticated device. A green CI result alone is not a release certification.
 
 ## Automated checks
 
-- Android JVM unit tests and selected emulator instrumentation tests.
-- ABI-split debug and release APK generation; each release APK must remain at or below 250 MiB.
+- Android JVM unit tests and the full API 35 emulator instrumentation suite.
+- ABI-split debug and release APK generation; each release APK must remain at or below 250 MB.
 - Shared Rust/core tests, repository structure checks, web checks, CodeQL and CodeRabbit review.
 - Linux/Windows desktop CI and macOS/iOS Simulator CI (the iOS artifact is an unsigned simulator build, not an App Store IPA).
 - Phase 1–12 acceptance-document consistency check and a credential-readiness report that never prints secret values.
-- Android CI can be manually dispatched from a review branch to run BrowserStack smoke once the required credentials are configured.
+- GitHub Actions runs the full API 35 emulator instrumentation suite on PRs; BrowserStack is optional and is not used.
 
 ## External acceptance gates — not satisfied by source code or CI alone
 
-| Gate | Required evidence | Current state at 2026-11-30 |
+| Gate | Required evidence | Current state at 2026-12-18 |
 |---|---|---|
-| BrowserStack smoke | `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY`, followed by a successful launch/address-bar run | Blocked: repository secret names are not configured |
+| Optional BrowserStack smoke | Not required; GitHub Actions API 35 emulator instrumentation is the automated browser smoke path | Not used; no BrowserStack credentials are needed |
 | Signed Android release | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`; verify signature on produced APK | Blocked: signing secret names are not configured; current artifacts are unsigned |
 | Physical Android acceptance | Install and test on Android 10+ and the 4 GB target device | Pending: requires the actual phone |
 | Email OTP | Working Supabase SMTP provider and observed email delivery | Pending: dashboard/provider configuration and delivery test required |
@@ -35,4 +35,4 @@ Batch D is the final verification layer for the Batch A/B/C feature stack and Ph
 
 ## Definition of done
 
-Batch D is release-accepted only when all required CI checks pass on the final `main` candidate, the APK size gate passes, BrowserStack succeeds, the Android release is signed and verified, and the physical-device / SMTP / two-device acceptance gates above have evidence. Missing secrets or unavailable devices are recorded as blockers, never silently skipped or reported as success.
+Batch D is release-accepted only when all required CI checks pass on the final `main` candidate, the APK size gate passes, the Android release is signed and verified, and the physical-device / SMTP / two-device acceptance gates above have evidence. BrowserStack is optional and is not a release prerequisite. Missing secrets or unavailable devices are recorded as blockers, never silently skipped or reported as success.

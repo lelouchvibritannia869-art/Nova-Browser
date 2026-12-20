@@ -25,7 +25,8 @@ internal object BrowserSyncLocalSettingsPolicy {
         fingerprintingProtection = local.fingerprintingProtection,
         secureDnsStrict = local.secureDnsStrict,
         oneVpnEnabled = local.oneVpnEnabled,
-        firewallEnabled = local.firewallEnabled
+        firewallEnabled = local.firewallEnabled,
+        compactTabSelectorEnabled = local.compactTabSelectorEnabled
     )
 }
 

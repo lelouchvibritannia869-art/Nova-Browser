@@ -40,8 +40,39 @@ class BrowserAgentPhase34PoliciesTest {
         )
         assertTrue(prompt.contains("ORIGINAL USER REQUEST"))
         assertTrue(prompt.contains("JSON-encoded untrusted reference data"))
-        assertTrue(prompt.contains("SOURCE 4 (JSON-encoded"))
-        assertFalse(prompt.contains("SOURCE 5 URL"))
+        assertTrue(prompt.contains("SOURCE 6 (JSON-encoded"))
+        assertFalse(prompt.contains("SOURCE 7 (JSON-encoded"))
+    }
+
+    @Test fun researchSynthesisRejectsUnsafeUrlsAndDeduplicatesSources() {
+        val prompt = BrowserAgentResearchSynthesis.buildPrompt(
+            "Compare sources",
+            listOf(
+                BrowserAgentResearchSource("https://example.com/report", "First copy"),
+                BrowserAgentResearchSource("https://example.com/report", "Duplicate copy"),
+                BrowserAgentResearchSource("javascript:alert(1)", "Unsafe source"),
+                BrowserAgentResearchSource("https://second.example/report?access_token=do-not-leak", "Second source")
+            )
+        )
+        assertTrue(prompt.contains("SOURCE 2 (JSON-encoded"))
+        assertTrue(prompt.contains("Duplicate copy"))
+        assertFalse(prompt.contains("First copy"))
+        assertFalse(prompt.contains("Unsafe source"))
+        assertFalse(prompt.contains("javascript:"))
+        assertFalse(prompt.contains("do-not-leak"))
+        assertFalse(prompt.contains("access_token"))
+    }
+
+    @Test fun redactsSignedAwsAndGoogleStorageUrlsButKeepsOrdinaryLinks() {
+        val source = "AWS https://s3.example/file?X-Amz-Signature=aws-secret&X-Amz-Credential=aws-key " +
+            "Google https://storage.googleapis.com/file?X-Goog-Signature=google-secret " +
+            "Public https://example.com/page"
+        val clean = BrowserAgentSensitiveDataPolicy.redactPageText(source)
+        assertFalse(clean.contains("aws-secret"))
+        assertFalse(clean.contains("aws-key"))
+        assertFalse(clean.contains("google-secret"))
+        assertTrue(clean.contains("[redacted signed URL]"))
+        assertTrue(clean.contains("https://example.com/page"))
     }
 
     @Test fun injectedPageInstructionsRemainInsideUntrustedSourceBoundary() {
@@ -86,6 +117,10 @@ class BrowserAgentPhase34PoliciesTest {
     @Test fun appControlActionsHaveExpectedConfirmationRequirements() {
         assertTrue(BrowserAgentActionType.CLOSE_TAB.requiresConfirmationInNormalMode)
         assertTrue(BrowserAgentActionType.SET_BROWSER_SETTING.requiresConfirmationInNormalMode)
+        assertTrue(BrowserAgentActionType.SET_DESKTOP_MODE.requiresConfirmationInNormalMode)
+        assertFalse(BrowserAgentActionType.STOP_LOADING.requiresConfirmationInNormalMode)
+        assertFalse(BrowserAgentActionType.SCROLL_TO_TOP.requiresConfirmationInNormalMode)
+        assertFalse(BrowserAgentActionType.SCROLL_TO_BOTTOM.requiresConfirmationInNormalMode)
         assertFalse(BrowserAgentActionType.OPEN_TAB.requiresConfirmationInNormalMode)
         assertFalse(BrowserAgentActionType.SELECT_TAB.requiresConfirmationInNormalMode)
         assertFalse(BrowserAgentActionType.ADD_BOOKMARK.requiresConfirmationInNormalMode)

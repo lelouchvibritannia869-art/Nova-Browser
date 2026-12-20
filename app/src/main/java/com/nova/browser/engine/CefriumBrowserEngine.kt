@@ -55,6 +55,8 @@ private object CefriumProxyFailureRegistry {
 }
 
 @Suppress("DEPRECATION")
+private const val MAX_AI_PAGE_OBSERVATION_CHARS = 12_000
+
 class CefriumBrowserEngine(
     activity: Activity,
     val networkRoute: BrowserNetworkRoute = BrowserNetworkRoute.DIRECT
@@ -70,6 +72,7 @@ class CefriumBrowserEngine(
     private val firewallRuleRepository = FirewallRuleRepository(browserContext)
     override val view: View get() = browser.surfaceContainer
     override val type: EngineType = EngineType.CEFRIUM
+    override val supportsDesktopMode: Boolean get() = true
     override val documentGeneration: Long get() = documentGenerationCounter.get()
     override var onPageStarted: ((String) -> Unit)? = null
     override var onPageFinished: ((String) -> Unit)? = null
@@ -596,6 +599,19 @@ class CefriumBrowserEngine(
                     .filter(el => visible(el) && textEntry(el) && !sensitive(el) && !el.disabled && !el.readOnly)
                     .map(el => { const label = labelOf(el); return label ? label + ' (' + (el.type || (el.isContentEditable ? 'editable' : el.tagName.toLowerCase())) + ')' : null; })
                     .filter(Boolean).slice(0, 40) : [];
+                const links = includeFieldHints ? Array.from(document.querySelectorAll('a[href]'))
+                    .filter(el => visible(el))
+                    .map(el => {
+                        try {
+                            const url = new URL(el.href, location.href);
+                            if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+                            const sensitiveQuery = /^(token|access_token|refresh_token|auth|authorization|api_key|apikey|key|secret|password|signature|sig|session|code|awsaccesskeyid|googleaccessid|policy|key-pair-id)$/i;
+                            const keys = Array.from(url.searchParams.keys());
+                            if (keys.some(key => sensitiveQuery.test(key) || /^(x-amz-|x-goog-)/i.test(key))) return null;
+                            const label = (el.innerText || el.getAttribute('aria-label') || 'Link').trim().slice(0, 100);
+                            return label + ' — ' + url.href.slice(0, 500);
+                        } catch (_) { return null; }
+                    }).filter(Boolean).slice(0, 20) : [];
                 const visibleText = [];
                 const walk = (node, editable = false) => {
                     if (node.nodeType === Node.TEXT_NODE) { if (!editable && node.nodeValue) visibleText.push(node.nodeValue); return; }
@@ -612,7 +628,8 @@ class CefriumBrowserEngine(
                 if (document.body) walk(document.body);
                 const body = visibleText.join('').replace(/[\t\r ]+/g,' ').replace(/\n{3,}/g,'\n\n').trim();
                 const fieldText = fields.length ? '\n\nVisible editable fields:\n' + fields.join('\n') : '';
-                return {title: (document.title || '').slice(0, 300), text: body.slice(0, 7600) + fieldText.slice(0, 3800)};
+                const linkText = links.length ? '\n\nVisible HTTP(S) links:\n' + links.join('\n') : '';
+                return {title: (document.title || '').slice(0, 300), text: body.slice(0, 7000) + fieldText.slice(0, 3000) + linkText.slice(0, 4000)};
             })())
         """.trimIndent()
         runCatching {
@@ -625,7 +642,7 @@ class CefriumBrowserEngine(
                 }
                 val title = payload?.optString("title").orEmpty()
                 val text = payload?.optString("text").orEmpty()
-                callback(listOf(title, text).filter { it.isNotBlank() }.joinToString("\n\n").take(16_000).ifBlank { null })
+                callback(listOf(title, text).filter { it.isNotBlank() }.joinToString("\n\n").take(MAX_AI_PAGE_OBSERVATION_CHARS).ifBlank { null })
             })
         }.onFailure { callback(null) }
     }

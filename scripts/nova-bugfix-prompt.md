@@ -27,7 +27,7 @@ an issue fixed merely because code was changed.
 - Do NOT implement fake toggles or placeholder success behavior.
 - Do NOT weaken HTTPS, certificate validation, privacy protections, or network
   isolation to make tests pass.
-- Keep APK size (250 MiB release budget) and 4 GB Android memory constraints in
+- Keep APK size (250 MB release budget) and 4 GB Android memory constraints in
   mind.
 
 ## Special priority: Guest Tor disconnect bug (IsolatedGeckoActivity.kt)

@@ -91,8 +91,24 @@ internal object BrowserPageActionScripts {
                 }
                 if (a.type === 'SCROLL') {
                   const amount = Math.max(100,Math.min(1200,Number(a.pixels)||500));
-                  window.scrollBy({top:a.direction === 'up' ? -amount : amount,behavior:'auto'});
-                  return result(true,'Scrolled the current page.');
+                  if (a.direction === 'top') window.scrollTo({top:0,behavior:'auto'});
+                  else if (a.direction === 'bottom') window.scrollTo({top:Math.max(document.documentElement.scrollHeight,document.body?.scrollHeight||0),behavior:'auto'});
+                  else window.scrollBy({top:a.direction === 'up' ? -amount : amount,behavior:'auto'});
+                  return result(true,a.direction === 'top' ? 'Moved to the top of the page.' : a.direction === 'bottom' ? 'Moved to the bottom of the page.' : 'Scrolled the current page.');
+                }
+                if (a.type === 'SCROLL_TO_ELEMENT') {
+                  let matches = [];
+                  if (a.selector) {
+                    try { matches = Array.from(document.querySelectorAll(a.selector)); } catch (_) { return result(false,'Invalid selector.'); }
+                  } else {
+                    const wanted = String(a.targetText||'').trim().toLowerCase();
+                    matches = Array.from(document.querySelectorAll('a,button,[role=button],h1,h2,h3,h4,label,[aria-label]'))
+                      .filter(el => (el.innerText||el.getAttribute('aria-label')||'').trim().toLowerCase() === wanted);
+                  }
+                  const candidates = unique(matches.filter(visible));
+                  if (candidates.length !== 1) return result(false,candidates.length ? 'The target matches multiple visible elements.' : 'The target is not visible.');
+                  candidates[0].scrollIntoView({block:'center',inline:'nearest',behavior:'auto'});
+                  return result(true,'Moved the viewport to the selected page element.');
                 }
                 if (a.type === 'SUBMIT_FORM') {
                   let forms; try { forms = Array.from(document.querySelectorAll(a.selector)); } catch (_) { return result(false,'Invalid form selector.'); }

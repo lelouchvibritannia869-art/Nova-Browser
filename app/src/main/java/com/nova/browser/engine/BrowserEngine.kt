@@ -45,6 +45,10 @@ interface BrowserEngine {
     fun goBack()
     fun goForward() {}
     fun reload()
+    /** Stops the active document load when the engine exposes a native cancellation API. */
+    fun stopLoading(): Boolean = false
+    val supportsStopLoading: Boolean get() = false
+    val supportsDesktopMode: Boolean get() = false
     /** Searches the active document. A null query with [isNewSearch] false repeats the previous query where supported. */
     fun findInPage(query: String?, forward: Boolean, isNewSearch: Boolean, callback: (FindInPageResult?) -> Unit) {
         callback(null)

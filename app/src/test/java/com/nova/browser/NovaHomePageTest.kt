@@ -39,7 +39,7 @@ class NovaHomePageTest {
         assertTrue(page.contains("position:absolute"))
         assertTrue(page.contains("latest news"))
         assertTrue(page.contains("input.addEventListener"))
-        assertTrue(!page.contains("<button type="))
+        assertTrue(!page.contains("type=\"submit\""))
     }
 
     @Test fun searchBarOffersVoiceSearchAndGoogleLensActions() {
@@ -66,4 +66,46 @@ class NovaHomePageTest {
         assertTrue(light.contains("--bg:#F5F4F8"))
         assertTrue(dark.contains("action=\"https://www.perplexity.ai/search\""))
     }
+    @Test fun offline2048UsesNativeValidatedNetworkStateAndConnectionEvents() {
+        val offlinePage = String(Base64.getDecoder().decode(
+            NovaHomePage.dataUri(SearchProvider.PERPLEXITY, offlineAtLoad = true).substringAfter(',')
+        ), Charsets.UTF_8)
+        assertTrue(offlinePage.contains("nativeOffline=true"))
+        assertTrue(offlinePage.contains("event.type==='online'"))
+    }
+
+    @Test fun offline2048OnlyAppearsWhenTheBrowserIsOffline() {
+        val page = html(SearchProvider.PERPLEXITY)
+        assertTrue(page.contains("id=\"offline-game\""))
+        assertTrue(page.contains("navigator.onLine===false"))
+        assertTrue(page.contains("window.addEventListener('offline',updateConnectionUi)"))
+        assertTrue(page.contains("window.addEventListener('online',updateConnectionUi)"))
+        assertTrue(page.contains("body.offline .offline-game{display:block}"))
+        assertTrue(page.contains("body.offline #online-home-content{display:none}"))
+        assertTrue(page.contains("Play till you wait for the website to load"))
+    }
+
+    @Test fun offline2048UsesUniformNovaPurpleAndSwipeInput() {
+        val page = html(SearchProvider.PERPLEXITY)
+        assertTrue(page.contains("background:#A77BE0"))
+        assertTrue(page.contains("touch-action:none"))
+        assertTrue(page.contains("pointerdown"))
+        assertTrue(page.contains("pointerup"))
+        assertTrue(page.contains("id=\"game-board\""))
+        assertTrue(page.contains("id=\"new-game\""))
+        assertTrue(page.contains("Nova2048Engine.create()"))
+        assertTrue(page.contains("nova2048best:"))
+        assertTrue(!page.contains("localStorage.getItem('nova-2048-best')"))
+    }
+
+    @Test fun gameOverAnimationKeepsBoardFixedAndMovesNewGameBelowMessage() {
+        val page = html(SearchProvider.PERPLEXITY)
+        assertTrue(page.contains("Game Over!"))
+        assertTrue(page.contains("game-actions.ended .game-over"))
+        assertTrue(page.contains("game-actions.ended .new-game{transform:translateY(57px)}")
+        assertTrue(page.contains(".game-actions.ended{height:104px}")))
+        assertTrue(page.contains("aspect-ratio:1"))
+        assertTrue(page.contains("translateY(57px)"))
+    }
+
 }
