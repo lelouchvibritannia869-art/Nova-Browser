@@ -1,5 +1,6 @@
 package com.nova.browser.ai
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -52,6 +53,41 @@ class AiProviderClientTest {
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
             AiProviderClient.buildPayload(AiProvider.CHATGPT, "test-model", "system", messages, 8_193)
         }
+    }
+
+    @Test
+    fun twentyActionResearchResponseParsesWithExpandedPlanningRequestBudget() {
+        val messages = listOf(AiMessage("user", "Compare four requested sources"))
+        val request = AiProviderClient.buildPayload(
+            AiProvider.CHATGPT, "test-model", "system", messages,
+            AiProviderClient.MAX_OUTPUT_TOKENS
+        )
+        assertEquals(8_192, request.getInt("max_tokens"))
+
+        val steps = JSONArray()
+        for (source in 1..4) {
+            steps.put(JSONObject().put("action", "NAVIGATE")
+                .put("description", "Open requested research source $source and load its report page")
+                .put("arguments", JSONObject().put("url", "https://research.example.com/reports/2026/source-$source?view=full")))
+            steps.put(JSONObject().put("action", "EXTRACT_PAGE_TEXT")
+                .put("description", "Capture the visible report text from source $source")
+                .put("arguments", JSONObject()))
+            steps.put(JSONObject().put("action", "SCROLL")
+                .put("description", "Scroll through source $source to inspect the next section")
+                .put("arguments", JSONObject().put("direction", "down").put("pixels", 850)))
+            steps.put(JSONObject().put("action", "EXTRACT_PAGE_TEXT")
+                .put("description", "Capture the remaining visible section from source $source")
+                .put("arguments", JSONObject()))
+            steps.put(JSONObject().put("action", "SCROLL")
+                .put("description", "Return to the top of source $source before continuing")
+                .put("arguments", JSONObject().put("direction", "up").put("pixels", 650)))
+        }
+        val response = JSONObject().put("summary", "Compare four requested research sources")
+            .put("steps", steps).toString()
+        val plan = BrowserAgentPlanParser.parse(response)
+        assertEquals(20, plan.steps.size)
+        assertEquals(BrowserAgentActionType.NAVIGATE, plan.steps.first().type)
+        assertEquals(BrowserAgentActionType.SCROLL, plan.steps.last().type)
     }
 
 }
