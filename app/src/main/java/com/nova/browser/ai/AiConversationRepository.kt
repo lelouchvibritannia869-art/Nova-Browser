@@ -12,7 +12,8 @@ data class AiMessage(val role: String, val content: String, val createdAt: Long 
 class AiConversationRepository(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("nova_ai_conversations", Context.MODE_PRIVATE)
     private val ephemeral = ConcurrentHashMap<String, MutableList<AiMessage>>()
-    private val liveAttachments = ConcurrentHashMap<String, List<AiAttachment>>()
+    // Attachments remain in memory for this live chat session and are keyed to their user message.
+    private val liveAttachments = ConcurrentHashMap<String, MutableMap<Long, List<AiAttachment>>>()
 
     fun messages(tabId: String, persistent: Boolean): List<AiMessage> = synchronized(lock(tabId)) {
         val stored = if (!persistent) ephemeral[tabId]?.toList().orEmpty() else {
@@ -22,20 +23,25 @@ class AiConversationRepository(context: Context) {
             }.filter { it.role == "user" || it.role == "assistant" }.takeLast(MAX_MESSAGES)
         }
         val attachments = liveAttachments[tabId].orEmpty()
-        val lastUser = stored.indexOfLast { it.role == "user" }
-        if (attachments.isEmpty() || lastUser < 0) stored else stored.mapIndexed { index, message ->
-            if (index == lastUser) message.copy(attachments = attachments) else message
+        if (attachments.isEmpty()) stored else stored.map { message ->
+            attachments[message.createdAt]?.let { message.copy(attachments = it) } ?: message
         }
     }
 
     fun append(tabId: String, message: AiMessage, persistent: Boolean) = synchronized(lock(tabId)) {
-        if (message.attachments.isNotEmpty()) liveAttachments[tabId] = message.attachments.take(8)
+        if (message.attachments.isNotEmpty()) {
+            liveAttachments.computeIfAbsent(tabId) { ConcurrentHashMap() }[message.createdAt] = message.attachments.take(8)
+        }
         if (!persistent) {
             val items = ephemeral.getOrPut(tabId) { mutableListOf() }
             items += message
             while (items.size > MAX_MESSAGES) items.removeAt(0)
+            val retained = items.map { it.createdAt }.toSet()
+            liveAttachments[tabId]?.keys?.retainAll(retained)
         } else {
             val items = messages(tabId, true).toMutableList().apply { add(message) }.takeLast(MAX_MESSAGES)
+            val retained = items.map { it.createdAt }.toSet()
+            liveAttachments[tabId]?.keys?.retainAll(retained)
             val array = JSONArray()
             items.forEach { array.put(JSONObject().put("role", it.role).put("content", it.content).put("createdAt", it.createdAt)) }
             prefs.edit().putString(key(tabId), array.toString()).apply()
