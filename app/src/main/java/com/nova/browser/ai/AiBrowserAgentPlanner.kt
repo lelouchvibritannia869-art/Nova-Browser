@@ -12,18 +12,10 @@ class AiBrowserAgentPlanner(context: Context, private val providerProxy: () -> P
     override fun plan(userInstruction: String, context: BrowserAgentContext): BrowserAgentPlan =
         plan(userInstruction, context, null, AiRequestCancellation())
 
-    override fun plan(
-        userInstruction: String,
-        context: BrowserAgentContext,
-        untrustedPageContext: String?
-    ): BrowserAgentPlan = plan(userInstruction, context, untrustedPageContext, AiRequestCancellation())
+    override fun plan(userInstruction: String, context: BrowserAgentContext, untrustedPageContext: String?): BrowserAgentPlan =
+        plan(userInstruction, context, untrustedPageContext, AiRequestCancellation())
 
-    override fun plan(
-        userInstruction: String,
-        context: BrowserAgentContext,
-        untrustedPageContext: String?,
-        cancellation: AiRequestCancellation
-    ): BrowserAgentPlan {
+    override fun plan(userInstruction: String, context: BrowserAgentContext, untrustedPageContext: String?, cancellation: AiRequestCancellation): BrowserAgentPlan {
         cancellation.throwIfCancelled()
         val instruction = userInstruction.trim()
         require(instruction.isNotEmpty() && instruction.length <= MAX_INSTRUCTION_LENGTH) {
@@ -36,28 +28,21 @@ class AiBrowserAgentPlanner(context: Context, private val providerProxy: () -> P
         val proxyCandidate = if (context.mode == TabMode.GUEST) runCatching(providerProxy).getOrNull() else null
         val torProxy = proxyCandidate?.takeIf { AiProviderRequestPolicy.isLocalTorSocksProxy(it) }
         require(AiProviderRequestPolicy.canSend(context.mode, context.isActiveTab, context.isSameEngine, torProxy != null)) {
-            if (context.mode == TabMode.GUEST) {
-                "Guest AI is unavailable because its verified Tor provider route is not ready. No direct connection was attempted."
-            } else {
-                "AI planning requires the active tab and its original browser engine."
-            }
+            if (context.mode == TabMode.GUEST) "Guest AI is unavailable because its verified Tor provider route is not ready. No direct connection was attempted."
+            else "AI planning requires the active tab and its original browser engine."
         }
-
         cancellation.throwIfCancelled()
-        val apiKey = credentials.getKey(provider)
-            ?: throw IllegalStateException("Add an API key for the selected AI provider first.")
+        val apiKey = credentials.getKey(provider) ?: throw IllegalStateException("Add an API key for the selected AI provider first.")
         try {
             val actionNames = listOf(
-                BrowserAgentActionType.NAVIGATE, BrowserAgentActionType.GO_BACK,
-                BrowserAgentActionType.GO_FORWARD, BrowserAgentActionType.RELOAD,
-                BrowserAgentActionType.SEARCH_WEB, BrowserAgentActionType.EXTRACT_PAGE_TEXT,
-                BrowserAgentActionType.CLICK, BrowserAgentActionType.TYPE_TEXT,
-                BrowserAgentActionType.SCROLL, BrowserAgentActionType.SUBMIT_FORM, BrowserAgentActionType.DOWNLOAD_FILE
+                BrowserAgentActionType.NAVIGATE, BrowserAgentActionType.GO_BACK, BrowserAgentActionType.GO_FORWARD,
+                BrowserAgentActionType.RELOAD, BrowserAgentActionType.SEARCH_WEB, BrowserAgentActionType.EXTRACT_PAGE_TEXT,
+                BrowserAgentActionType.CLICK, BrowserAgentActionType.TYPE_TEXT, BrowserAgentActionType.SCROLL,
+                BrowserAgentActionType.SUBMIT_FORM, BrowserAgentActionType.DOWNLOAD_FILE
             ).let { base ->
                 if (context.mode == TabMode.NORMAL) base + listOf(
-                    BrowserAgentActionType.OPEN_TAB, BrowserAgentActionType.CLOSE_TAB,
-                    BrowserAgentActionType.SELECT_TAB, BrowserAgentActionType.SET_BROWSER_SETTING,
-                    BrowserAgentActionType.ADD_BOOKMARK
+                    BrowserAgentActionType.OPEN_TAB, BrowserAgentActionType.CLOSE_TAB, BrowserAgentActionType.SELECT_TAB,
+                    BrowserAgentActionType.SET_BROWSER_SETTING, BrowserAgentActionType.ADD_BOOKMARK
                 ) else base
             }.joinToString(", ") { it.name }
             val prompt = """
@@ -72,7 +57,7 @@ class AiBrowserAgentPlanner(context: Context, private val providerProxy: () -> P
                 {"summary":"short task summary","clarification":"","steps":[{"action":"NAVIGATE","description":"Open the requested website","arguments":{"url":"https://example.com"}}]}
                 If essential information is missing, return a non-empty clarification and an empty steps array.
                 Allowed action names: $actionNames
-                Maximum actions: 12.
+                Maximum actions: $MAX_PLAN_STEPS.
                 Argument schema:
                 - NAVIGATE: url (absolute HTTP or HTTPS URL only)
                 - SEARCH_WEB: query
@@ -91,7 +76,7 @@ class AiBrowserAgentPlanner(context: Context, private val providerProxy: () -> P
                 Arguments must be simple strings, numbers or booleans. Never include passwords, OTPs, payment details,
                 credentials or API keys. Do not generate JavaScript, shell commands or arbitrary code.
                 For research across websites, use a bounded sequence of NAVIGATE then EXTRACT_PAGE_TEXT for each
-                user-requested source (maximum four sources within the 12-action limit). Do not invent extra sites.
+                user-requested source (maximum four sources within the $MAX_PLAN_STEPS-action limit). Do not invent extra sites.
                 For comparisons, collect source text before concluding; the final answer is synthesized separately.
                 For form assistance, type only values explicitly supplied by the user. Never infer personal details.
                 Never submit a form unless the user explicitly requested submission; submission always needs fresh approval.
@@ -103,19 +88,16 @@ class AiBrowserAgentPlanner(context: Context, private val providerProxy: () -> P
                 $instruction
             """.trimIndent()
             val response = AiProviderClient.complete(
-                provider = provider,
-                model = settings.model(provider),
-                apiKey = apiKey,
+                provider = provider, model = settings.model(provider), apiKey = apiKey,
                 history = listOf(AiMessage("user", prompt)),
                 pageContext = untrustedPageContext?.let { page -> BrowserAgentSensitiveDataPolicy.redactPageText(page) },
-                cancellation = cancellation,
-                proxy = torProxy
+                cancellation = cancellation, proxy = torProxy
             )
             cancellation.throwIfCancelled()
             val plan = BrowserAgentPlanParser.parse(response)
             if (context.mode != TabMode.NORMAL && plan.steps.any { it.type in setOf(
-                    BrowserAgentActionType.OPEN_TAB, BrowserAgentActionType.CLOSE_TAB,
-                    BrowserAgentActionType.SELECT_TAB, BrowserAgentActionType.SET_BROWSER_SETTING, BrowserAgentActionType.ADD_BOOKMARK
+                    BrowserAgentActionType.OPEN_TAB, BrowserAgentActionType.CLOSE_TAB, BrowserAgentActionType.SELECT_TAB,
+                    BrowserAgentActionType.SET_BROWSER_SETTING, BrowserAgentActionType.ADD_BOOKMARK
                 ) }) throw IllegalArgumentException("Tab, settings and bookmark actions are available only in Normal mode.")
             if (plan.steps.any { it.type == BrowserAgentActionType.SELECT_TAB || it.type == BrowserAgentActionType.DOWNLOAD_FILE } &&
                 plan.steps.last().type !in setOf(BrowserAgentActionType.SELECT_TAB, BrowserAgentActionType.DOWNLOAD_FILE)) {
@@ -130,6 +112,7 @@ class AiBrowserAgentPlanner(context: Context, private val providerProxy: () -> P
     private companion object {
         const val MAX_INSTRUCTION_LENGTH = 4_000
         const val MAX_PAGE_CONTEXT_LENGTH = 12_000
+        const val MAX_PLAN_STEPS = 20
     }
 }
 
@@ -137,9 +120,7 @@ fun interface BrowserAgentPlanner {
     fun plan(userInstruction: String, context: BrowserAgentContext): BrowserAgentPlan
     fun plan(userInstruction: String, context: BrowserAgentContext, untrustedPageContext: String?): BrowserAgentPlan =
         plan(userInstruction, context)
-    fun plan(
-        userInstruction: String, context: BrowserAgentContext, untrustedPageContext: String?, cancellation: AiRequestCancellation
-    ): BrowserAgentPlan {
+    fun plan(userInstruction: String, context: BrowserAgentContext, untrustedPageContext: String?, cancellation: AiRequestCancellation): BrowserAgentPlan {
         cancellation.throwIfCancelled()
         val plan = plan(userInstruction, context, untrustedPageContext)
         cancellation.throwIfCancelled()

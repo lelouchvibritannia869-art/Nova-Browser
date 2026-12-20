@@ -42,6 +42,12 @@ class BrowserAgentPlanParserTest {
             BrowserAgentPlanParser.parse("""{"summary":"Too many","steps":[$steps]}""")
         }
     }
+    @Test fun acceptsTwentyActionPlans() {
+        val steps = (1..BrowserAgentPlanParser.MAX_STEPS).joinToString(",") {
+            """{"action":"SCROLL","description":"Scroll","arguments":{}}"""
+        }
+        assertEquals(20, BrowserAgentPlanParser.parse("""{"summary":"Long task","steps":[$steps]}""").steps.size)
+    }
     @Test fun rejectsNestedArgumentValues() {
         assertThrows(IllegalArgumentException::class.java) {
             BrowserAgentPlanParser.parse(
@@ -69,7 +75,6 @@ class BrowserAgentPlanParserTest {
         )
         assertEquals(emptyMap<String, String>(), plan.steps.single().arguments)
     }
-
     @Test fun tabSelectionAndDownloadsMustBeTerminalActions() {
         val invalid = """{"summary":"Switch then continue","steps":[{"action":"SELECT_TAB","description":"Select tab","arguments":{"url":"https://example.com"}},{"action":"RELOAD","description":"Reload","arguments":{}}]}"""
         assertThrows(IllegalArgumentException::class.java) { BrowserAgentPlanParser.parse(invalid) }
