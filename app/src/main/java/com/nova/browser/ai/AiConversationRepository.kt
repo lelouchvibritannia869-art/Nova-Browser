@@ -37,12 +37,13 @@ class AiConversationRepository(context: Context) {
         }
         if (!persistent) {
             val items = ephemeral.getOrPut(tabId) { mutableListOf() }
-            items += message
+            // Attachment bytes live only in the separately budgeted map, never in message history.
+            items += message.copy(attachments = emptyList())
             while (items.size > MAX_MESSAGES) items.removeAt(0)
             val retained = items.map { it.createdAt }.toSet()
             liveAttachments[tabId]?.keys?.retainAll(retained)
         } else {
-            val items = messages(tabId, true).toMutableList().apply { add(message) }.takeLast(MAX_MESSAGES)
+            val items = messages(tabId, true).toMutableList().apply { add(message.copy(attachments = emptyList())) }.takeLast(MAX_MESSAGES)
             val retained = items.map { it.createdAt }.toSet()
             liveAttachments[tabId]?.keys?.retainAll(retained)
             val array = JSONArray()
