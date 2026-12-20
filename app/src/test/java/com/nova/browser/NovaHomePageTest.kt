@@ -102,8 +102,8 @@ class NovaHomePageTest {
         val page = html(SearchProvider.PERPLEXITY)
         assertTrue(page.contains("Game Over!"))
         assertTrue(page.contains("game-actions.ended .game-over"))
-        assertTrue(page.contains("game-actions.ended .new-game{transform:translateY(57px)}")
-        assertTrue(page.contains(".game-actions.ended{height:104px}")))
+        assertTrue(page.contains("game-actions.ended .new-game{transform:translateY(57px)}"))
+        assertTrue(page.contains(".game-actions.ended{height:104px}"))
         assertTrue(page.contains("aspect-ratio:1"))
         assertTrue(page.contains("translateY(57px)"))
     }
