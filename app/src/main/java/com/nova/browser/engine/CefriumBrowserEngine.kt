@@ -478,7 +478,11 @@ class CefriumBrowserEngine(
     private fun pageGenerationForRequest(request: CefriumBrowser.ResourceRequest, requestUrl: String): Long {
         if (!request.isMainFrame) return documentGenerationCounter.get()
         val pending = pendingNavigationTracker.generationFor(requestUrl)
-        if (pending == documentGenerationCounter.get()) return pending
+        if (pending != null) return pending
+        if (pageResourceAccounting.hasSeenDocumentUrl(requestUrl)) {
+            pageResourceAccounting.markPageUrlAmbiguous(requestUrl)
+            return documentGenerationCounter.get()
+        }
         return reserveNavigation(requestUrl)
     }
 
