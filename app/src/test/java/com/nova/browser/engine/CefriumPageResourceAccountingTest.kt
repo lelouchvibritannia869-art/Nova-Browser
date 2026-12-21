@@ -205,6 +205,51 @@ class CefriumPageResourceAccountingTest {
         assertEquals(0L, accounting.currentPageBytes.get())
     }
 
+    @Test fun redirectedSourceUrlCannotBeReusedByNextPage() {
+        val accounting = CefriumPageResourceAccounting()
+        val firstPage = "https://first.example/page"
+        val nextPage = "https://next.example/page"
+        val sourceUrl = "https://cdn.example/source.js"
+        accounting.beginNavigation(firstPage, 1L)
+        assertTrue(accounting.registerResource(sourceUrl, firstPage, 1L))
+
+        accounting.redirectResource(sourceUrl, "https://cdn.example/final.js")
+        accounting.beginNavigation(nextPage, 2L)
+
+        assertFalse(accounting.registerResource(sourceUrl, nextPage, 2L))
+        assertFalse(accounting.completeResource(sourceUrl, 4096L))
+        assertEquals(0L, accounting.currentPageBytes.get())
+    }
+
+    @Test fun ambiguousPageHistoryOverflowDisablesAccounting() {
+        val accounting = CefriumPageResourceAccounting()
+        repeat(513) { index ->
+            accounting.markPageUrlAmbiguous("https://ambiguous.example/$index")
+        }
+        val pageUrl = "https://example.com/page"
+
+        accounting.beginNavigation(pageUrl, 1L)
+
+        assertFalse(accounting.registerResource("https://cdn.example/resource.js", pageUrl, 1L))
+        assertFalse(accounting.recordBlockedRequest(pageUrl, 1L))
+        assertFalse(accounting.completeResource("https://cdn.example/resource.js", 1024L))
+    }
+
+    @Test fun ambiguousResourceHistoryOverflowDisablesAccounting() {
+        val accounting = CefriumPageResourceAccounting()
+        val pageUrl = "https://example.com/page"
+        accounting.beginNavigation(pageUrl, 1L)
+        repeat(4_097) { index ->
+            val resourceUrl = "https://cdn.example/resource/$index.js"
+            assertTrue(accounting.registerResource(resourceUrl, pageUrl, 1L))
+            assertFalse(accounting.registerResource(resourceUrl, pageUrl, 1L))
+        }
+
+        assertFalse(accounting.registerResource("https://cdn.example/after.js", pageUrl, 1L))
+        assertFalse(accounting.recordBlockedRequest(pageUrl, 1L))
+        assertFalse(accounting.completeResource("https://cdn.example/after.js", 1024L))
+    }
+
     @Test fun blockedRequestsFromPreviousDocumentCannotIncrementCurrentPage() {
         val accounting = CefriumPageResourceAccounting()
         accounting.beginNavigation("https://first.example", 1L)
