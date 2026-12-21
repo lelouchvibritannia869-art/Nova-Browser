@@ -33,13 +33,13 @@ class GuestTorIsolationStateTest {
     fun onlyVerifiedRecoveryResetsTheFailClosedState() {
         val state = GuestTorIsolationState()
 
-        assertFalse(state.resetAfterVerifiedRecovery())
+        assertFalse(state.resetAfterVerifiedRecovery(VerifiedGuestTorExit(9050)))
         assertTrue(state.beginLoss(closing = false))
-        assertTrue(state.resetAfterVerifiedRecovery())
+        assertTrue(state.resetAfterVerifiedRecovery(VerifiedGuestTorExit(9050)))
         assertFalse(state.torLost)
         assertFalse(state.torLossHandled)
         assertFalse(state.guestNavigationSuspended)
-        assertFalse(state.resetAfterVerifiedRecovery())
+        assertFalse(state.resetAfterVerifiedRecovery(VerifiedGuestTorExit(9050)))
     }
 
     @Test

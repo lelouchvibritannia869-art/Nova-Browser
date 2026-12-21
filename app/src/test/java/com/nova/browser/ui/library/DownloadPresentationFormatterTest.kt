@@ -1,33 +1,32 @@
 package com.nova.browser.ui.library
 
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import java.util.Locale
 
 class DownloadPresentationFormatterTest {
     @Test
-    fun formatsSmallValuesAsBytes() {
-        assertEquals("0 B", DownloadPresentationFormatter.formatBytes(0))
-        assertEquals("512 B", DownloadPresentationFormatter.formatBytes(512))
+    fun usesMegabytesForEverySizeBelowOneGigabyteWithoutHidingSmallFiles() {
+        assertEquals("0 MB", DownloadPresentationFormatter.formatBytes(0L, Locale.US))
+        assertEquals("0.000000954 MB", DownloadPresentationFormatter.formatBytes(1L, Locale.US))
+        assertEquals("0.000976563 MB", DownloadPresentationFormatter.formatBytes(1024L, Locale.US))
+        assertEquals("1 MB", DownloadPresentationFormatter.formatBytes(1024L * 1024L, Locale.US))
+        assertEquals("1023.999999046 MB", DownloadPresentationFormatter.formatBytes((1L shl 30) - 1L, Locale.US))
     }
 
     @Test
-    fun formatsKilobytes() = withUsLocale {
-        assertEquals("1.0 KB", DownloadPresentationFormatter.formatBytes(1024))
+    fun switchesToGigabytesAtOneGigabyte() {
+        assertEquals("1 GB", DownloadPresentationFormatter.formatBytes(1L shl 30, Locale.US))
+        assertEquals("1.5 GB", DownloadPresentationFormatter.formatBytes(3L shl 29, Locale.US))
     }
 
     @Test
-    fun formatsMegabytes() = withUsLocale {
-        assertEquals("1.0 MB", DownloadPresentationFormatter.formatBytes(1024L * 1024L))
+    fun usesTheSuppliedLocaleForDecimalSeparators() {
+        assertEquals("1,5 MB", DownloadPresentationFormatter.formatBytes(3L shl 19, Locale.GERMANY))
     }
 
-    private fun withUsLocale(assertions: () -> Unit) {
-        val previousLocale = Locale.getDefault()
-        try {
-            Locale.setDefault(Locale.US)
-            assertions()
-        } finally {
-            Locale.setDefault(previousLocale)
-        }
+    @Test
+    fun negativeByteCountsAreSafelyClamped() {
+        assertEquals("0 MB", DownloadPresentationFormatter.formatBytes(-1L, Locale.US))
     }
 }

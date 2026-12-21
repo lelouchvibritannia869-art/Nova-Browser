@@ -14,6 +14,7 @@ internal object BrowserEngineBudgetController {
 
     fun evictionCandidate(engineIds: Collection<String>, tabManager: BrowserTabManager, pinnedIds: Set<String>): String? =
         engineIds.asSequence()
-            .filter { id -> id !in pinnedIds && BrowserEngineEvictionPolicy.canEvict(tabManager.find(id)?.mode, isActive = false) }
+            .filter { id -> id != tabManager.activeTabId && id !in pinnedIds &&
+                BrowserEngineEvictionPolicy.canEvict(tabManager.find(id)?.mode, isActive = false) }
             .minByOrNull { id -> tabManager.find(id)?.lastAccessedAt ?: Long.MIN_VALUE }
 }

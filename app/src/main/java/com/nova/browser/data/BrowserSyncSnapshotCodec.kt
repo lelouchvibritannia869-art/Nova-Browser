@@ -10,9 +10,6 @@ import org.json.JSONObject
 import java.net.URI
 import java.util.UUID
 
-/** Shared lock for browser-state reads, sync apply, and user edits across repository instances. */
-internal val BROWSER_STATE_LOCK = Any()
-
 internal object BrowserSyncLocalSettingsPolicy {
     /** Privacy and network-routing preferences stay on this device and never conflict through cloud sync. */
     fun preserveDevicePrivacy(local: BrowserSettings, synced: BrowserSettings): BrowserSettings = synced.copy(

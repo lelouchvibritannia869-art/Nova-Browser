@@ -22,6 +22,7 @@ import com.nova.browser.ui.CurrentValueProvider
 import com.nova.browser.ui.CurrentTabSwitcherState
 import com.nova.browser.engine.TabMode
 import com.nova.browser.data.BrowserSettingsRepository
+import com.nova.browser.ui.theme.BrowserUiPalette
 
 /** Owns the tab-switcher presentation; navigation and tab lifecycle remain in MainActivity. */
 internal class BrowserTabSwitcherUi(
@@ -42,13 +43,14 @@ internal class BrowserTabSwitcherUi(
     )
 
     fun show() {
-        val light = settings.read().homePageTheme.name == "LIGHT"
-        val page = if (light) Color.rgb(245, 244, 248) else Color.rgb(23, 21, 29)
-        val surface = if (light) Color.WHITE else Color.rgb(36, 33, 44)
-        val foreground = if (light) Color.rgb(64, 56, 74) else Color.rgb(231, 225, 239)
-        val muted = if (light) Color.rgb(130, 123, 137) else Color.rgb(184, 177, 194)
-        val accent = Color.rgb(155, 134, 200)
-        val border = if (light) Color.rgb(234, 230, 239) else Color.rgb(56, 51, 66)
+        val palette = BrowserUiPalette.from(settings.read().homePageTheme)
+        val light = palette.isLight
+        val page = palette.page
+        val surface = palette.surface
+        val foreground = palette.foreground
+        val muted = palette.muted
+        val accent = palette.accent
+        val border = palette.border
         val dialog = android.app.Dialog(context)
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
