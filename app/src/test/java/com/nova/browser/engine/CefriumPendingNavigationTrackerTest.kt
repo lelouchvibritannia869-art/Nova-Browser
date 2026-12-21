@@ -19,8 +19,30 @@ class CefriumPendingNavigationTrackerTest {
         tracker.reserve("https://first.example", 1L)
         tracker.reserve("https://second.example", 2L)
 
-        assertEquals(1L, tracker.generationFor("https://first.example"))
-        assertEquals(2L, tracker.generationFor("https://second.example"))
+        assertEquals(
+            PendingNavigationRequestResolution.Matched(1L),
+            tracker.resolveRequest("https://first.example", hasSeenDocumentUrl = false)
+        )
+        assertEquals(
+            PendingNavigationRequestResolution.Matched(2L),
+            tracker.resolveRequest("https://second.example", hasSeenDocumentUrl = false)
+        )
+    }
+
+    @Test fun previouslySeenRequestWithoutPendingNavigationFailsClosed() {
+        val tracker = CefriumPendingNavigationTracker()
+        assertEquals(
+            PendingNavigationRequestResolution.PreviouslySeen,
+            tracker.resolveRequest("https://seen.example", hasSeenDocumentUrl = true)
+        )
+    }
+
+    @Test fun newRequestWithoutPendingNavigationCanBeReserved() {
+        val tracker = CefriumPendingNavigationTracker()
+        assertEquals(
+            PendingNavigationRequestResolution.New,
+            tracker.resolveRequest("https://new.example", hasSeenDocumentUrl = false)
+        )
     }
 
     @Test fun redirectMovesPendingGenerationToFinalUrl() {
