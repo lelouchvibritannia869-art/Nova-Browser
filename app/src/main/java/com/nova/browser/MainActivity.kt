@@ -54,6 +54,7 @@ import com.nova.browser.data.BookmarkRepository
 import com.nova.browser.data.BrowserSettingsRepository
 import com.nova.browser.data.BrowserSyncScheduler
 import com.nova.browser.data.BrowserSyncSnapshotCodec
+import com.nova.browser.data.BrowserDataRepositories
 import com.nova.browser.data.DownloadRepository
 import com.nova.browser.data.NavigationHistoryPolicy
 import com.nova.browser.data.NavigationHistoryRepository
@@ -199,18 +200,19 @@ class MainActivity : ComponentActivity() {
             if (result.resultCode == android.app.Activity.RESULT_OK) showPasswordVaultContents()
             else passwordVault.lock()
         }
-        history = NavigationHistoryRepository(this)
-        bookmarks = BookmarkRepository(this)
-        readingList = ReadingListRepository(this)
-        settings = BrowserSettingsRepository(this)
-        downloads = DownloadRepository(this)
-        passwordVault = PasswordVaultRepository(this)
-        accountAuth = SupabaseAuthRepository(this)
-        syncRepository = SupabaseSyncRepository(this)
-        syncCodec = BrowserSyncSnapshotCodec(this)
+        val repositories = BrowserDataRepositories(this)
+        history = repositories.history
+        bookmarks = repositories.bookmarks
+        readingList = repositories.readingList
+        settings = repositories.settings
+        downloads = repositories.downloads
+        passwordVault = repositories.passwordVault
+        accountAuth = repositories.accountAuth
+        syncRepository = repositories.syncRepository
+        syncCodec = repositories.syncCodec
         aiConversations = AiConversationRepository(this)
         BrowserSyncScheduler.ensureScheduled(this)
-        tabRepository = TabRepository(this)
+        tabRepository = repositories.tabRepository
         registerBrowserSyncReceiver()
         EphemeralContextRegistry.acquire(this)
         window.statusBarColor = Color.rgb(16, 16, 16)

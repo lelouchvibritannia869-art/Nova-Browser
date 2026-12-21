@@ -21,6 +21,7 @@ import android.widget.Toast
 import com.nova.browser.data.FirewallRuleAction
 import com.nova.browser.data.FirewallRuleRepository
 import com.nova.browser.engine.BrowserFirewallRuntimeState
+import com.nova.browser.ui.theme.BrowserUiPalette
 
 /** A compact manager for Nova's browser-scoped domain firewall. */
 class NovaFirewallActivity : Activity() {
@@ -29,11 +30,12 @@ class NovaFirewallActivity : Activity() {
     private lateinit var countLabel: TextView
     private lateinit var firewallSwitch: Switch
     private lateinit var firewallSwitchListener: CompoundButton.OnCheckedChangeListener
-    private val page = Color.rgb(23, 21, 29)
-    private val surface = Color.rgb(36, 33, 44)
+    private val palette = BrowserUiPalette.dark()
+    private val page = palette.page
+    private val surface = palette.surface
     private val foreground = Color.rgb(235, 229, 242)
-    private val muted = Color.rgb(184, 177, 194)
-    private val accent = Color.rgb(155, 134, 200)
+    private val muted = palette.muted
+    private val accent = palette.accent
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
