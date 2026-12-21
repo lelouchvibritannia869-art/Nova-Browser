@@ -2,6 +2,7 @@ package com.nova.browser.engine
 
 import android.content.Context
 import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoRuntimeSettings
 import java.io.File
 import java.util.UUID
 
