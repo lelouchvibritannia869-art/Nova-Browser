@@ -61,7 +61,7 @@ internal class CefriumPageResourceAccounting {
         if (normalizedUrl == currentPageUrl) {
             currentPageBytes.set(0L)
             currentPageBlockedRequests.set(0)
-            resourceOwners.entries.removeAll { it.value.owner == normalizedUrl }
+            resourceOwners.filterValues { it.owner == normalizedUrl }.keys.toList().forEach(::markAmbiguous)
             true
         } else {
             false
@@ -108,7 +108,11 @@ internal class CefriumPageResourceAccounting {
             markAmbiguous(new)
             return@synchronized
         }
-        val entry = resourceOwners.remove(old) ?: return@synchronized
+        val entry = resourceOwners.remove(old)
+        if (entry == null) {
+            markAmbiguous(new)
+            return@synchronized
+        }
         if (new in ambiguousResourceUrls) {
             resourceOwners.remove(new)
             return@synchronized
@@ -165,7 +169,7 @@ internal class CefriumPageResourceAccounting {
     private fun markAmbiguous(url: String) {
         if (url.isBlank()) return
         resourceOwners.remove(url)
-        if (url in ambiguousResourceUrls) return
+        if (trackingDisabled || url in ambiguousResourceUrls) return
         if (ambiguousResourceUrls.size >= MAX_AMBIGUOUS_RESOURCE_URLS) {
             trackingDisabled = true
             resourceOwners.clear()
