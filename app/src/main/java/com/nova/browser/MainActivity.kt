@@ -70,6 +70,7 @@ import com.nova.browser.data.TabRepository
 import com.nova.browser.data.VaultCredential
 import com.nova.browser.engine.BrowserEngine
 import com.nova.browser.engine.BrowserEngineEvictionPolicy
+import com.nova.browser.engine.BrowserEngineBudgetController
 import com.nova.browser.engine.BrowserEngineFactory
 import com.nova.browser.engine.BrowserNetworkRoute
 import com.nova.browser.engine.BrowserTab
@@ -78,7 +79,6 @@ import com.nova.browser.engine.CefriumBrowserEngine
 import com.nova.browser.engine.EngineType
 import com.nova.browser.engine.EphemeralContextRegistry
 import com.nova.browser.engine.GeckoBrowserEngine
-import com.nova.browser.engine.MemoryBudgetPolicy
 import com.nova.browser.engine.NOVA_QUICK_SETTINGS_URL
 import com.nova.browser.engine.PictureInPicturePolicy
 import com.nova.browser.engine.SplitViewPolicy
@@ -1035,12 +1035,8 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Use one live native engine on low-memory phones; allow two only with a larger memory class. */
-    private fun liveEngineLimit(): Int {
-        val manager = getSystemService(ActivityManager::class.java) ?: return 1
-        val memoryInfo = ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
-        val totalRamMb = memoryInfo.totalMem / (1024L * 1024L)
-        return MemoryBudgetPolicy.maxLiveEngines(totalRamMb, manager.memoryClass, manager.isLowRamDevice, memoryPressure)
-    }
+    private fun liveEngineLimit(): Int =
+        BrowserEngineBudgetController.maxLiveEngines(this, memoryPressure)
 
     private fun enforceLiveEngineBudget(activeId: String) {
         val secondaryId = splitSecondaryTabId
@@ -1052,9 +1048,7 @@ class MainActivity : ComponentActivity() {
         }
         val pinnedIds = setOfNotNull(activeId, splitSecondaryTabId)
         while (engines.size > liveEngineLimit()) {
-            val candidate = engines.keys.filter { id ->
-                id !in pinnedIds && BrowserEngineEvictionPolicy.canEvict(tabManager.find(id)?.mode, isActive = false)
-            }.minByOrNull { id -> tabManager.find(id)?.lastAccessedAt ?: Long.MIN_VALUE } ?: break
+            val candidate = BrowserEngineBudgetController.evictionCandidate(engines.keys, tabManager, pinnedIds) ?: break
             val old = engines[candidate] ?: continue
             runCatching { old.setActive(false) }
             if (runCatching { old.close() }.isSuccess) {

@@ -83,7 +83,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private val torService get() = torController?.service
     private val torBound get() = torController?.isBound == true
     private val torReady get() = torController?.isReady == true
-    private val guestTorIsolationState = GuestTorIsolationState()
+    private val guestTorIsolationState = GuestTorLifecycleCoordinator()
     private var runtimeStarted = false
     @Volatile private var loadedPageUrl = ""
     @Volatile private var pageLoading = false
