@@ -27,9 +27,8 @@ internal class CefriumPageResourceAccounting {
 
     fun beginNavigation(url: String, generation: Long) = synchronized(lock) {
         val normalizedUrl = url.substringBefore('#')
-        if (normalizedUrl in seenDocumentUrls &&
-            (generation != currentGeneration || normalizedUrl != currentPageUrl)
-        ) {
+        val documentChanged = generation != currentGeneration || normalizedUrl != currentPageUrl
+        if (normalizedUrl in seenDocumentUrls && documentChanged) {
             ambiguousPageUrls.add(normalizedUrl)
         }
         if (normalizedUrl !in seenDocumentUrls) {
@@ -43,7 +42,7 @@ internal class CefriumPageResourceAccounting {
                 seenDocumentUrls.add(normalizedUrl)
             }
         }
-        if (generation != currentGeneration) {
+        if (documentChanged) {
             currentPageBytes.set(0L)
             currentPageBlockedRequests.set(0)
         }
@@ -55,9 +54,18 @@ internal class CefriumPageResourceAccounting {
         url.substringBefore('#') in seenDocumentUrls
     }
 
-    fun markPageUrlAmbiguous(url: String) = synchronized(lock) {
+    fun markPageUrlAmbiguous(url: String): Boolean = synchronized(lock) {
         val normalizedUrl = url.substringBefore('#')
-        if (normalizedUrl.isNotBlank()) ambiguousPageUrls.add(normalizedUrl)
+        if (normalizedUrl.isBlank()) return@synchronized false
+        ambiguousPageUrls.add(normalizedUrl)
+        if (normalizedUrl == currentPageUrl) {
+            currentPageBytes.set(0L)
+            currentPageBlockedRequests.set(0)
+            resourceOwners.entries.removeAll { it.value.owner == normalizedUrl }
+            true
+        } else {
+            false
+        }
     }
 
     /** Rejects stale, duplicate or cross-generation ambiguous requests rather than misattributing them. */
@@ -77,10 +85,10 @@ internal class CefriumPageResourceAccounting {
             resourceOwners[normalizedUrl] = ResourceOwner(normalizedOwner, generation)
             true
         } else {
-            if (existing.generation != generation || existing.owner != normalizedOwner) {
-                resourceOwners.remove(normalizedUrl)
-                markAmbiguous(normalizedUrl)
-            }
+            // URL-only completion callbacks cannot distinguish concurrent duplicate requests.
+            // Drop both owners rather than counting just one response as the total.
+            resourceOwners.remove(normalizedUrl)
+            markAmbiguous(normalizedUrl)
             false
         }
     }
@@ -100,7 +108,8 @@ internal class CefriumPageResourceAccounting {
         val existing = resourceOwners[new]
         if (existing == null) {
             if (resourceOwners.size < MAX_PENDING_RESOURCE_OWNERS) resourceOwners[new] = redirected
-        } else if (existing.generation != redirected.generation || existing.owner != redirected.owner) {
+        } else {
+            // A URL-only completion cannot identify which redirected request finished.
             resourceOwners.remove(new)
             markAmbiguous(new)
         }

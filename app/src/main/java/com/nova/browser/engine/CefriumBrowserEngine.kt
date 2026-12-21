@@ -223,11 +223,9 @@ class CefriumBrowserEngine(
                 }
                 if (pageResourceAccounting.completeResource(normalizedUrl, safeBytes)) {
                     val generation = pageResourceAccounting.currentGeneration
-                    val bytes = currentPageBytes.get()
-                    val blocked = currentPageBlockedRequests.get()
                     handler.post {
                         if (!isShuttingDown && pageResourceAccounting.currentGeneration == generation) {
-                            onPageDataUsageChanged?.invoke(bytes, blocked)
+                            onPageDataUsageChanged?.invoke(currentPageBytes.get(), currentPageBlockedRequests.get())
                         }
                     }
                 }
@@ -355,7 +353,7 @@ class CefriumBrowserEngine(
                         PendingNavigationStart.Stale -> return
                         PendingNavigationStart.Missing -> {
                             if (pageResourceAccounting.hasSeenDocumentUrl(normalizedUrl)) {
-                                pageResourceAccounting.markPageUrlAmbiguous(normalizedUrl)
+                                markPageResourceUrlAmbiguous(normalizedUrl)
                                 documentGenerationCounter.get()
                             } else {
                                 documentGenerationCounter.incrementAndGet()
@@ -475,6 +473,16 @@ class CefriumBrowserEngine(
         return generation
     }
 
+    private fun markPageResourceUrlAmbiguous(url: String) {
+        val generation = pageResourceAccounting.currentGeneration
+        if (!pageResourceAccounting.markPageUrlAmbiguous(url)) return
+        handler.post {
+            if (!isShuttingDown && pageResourceAccounting.currentGeneration == generation) {
+                onPageDataUsageChanged?.invoke(currentPageBytes.get(), currentPageBlockedRequests.get())
+            }
+        }
+    }
+
     private fun pageGenerationForRequest(request: CefriumBrowser.ResourceRequest, requestUrl: String): Long {
         if (!request.isMainFrame) return documentGenerationCounter.get()
         return when (val resolution = pendingNavigationTracker.resolveRequest(
@@ -482,7 +490,7 @@ class CefriumBrowserEngine(
         )) {
             is PendingNavigationRequestResolution.Matched -> resolution.generation
             PendingNavigationRequestResolution.PreviouslySeen -> {
-                pageResourceAccounting.markPageUrlAmbiguous(requestUrl)
+                markPageResourceUrlAmbiguous(requestUrl)
                 documentGenerationCounter.get()
             }
             PendingNavigationRequestResolution.New -> reserveNavigation(requestUrl)
