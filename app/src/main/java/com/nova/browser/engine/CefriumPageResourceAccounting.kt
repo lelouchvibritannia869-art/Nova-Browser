@@ -10,6 +10,8 @@ internal class CefriumPageResourceAccounting {
     private val lock = Any()
     private val resourceOwners = mutableMapOf<String, ResourceOwner>()
     private val ambiguousResourceUrls = mutableSetOf<String>()
+    private val seenDocumentUrls = mutableSetOf<String>()
+    private val ambiguousPageUrls = mutableSetOf<String>()
     private var trackingDisabled = false
 
     @Volatile
@@ -24,12 +26,36 @@ internal class CefriumPageResourceAccounting {
     val currentPageBlockedRequests = AtomicInteger(0)
 
     fun beginNavigation(url: String, generation: Long) = synchronized(lock) {
+        val normalizedUrl = url.substringBefore('#')
+        if (normalizedUrl in seenDocumentUrls &&
+            (generation != currentGeneration || normalizedUrl != currentPageUrl)
+        ) {
+            ambiguousPageUrls.add(normalizedUrl)
+        }
+        if (normalizedUrl !in seenDocumentUrls) {
+            if (seenDocumentUrls.size >= MAX_SEEN_DOCUMENT_URLS) {
+                trackingDisabled = true
+                resourceOwners.clear()
+                ambiguousResourceUrls.clear()
+            } else {
+                seenDocumentUrls.add(normalizedUrl)
+            }
+        }
         if (generation != currentGeneration) {
             currentPageBytes.set(0L)
             currentPageBlockedRequests.set(0)
         }
         currentGeneration = generation
-        currentPageUrl = url.substringBefore('#')
+        currentPageUrl = normalizedUrl
+    }
+
+    fun hasSeenDocumentUrl(url: String): Boolean = synchronized(lock) {
+        url.substringBefore('#') in seenDocumentUrls
+    }
+
+    fun markPageUrlAmbiguous(url: String) = synchronized(lock) {
+        val normalizedUrl = url.substringBefore('#')
+        if (normalizedUrl.isNotBlank()) ambiguousPageUrls.add(normalizedUrl)
     }
 
     /** Rejects stale, duplicate or cross-generation ambiguous requests rather than misattributing them. */
@@ -38,7 +64,7 @@ internal class CefriumPageResourceAccounting {
         val normalizedOwner = owner.substringBefore('#')
         if (trackingDisabled || normalizedUrl.isBlank() || normalizedOwner.isBlank() ||
             generation != currentGeneration || normalizedOwner != currentPageUrl ||
-            normalizedUrl in ambiguousResourceUrls
+            normalizedOwner in ambiguousPageUrls || normalizedUrl in ambiguousResourceUrls
         ) return@synchronized false
         if (normalizedUrl !in resourceOwners && resourceOwners.size >= MAX_PENDING_RESOURCE_OWNERS) {
             return@synchronized false
@@ -82,13 +108,18 @@ internal class CefriumPageResourceAccounting {
         val normalizedUrl = url.substringBefore('#')
         if (trackingDisabled || normalizedUrl in ambiguousResourceUrls) return@synchronized false
         val owner = resourceOwners.remove(normalizedUrl) ?: return@synchronized false
-        if (owner.generation != currentGeneration || owner.owner != currentPageUrl) return@synchronized false
+        if (owner.generation != currentGeneration || owner.owner != currentPageUrl ||
+            owner.owner in ambiguousPageUrls
+        ) return@synchronized false
         currentPageBytes.addAndGet(receivedBytes.coerceAtLeast(0L))
         true
     }
 
     fun recordBlockedRequest(owner: String, generation: Long): Boolean = synchronized(lock) {
-        if (trackingDisabled || generation != currentGeneration || owner.substringBefore('#') != currentPageUrl) {
+        val normalizedOwner = owner.substringBefore('#')
+        if (trackingDisabled || generation != currentGeneration || normalizedOwner != currentPageUrl ||
+            normalizedOwner in ambiguousPageUrls
+        ) {
             return@synchronized false
         }
         currentPageBlockedRequests.incrementAndGet()
@@ -98,6 +129,8 @@ internal class CefriumPageResourceAccounting {
     fun clear() = synchronized(lock) {
         resourceOwners.clear()
         ambiguousResourceUrls.clear()
+        seenDocumentUrls.clear()
+        ambiguousPageUrls.clear()
         trackingDisabled = false
         currentPageUrl = ""
         currentGeneration += 1L
@@ -119,5 +152,6 @@ internal class CefriumPageResourceAccounting {
     private companion object {
         const val MAX_PENDING_RESOURCE_OWNERS = 2_048
         const val MAX_AMBIGUOUS_RESOURCE_URLS = 4_096
+        const val MAX_SEEN_DOCUMENT_URLS = 512
     }
 }

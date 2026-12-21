@@ -44,4 +44,20 @@ class CefriumPageResourceAccountingTest {
         assertTrue(accounting.recordBlockedRequest("https://next.example", 2L))
         assertEquals(1, accounting.currentPageBlockedRequests.get())
     }
+    @Test fun sameUrlReloadFailsClosedForLateSubresourceCallbacks() {
+        val accounting = CefriumPageResourceAccounting()
+        val pageUrl = "https://same.example/page"
+        val resourceUrl = "https://cdn.example/late.js"
+        accounting.beginNavigation(pageUrl, 1L)
+        assertTrue(accounting.registerResource(resourceUrl, pageUrl, 1L))
+
+        accounting.beginNavigation(pageUrl, 2L)
+
+        assertFalse(accounting.registerResource("https://cdn.example/new.js", pageUrl, 2L))
+        assertFalse(accounting.recordBlockedRequest(pageUrl, 2L))
+        assertFalse(accounting.completeResource(resourceUrl, 8192L))
+        assertEquals(0L, accounting.currentPageBytes.get())
+        assertEquals(0, accounting.currentPageBlockedRequests.get())
+    }
+
 }

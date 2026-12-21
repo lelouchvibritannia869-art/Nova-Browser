@@ -67,7 +67,7 @@ class CefriumBrowserEngine(
     private val currentPageBytes get() = pageResourceAccounting.currentPageBytes
     private val currentPageBlockedRequests get() = pageResourceAccounting.currentPageBlockedRequests
     private val documentGenerationCounter = AtomicLong(0L)
-    @Volatile private var pendingNavigationGeneration: Long? = null
+    private val pendingNavigationTracker = CefriumPendingNavigationTracker()
     private val dataSaverStats = DataSaverStatsRepository(browserContext)
     @Volatile private var captureState: CefriumOfflineCaptureState? = null
     var onPageDataUsageChanged: ((Long, Int) -> Unit)? = null
@@ -174,8 +174,9 @@ class CefriumBrowserEngine(
                 if (isHttpRequest) {
                     pageResourceAccounting.registerResource(requestUrl, owner, requestGeneration)
                     if (request.method.equals("GET", true)) {
-                        if (request.isMainFrame) captureState?.targetUrl = requestUrl
-                        captureState?.owners?.set(requestUrl, owner)
+                        val state = captureState
+                        if (request.isMainFrame) state?.targetUrl = requestUrl
+                        state?.registerOwner(requestUrl, owner)
                     }
                 }
                 return false
@@ -202,9 +203,14 @@ class CefriumBrowserEngine(
                 if (state != null) {
                     val oldOwner = state.owners.remove(oldUrl.substringBefore('#'))
                     if (oldUrl.substringBefore('#') == state.targetUrl) state.targetUrl = newUrl.substringBefore('#')
-                    if (oldOwner != null) state.owners[newUrl.substringBefore('#')] =
-                        if (oldOwner == oldUrl.substringBefore('#')) newUrl.substringBefore('#') else oldOwner
+                    if (oldOwner != null) {
+                        state.registerOwner(
+                            newUrl,
+                            if (oldOwner == oldUrl.substringBefore('#')) newUrl.substringBefore('#') else oldOwner
+                        )
+                    }
                 }
+                pendingNavigationTracker.redirect(oldUrl, newUrl)
                 pageResourceAccounting.redirectResource(oldUrl, newUrl)
             }
 
@@ -341,16 +347,29 @@ class CefriumBrowserEngine(
             override fun onLoadStart(browser: CefriumBrowser, url: String) {
                 if (isShuttingDown) return
                 if (url.isNotBlank()) {
-                    val generation = pendingNavigationGeneration ?: documentGenerationCounter.incrementAndGet()
-                    pendingNavigationGeneration = null
+                    val normalizedUrl = url.substringBefore('#')
+                    val generation = when (val start = pendingNavigationTracker.consumeLoadStart(
+                        normalizedUrl, documentGenerationCounter.get()
+                    )) {
+                        is PendingNavigationStart.Matched -> start.generation
+                        PendingNavigationStart.Stale -> return
+                        PendingNavigationStart.Missing -> {
+                            if (pageResourceAccounting.hasSeenDocumentUrl(normalizedUrl)) {
+                                pageResourceAccounting.markPageUrlAmbiguous(normalizedUrl)
+                                documentGenerationCounter.get()
+                            } else {
+                                documentGenerationCounter.incrementAndGet()
+                            }
+                        }
+                    }
                     pageResourceAccounting.beginNavigation(url, generation)
-                    captureState?.let { if (CefriumBrowserEnginePolicies.isHttpUrl(url)) it.targetUrl = url.substringBefore('#') }
+                    captureState?.let { if (CefriumBrowserEnginePolicies.isHttpUrl(url)) it.targetUrl = normalizedUrl }
                     onPageStarted?.invoke(url)
                 }
             }
             override fun onLoadError(browser: CefriumBrowser, error: com.cefrium.CefriumLoadError) {
                 if (isShuttingDown) return
-                pendingNavigationGeneration = null
+                pendingNavigationTracker.remove(browser.url.orEmpty())
                 captureState?.mainFrameSucceeded = false
                 onPageError?.invoke(browser.url)
                 scheduleCaptureFinish()
@@ -358,7 +377,7 @@ class CefriumBrowserEngine(
             override fun onLoadingStateChanged(browser: CefriumBrowser, loading: Boolean, canGoBack: Boolean, canGoForward: Boolean) {
                 if (isShuttingDown) return
                 if (!loading) {
-                    pendingNavigationGeneration = null
+                    pendingNavigationTracker.remove(browser.url.orEmpty())
                     browser.url.orEmpty().takeIf { it.isNotBlank() }?.let { onPageFinished?.invoke(it) }
                     scheduleCaptureFinish()
                     val bytes = currentPageBytes.get()
@@ -445,19 +464,22 @@ class CefriumBrowserEngine(
             browser.setAdBlockEnabled(BrowserSettingsRepository(browserContext).read().trackingProtection)
         }
         safeGetNavigation = true
-        val generation = documentGenerationCounter.incrementAndGet()
-        pendingNavigationGeneration = generation
-        pageResourceAccounting.beginNavigation(url, generation)
+        reserveNavigation(url)
         browser.loadUrl(url)
+    }
+
+    private fun reserveNavigation(url: String): Long {
+        val generation = documentGenerationCounter.incrementAndGet()
+        pendingNavigationTracker.reserve(url, generation)
+        pageResourceAccounting.beginNavigation(url, generation)
+        return generation
     }
 
     private fun pageGenerationForRequest(request: CefriumBrowser.ResourceRequest, requestUrl: String): Long {
         if (!request.isMainFrame) return documentGenerationCounter.get()
-        pendingNavigationGeneration?.let { return it }
-        val generation = documentGenerationCounter.incrementAndGet()
-        pendingNavigationGeneration = generation
-        pageResourceAccounting.beginNavigation(requestUrl, generation)
-        return generation
+        val pending = pendingNavigationTracker.generationFor(requestUrl)
+        if (pending == documentGenerationCounter.get()) return pending
+        return reserveNavigation(requestUrl)
     }
 
     fun saveCurrentPageOffline(title: String) {
@@ -762,7 +784,7 @@ class CefriumBrowserEngine(
         handler.removeCallbacks(finishCaptureRunnable)
         captureState = null
         pageResourceAccounting.clear()
-        pendingNavigationGeneration = null
+        pendingNavigationTracker.clear()
         findResultCallback = null
         handler.removeCallbacksAndMessages(null)
         mediaPlaying = false
