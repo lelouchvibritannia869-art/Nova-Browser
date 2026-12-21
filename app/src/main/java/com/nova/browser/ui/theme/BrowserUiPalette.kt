@@ -1,6 +1,5 @@
 package com.nova.browser.ui.theme
 
-import android.graphics.Color
 import com.nova.browser.data.HomePageTheme
 
 /** Shared color tokens for browser-owned native surfaces. */
@@ -19,22 +18,22 @@ internal data class BrowserUiPalette(
 
         fun dark(): BrowserUiPalette = BrowserUiPalette(
             isLight = false,
-            page = Color.rgb(23, 21, 29),
-            surface = Color.rgb(36, 33, 44),
-            foreground = Color.rgb(231, 225, 239),
-            muted = Color.rgb(184, 177, 194),
-            accent = Color.rgb(155, 134, 200),
-            border = Color.rgb(56, 51, 66)
+            page = 0xFF17151D.toInt(),
+            surface = 0xFF24212C.toInt(),
+            foreground = 0xFFE7E1EF.toInt(),
+            muted = 0xFFB8B1C2.toInt(),
+            accent = 0xFF9B86C8.toInt(),
+            border = 0xFF383342.toInt()
         )
 
         private fun light(): BrowserUiPalette = BrowserUiPalette(
             isLight = true,
-            page = Color.rgb(245, 244, 248),
-            surface = Color.WHITE,
-            foreground = Color.rgb(64, 56, 74),
-            muted = Color.rgb(130, 123, 137),
-            accent = Color.rgb(155, 134, 200),
-            border = Color.rgb(234, 230, 239)
+            page = 0xFFF5F4F8.toInt(),
+            surface = 0xFFFFFFFF.toInt(),
+            foreground = 0xFF40384A.toInt(),
+            muted = 0xFF827B89.toInt(),
+            accent = 0xFF9B86C8.toInt(),
+            border = 0xFFEAE6EF.toInt()
         )
     }
 }
