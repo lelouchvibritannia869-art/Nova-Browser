@@ -52,6 +52,65 @@ class CefriumPageResourceAccountingTest {
         assertEquals(0, accounting.currentPageBlockedRequests.get())
     }
 
+    @Test fun documentUrlChangeResetsTotalsEvenWhenGenerationIsUnchanged() {
+        val accounting = CefriumPageResourceAccounting()
+        accounting.beginNavigation("https://first.example", 1L)
+        accounting.currentPageBytes.set(1024L)
+        accounting.currentPageBlockedRequests.set(2)
+
+        accounting.beginNavigation("https://second.example", 1L)
+
+        assertEquals("https://second.example", accounting.currentPageUrl)
+        assertEquals(0L, accounting.currentPageBytes.get())
+        assertEquals(0, accounting.currentPageBlockedRequests.get())
+    }
+
+    @Test fun ambiguousCurrentDocumentClearsUsageAndPendingOwners() {
+        val accounting = CefriumPageResourceAccounting()
+        val pageUrl = "https://same.example/page"
+        val resourceUrl = "https://cdn.example/pending.js"
+        accounting.beginNavigation(pageUrl, 1L)
+        assertTrue(accounting.registerResource(resourceUrl, pageUrl, 1L))
+        accounting.currentPageBytes.set(1024L)
+        accounting.currentPageBlockedRequests.set(2)
+
+        assertTrue(accounting.markPageUrlAmbiguous(pageUrl))
+
+        assertEquals(0L, accounting.currentPageBytes.get())
+        assertEquals(0, accounting.currentPageBlockedRequests.get())
+        assertFalse(accounting.completeResource(resourceUrl, 4096L))
+        assertFalse(accounting.registerResource("https://cdn.example/new.js", pageUrl, 1L))
+    }
+
+    @Test fun duplicateResourceRequestForSameUrlFailsClosed() {
+        val accounting = CefriumPageResourceAccounting()
+        val pageUrl = "https://example.com/page"
+        val resourceUrl = "https://cdn.example/shared.js"
+        accounting.beginNavigation(pageUrl, 1L)
+
+        assertTrue(accounting.registerResource(resourceUrl, pageUrl, 1L))
+        assertFalse(accounting.registerResource(resourceUrl, pageUrl, 1L))
+        assertFalse(accounting.completeResource(resourceUrl, 4096L))
+        assertEquals(0L, accounting.currentPageBytes.get())
+    }
+
+    @Test fun redirectCollisionForSameResourceUrlFailsClosed() {
+        val accounting = CefriumPageResourceAccounting()
+        val pageUrl = "https://example.com/page"
+        val firstUrl = "https://cdn.example/first.js"
+        val secondUrl = "https://cdn.example/second.js"
+        val finalUrl = "https://cdn.example/final.js"
+        accounting.beginNavigation(pageUrl, 1L)
+        assertTrue(accounting.registerResource(firstUrl, pageUrl, 1L))
+        assertTrue(accounting.registerResource(secondUrl, pageUrl, 1L))
+
+        accounting.redirectResource(firstUrl, finalUrl)
+        accounting.redirectResource(secondUrl, finalUrl)
+
+        assertFalse(accounting.completeResource(finalUrl, 8192L))
+        assertEquals(0L, accounting.currentPageBytes.get())
+    }
+
     @Test fun blockedRequestsFromPreviousDocumentCannotIncrementCurrentPage() {
         val accounting = CefriumPageResourceAccounting()
         accounting.beginNavigation("https://first.example", 1L)
