@@ -115,6 +115,7 @@ internal class CefriumPageResourceAccounting {
             return@synchronized
         }
         markAmbiguous(old)
+        if (trackingDisabled) return@synchronized
         if (new in ambiguousResourceUrls) {
             resourceOwners.remove(new)
             return@synchronized
