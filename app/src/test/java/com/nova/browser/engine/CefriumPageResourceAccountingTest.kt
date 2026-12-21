@@ -176,6 +176,35 @@ class CefriumPageResourceAccountingTest {
         }
     }
 
+    @Test fun ambiguousPageResourceUrlCannotBeReusedByNextPage() {
+        val accounting = CefriumPageResourceAccounting()
+        val firstPage = "https://first.example/page"
+        val nextPage = "https://next.example/page"
+        val sharedResource = "https://cdn.example/shared.js"
+        accounting.beginNavigation(firstPage, 1L)
+        assertTrue(accounting.registerResource(sharedResource, firstPage, 1L))
+
+        assertTrue(accounting.markPageUrlAmbiguous(firstPage))
+        accounting.beginNavigation(nextPage, 2L)
+
+        assertFalse(accounting.registerResource(sharedResource, nextPage, 2L))
+        assertFalse(accounting.completeResource(sharedResource, 4096L))
+        assertEquals(0L, accounting.currentPageBytes.get())
+    }
+
+    @Test fun untrackedRedirectCannotConsumeAnActivePageResourceOwner() {
+        val accounting = CefriumPageResourceAccounting()
+        val pageUrl = "https://example.com/page"
+        val targetUrl = "https://cdn.example/target.js"
+        accounting.beginNavigation(pageUrl, 1L)
+        assertTrue(accounting.registerResource(targetUrl, pageUrl, 1L))
+
+        accounting.redirectResource("https://old.example/untracked.js", targetUrl)
+
+        assertFalse(accounting.completeResource(targetUrl, 4096L))
+        assertEquals(0L, accounting.currentPageBytes.get())
+    }
+
     @Test fun blockedRequestsFromPreviousDocumentCannotIncrementCurrentPage() {
         val accounting = CefriumPageResourceAccounting()
         accounting.beginNavigation("https://first.example", 1L)
