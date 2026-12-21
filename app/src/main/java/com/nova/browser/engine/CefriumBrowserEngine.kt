@@ -29,7 +29,6 @@ import java.net.URI
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -63,12 +62,15 @@ class CefriumBrowserEngine(
     private val offlineSnapshots = OfflineSnapshotRepository(activity.applicationContext)
     @Volatile private var dataSaverEnabled = false
     @Volatile private var offlineSnapshotId: String? = null
-    @Volatile private var currentPageUrl = ""
-    private val currentPageBytes = AtomicLong(0L)
+    private val pageResourceAccounting = CefriumPageResourceAccounting()
+    private var currentPageUrl: String
+        get() = pageResourceAccounting.currentPageUrl
+        set(value) { pageResourceAccounting.currentPageUrl = value }
+    private val currentPageBytes get() = pageResourceAccounting.currentPageBytes
+    private val currentPageBlockedRequests get() = pageResourceAccounting.currentPageBlockedRequests
     private val documentGenerationCounter = AtomicLong(0L)
-    private val currentPageBlockedRequests = AtomicInteger(0)
     private val dataSaverStats = DataSaverStatsRepository(browserContext)
-    private val resourceOwners = ConcurrentHashMap<String, String>()
+    private val resourceOwners get() = pageResourceAccounting.resourceOwners
     @Volatile private var captureState: CefriumOfflineCaptureState? = null
     var onPageDataUsageChanged: ((Long, Int) -> Unit)? = null
     var onOfflineCaptureFinished: ((OfflineSnapshotRecord?, String?) -> Unit)? = null
@@ -328,10 +330,7 @@ class CefriumBrowserEngine(
                 if (isShuttingDown) return
                 if (url.isNotBlank()) {
                     documentGenerationCounter.incrementAndGet()
-                    currentPageUrl = url.substringBefore('#')
-                    resourceOwners.clear()
-                    currentPageBytes.set(0L)
-                    currentPageBlockedRequests.set(0)
+                    pageResourceAccounting.beginNavigation(url)
                     captureState?.let { if (CefriumBrowserEnginePolicies.isHttpUrl(url)) it.targetUrl = url.substringBefore('#') }
                     onPageStarted?.invoke(url)
                 }
