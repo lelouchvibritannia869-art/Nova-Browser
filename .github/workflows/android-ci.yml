@@ -42,6 +42,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "9.7.1"
+      - name: Run Kotlin style and static analysis
+        run: ./gradlew --no-daemon :app:ktlintCheck :app:detekt
       - name: Run Android unit tests
         run: ./gradlew --no-daemon :app:testDebugUnitTest
       - name: Build ABI-split debug APKs
