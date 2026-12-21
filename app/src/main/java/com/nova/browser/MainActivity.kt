@@ -1,6 +1,5 @@
 package com.nova.browser
 
-import android.app.ActivityManager
 import android.app.AlertDialog
 import android.app.KeyguardManager
 import android.app.PictureInPictureParams

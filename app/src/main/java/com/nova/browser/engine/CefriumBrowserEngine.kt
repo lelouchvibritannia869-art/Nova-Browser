@@ -330,10 +330,7 @@ class CefriumBrowserEngine(
                 if (isShuttingDown) return
                 if (url.isNotBlank()) {
                     documentGenerationCounter.incrementAndGet()
-                    currentPageUrl = url.substringBefore('#')
-                    resourceOwners.clear()
-                    currentPageBytes.set(0L)
-                    currentPageBlockedRequests.set(0)
+                    pageResourceAccounting.beginNavigation(url)
                     captureState?.let { if (CefriumBrowserEnginePolicies.isHttpUrl(url)) it.targetUrl = url.substringBefore('#') }
                     onPageStarted?.invoke(url)
                 }
