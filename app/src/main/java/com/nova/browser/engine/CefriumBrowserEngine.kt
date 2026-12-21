@@ -26,7 +26,6 @@ import com.nova.browser.data.OfflineSnapshotRepository
 import java.io.File
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.net.URLConnection
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -795,37 +794,12 @@ class CefriumBrowserEngine(
         }
     }
 
-    private fun mimeTypeForUrl(url: String, isMainFrame: Boolean): String {
-        if (isMainFrame) return "text/html"
-        val path = url.substringBefore('?').substringBefore('#')
-        val extension = path.substringAfterLast('.', "").lowercase()
-        return when (extension) {
-            "css" -> "text/css"
-            "js", "mjs" -> "application/javascript"
-            "json", "map" -> "application/json"
-            "svg" -> "image/svg+xml"
-            "woff" -> "font/woff"
-            "woff2" -> "font/woff2"
-            "ttf" -> "font/ttf"
-            "otf" -> "font/otf"
-            "wasm" -> "application/wasm"
-            "html", "htm" -> "text/html"
-            else -> URLConnection.guessContentTypeFromName(path) ?: "application/octet-stream"
-        }
-    }
+    private fun mimeTypeForUrl(url: String, isMainFrame: Boolean): String =
+        CefriumBrowserEnginePolicy.mimeTypeForUrl(url, isMainFrame)
 
-    private fun isHttpUrl(value: String): Boolean = runCatching {
-        URI(value).let { it.scheme?.lowercase(java.util.Locale.ROOT) in setOf("http", "https") && !it.host.isNullOrBlank() }
-    }.getOrDefault(false)
+    private fun isHttpUrl(value: String): Boolean = CefriumBrowserEnginePolicy.isHttpUrl(value)
 
-    private fun toDnsTemplate(endpoint: String): String {
-        val value = endpoint.trim()
-        return when {
-            value.contains("{?dns}") || value.contains("{dns}") -> value
-            value.contains("?") -> "$value&dns={dns}"
-            else -> "$value{?dns}"
-        }
-    }
+    private fun toDnsTemplate(endpoint: String): String = CefriumBrowserEnginePolicy.toDnsTemplate(endpoint)
 
     private companion object {
         const val TAG = "NovaCefrium"
