@@ -95,6 +95,8 @@ import com.nova.browser.ai.AiRequestCancellation
 import com.nova.browser.ai.AiProviderSettings
 import com.nova.browser.ai.AiImageGenerator
 import com.nova.browser.ai.AiAttachment
+import com.nova.browser.ui.downloads.BrowserDownloadPublisher
+import com.nova.browser.ai.AiAttachmentProcessor
 import com.nova.browser.ai.showAiAssistantScreen
 import com.nova.browser.ai.AiPersistentMemoryRepository
 import com.nova.browser.ai.AiProviderModelDiscovery
@@ -1446,7 +1448,7 @@ class MainActivity : ComponentActivity() {
             .setNegativeButton("Close", null).show()
     }
 
-    private val aiAttachmentProcessor by lazy {
+    internal val aiAttachmentProcessor by lazy {
         AiAttachmentProcessor(contentResolver) { message ->
             runOnUiThread { Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
         }

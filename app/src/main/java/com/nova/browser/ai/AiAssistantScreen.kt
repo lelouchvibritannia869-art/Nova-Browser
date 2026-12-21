@@ -1077,7 +1077,7 @@ internal fun MainActivity.showAiAssistantScreen() {
                     val view = browser.view; require(view.width > 0 && view.height > 0)
                     val factor = minOf(1f, 1400f / maxOf(view.width, view.height).toFloat())
                     val bitmap = Bitmap.createBitmap((view.width * factor).toInt().coerceAtLeast(1), (view.height * factor).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-                    Canvas(bitmap).apply { scale(factor, factor); view.draw(this) }; encodeAiBitmap(bitmap, "Current page screenshot")
+                    Canvas(bitmap).apply { scale(factor, factor); view.draw(this) }; aiAttachmentProcessor.encodeAiBitmap(bitmap, "Current page screenshot")
                 }.onSuccess { item ->
                     val used = pendingAiAttachments.sumOf { it.base64Data.length }
                     if (pendingAiAttachments.size < 8 && used + item.base64Data.length <= 12 * 1024 * 1024) {

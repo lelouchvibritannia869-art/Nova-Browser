@@ -45,7 +45,7 @@ internal class AiAttachmentProcessor(
         }.onFailure { error -> onError(error.message ?: "Attachment failed") } }
         return output.take(8)
     }
-    private fun encodeAiBitmap(source: Bitmap, name: String): AiAttachment {
+    internal fun encodeAiBitmap(source: Bitmap, name: String): AiAttachment {
         val factor = minOf(1f, 1400f / maxOf(source.width, source.height).toFloat())
         val width = (source.width * factor).toInt().coerceAtLeast(1)
         val height = (source.height * factor).toInt().coerceAtLeast(1)
