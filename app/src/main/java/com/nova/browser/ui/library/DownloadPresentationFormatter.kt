@@ -18,6 +18,7 @@ internal object DownloadPresentationFormatter {
         }
     }
 
+    // Nine decimal places keep even a one-byte file visibly non-zero in MB.
     private fun formatAmount(value: Double): String =
-        DecimalFormat("0.###", DecimalFormatSymbols.getInstance(Locale.US)).format(value)
+        DecimalFormat("0.#########", DecimalFormatSymbols.getInstance(Locale.US)).format(value)
 }
