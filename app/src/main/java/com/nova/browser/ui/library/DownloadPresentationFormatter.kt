@@ -1,5 +1,6 @@
 package com.nova.browser.ui.library
 
+import java.math.RoundingMode
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
@@ -20,5 +21,7 @@ internal object DownloadPresentationFormatter {
 
     // Nine decimal places keep even a one-byte file visibly non-zero in MB.
     private fun formatAmount(value: Double): String =
-        DecimalFormat("0.#########", DecimalFormatSymbols.getInstance(Locale.US)).format(value)
+        DecimalFormat("0.#########", DecimalFormatSymbols.getInstance(Locale.US)).apply {
+            roundingMode = RoundingMode.HALF_UP
+        }.format(value)
 }
