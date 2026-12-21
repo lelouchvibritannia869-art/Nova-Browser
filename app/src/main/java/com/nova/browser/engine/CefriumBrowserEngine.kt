@@ -477,13 +477,16 @@ class CefriumBrowserEngine(
 
     private fun pageGenerationForRequest(request: CefriumBrowser.ResourceRequest, requestUrl: String): Long {
         if (!request.isMainFrame) return documentGenerationCounter.get()
-        val pending = pendingNavigationTracker.generationFor(requestUrl)
-        if (pending != null) return pending
-        if (pageResourceAccounting.hasSeenDocumentUrl(requestUrl)) {
-            pageResourceAccounting.markPageUrlAmbiguous(requestUrl)
-            return documentGenerationCounter.get()
+        return when (val resolution = pendingNavigationTracker.resolveRequest(
+            requestUrl, pageResourceAccounting.hasSeenDocumentUrl(requestUrl)
+        )) {
+            is PendingNavigationRequestResolution.Matched -> resolution.generation
+            PendingNavigationRequestResolution.PreviouslySeen -> {
+                pageResourceAccounting.markPageUrlAmbiguous(requestUrl)
+                documentGenerationCounter.get()
+            }
+            PendingNavigationRequestResolution.New -> reserveNavigation(requestUrl)
         }
-        return reserveNavigation(requestUrl)
     }
 
     fun saveCurrentPageOffline(title: String) {
