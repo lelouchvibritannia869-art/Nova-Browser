@@ -1,5 +1,7 @@
 package com.nova.browser.ai
 
+import com.nova.browser.IsolatedGeckoDownloadPolicy
+
 import com.nova.browser.engine.TorProxyAvailability
 import java.io.File
 import java.io.FileOutputStream
@@ -156,7 +158,7 @@ internal class IsolatedAgentDownloadClient(
         }
 
     private companion object {
-        const val MAX_ISOLATED_DOWNLOAD_BYTES = 250L * 1024L * 1024L
-        const val MAX_AGENT_DOWNLOAD_REDIRECTS = 5
+        const val MAX_ISOLATED_DOWNLOAD_BYTES = IsolatedGeckoDownloadPolicy.MAX_DOWNLOAD_BYTES
+        const val MAX_AGENT_DOWNLOAD_REDIRECTS = IsolatedGeckoDownloadPolicy.MAX_REDIRECTS
     }
 }

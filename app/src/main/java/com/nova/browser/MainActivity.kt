@@ -1639,7 +1639,7 @@ class MainActivity : ComponentActivity() {
         val raw = input.trim(); if (raw.isEmpty()) return
         val resolved = runCatching { com.nova.browser.engine.NovaCore.resolveNavigation(raw) }.getOrNull()
         if (resolved == null) { Toast.makeText(this, "This address is not supported", Toast.LENGTH_SHORT).show(); return }
-        val target = if (resolved.startsWith("SEARCH:")) settings.read().searchProvider.template + URLEncoder.encode(resolved.removePrefix("SEARCH:"), "UTF-8") else resolved
+        val target = BrowserNavigationInputPolicy.searchTarget(resolved, settings.read().searchProvider.template)
         navigate(target)
     }
 
