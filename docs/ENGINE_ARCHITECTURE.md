@@ -19,6 +19,7 @@ This document records the runtime boundaries that code changes must preserve. It
 - `BrowserTab` and `BrowserTabManager` own tab metadata and active-tab selection, not WebView/Gecko session instances.
 - `EngineSelectionPolicy`, `BrowserNetworkRoutingPolicy`, `BrowserEngineEvictionPolicy`, `SafeEngineHandoffPolicy`, `PictureInPicturePolicy`, `SplitViewPolicy`, and `MemoryBudgetPolicy` are policy-only components. They should remain independent of Android UI classes wherever practical.
 - `CefriumBrowserEngine` owns its Cefrium browser instance, content interception, navigation callbacks, offline capture, and page-data accounting.
+- `CefriumBrowserEngine` marks the adapter as closing before native shutdown and ignores late callbacks, preventing closed-browser access during Activity teardown.
 - `CefriumNetworkRouteController` owns Cefrium profile proxy configuration, 1VPN host rotation, protected-route failure state, and proxy callback cleanup. `CefriumProxyFailureRegistry` dispatches failures to the owning browser only.
 - `GeckoBrowserEngine` adapts GeckoView for normal-tab fallback and native Gecko features. `GeckoRuntimeSettingsConfigurator` applies shared secure-DNS and runtime privacy settings to both normal fallback and isolated Gecko runtimes.
 - `IsolatedGeckoActivity` owns the dedicated Private/Guest UI and GeckoSession delegates. It remains the integration boundary for navigation, page-reader/firewall bridges, and the isolated browser-agent adapter.
