@@ -34,6 +34,8 @@ internal class CefriumPageResourceAccounting {
         }
         if (normalizedUrl !in seenDocumentUrls) {
             if (seenDocumentUrls.size >= MAX_SEEN_DOCUMENT_URLS) {
+                // Never evict document identities: a delayed callback for an old URL could then
+                // be mistaken for a new document. Disable accounting rather than misattribute bytes.
                 trackingDisabled = true
                 resourceOwners.clear()
                 ambiguousResourceUrls.clear()
