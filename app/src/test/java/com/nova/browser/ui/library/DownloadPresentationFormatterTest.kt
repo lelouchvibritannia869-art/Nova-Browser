@@ -2,32 +2,24 @@ package com.nova.browser.ui.library
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import java.util.Locale
 
 class DownloadPresentationFormatterTest {
     @Test
-    fun formatsSmallValuesAsBytes() {
-        assertEquals("0 B", DownloadPresentationFormatter.formatBytes(0))
-        assertEquals("512 B", DownloadPresentationFormatter.formatBytes(512))
+    fun usesMegabytesForEverySizeBelowOneGigabyte() {
+        assertEquals("0 MB", DownloadPresentationFormatter.formatBytes(0L))
+        assertEquals("0.001 MB", DownloadPresentationFormatter.formatBytes(1024L))
+        assertEquals("1 MB", DownloadPresentationFormatter.formatBytes(1024L * 1024L))
+        assertEquals("1024 MB", DownloadPresentationFormatter.formatBytes((1L shl 30) - 1L))
     }
 
     @Test
-    fun formatsKilobytes() = withUsLocale {
-        assertEquals("1.0 KB", DownloadPresentationFormatter.formatBytes(1024))
+    fun switchesToGigabytesAtOneGigabyte() {
+        assertEquals("1 GB", DownloadPresentationFormatter.formatBytes(1L shl 30))
+        assertEquals("1.5 GB", DownloadPresentationFormatter.formatBytes(3L shl 29))
     }
 
     @Test
-    fun formatsMegabytes() = withUsLocale {
-        assertEquals("1.0 MB", DownloadPresentationFormatter.formatBytes(1024L * 1024L))
-    }
-
-    private fun withUsLocale(assertions: () -> Unit) {
-        val previousLocale = Locale.getDefault()
-        try {
-            Locale.setDefault(Locale.US)
-            assertions()
-        } finally {
-            Locale.setDefault(previousLocale)
-        }
+    fun negativeByteCountsAreSafelyClamped() {
+        assertEquals("0 MB", DownloadPresentationFormatter.formatBytes(-1L))
     }
 }

@@ -1,10 +1,23 @@
 package com.nova.browser.ui.library
 
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.util.Locale
+
 /** Pure download-size formatting shared by browser surfaces. */
 internal object DownloadPresentationFormatter {
-    fun formatBytes(value: Long): String = when {
-        value < 1024 -> "$value B"
-        value < 1024 * 1024 -> "%.1f KB".format(value / 1024.0)
-        else -> "%.1f MB".format(value / (1024.0 * 1024.0))
+    private const val BYTES_PER_MEGABYTE = 1024.0 * 1024.0
+    private const val BYTES_PER_GIGABYTE = 1024.0 * 1024.0 * 1024.0
+
+    fun formatBytes(value: Long): String {
+        val bytes = value.coerceAtLeast(0L)
+        return if (bytes < (1L shl 30)) {
+            "${formatAmount(bytes / BYTES_PER_MEGABYTE)} MB"
+        } else {
+            "${formatAmount(bytes / BYTES_PER_GIGABYTE)} GB"
+        }
     }
+
+    private fun formatAmount(value: Double): String =
+        DecimalFormat("0.###", DecimalFormatSymbols.getInstance(Locale.US)).format(value)
 }
