@@ -1,5 +1,8 @@
 package com.nova.browser.ui.settings
 
+import com.nova.browser.BuildConfig
+import com.nova.browser.NovaSettingsHub
+
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.Configuration
@@ -205,7 +208,7 @@ import java.net.URI
 
     internal fun MainActivity.showSettings() {
         val activity = this
-        NovaSettingsHub(this) { action ->
+        NovaSettingsHub(this) { action: String ->
             when (action) {
                 "home" -> navigate(settings.read().homePage)
                 "default_browser" -> openDefaultBrowserSettings()

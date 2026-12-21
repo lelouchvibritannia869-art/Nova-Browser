@@ -1,5 +1,7 @@
 package com.nova.browser
 
+import com.nova.browser.ai.BrowserAgentDownloadUrlPolicy
+
 import android.app.AlertDialog
 import android.content.*
 import android.content.res.Configuration
