@@ -43,6 +43,9 @@ internal class CefriumPageResourceAccounting {
             }
         }
         if (documentChanged) {
+            resourceOwners.filter { (_, owner) ->
+                owner.generation != generation || owner.owner != normalizedUrl
+            }.keys.toList().forEach(::markAmbiguous)
             currentPageBytes.set(0L)
             currentPageBlockedRequests.set(0)
         }
@@ -110,6 +113,11 @@ internal class CefriumPageResourceAccounting {
         }
         val entry = resourceOwners.remove(old)
         if (entry == null) {
+            markAmbiguous(old)
+            markAmbiguous(new)
+            return@synchronized
+        }
+        if (entry.isMainFrame && (entry.generation != currentGeneration || entry.owner != currentPageUrl)) {
             markAmbiguous(old)
             markAmbiguous(new)
             return@synchronized
