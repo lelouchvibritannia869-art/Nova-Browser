@@ -1,24 +1,20 @@
 package com.nova.browser
 
+import com.nova.browser.ai.BrowserAgentDownloadUrlPolicy
+
 import android.app.AlertDialog
 import android.content.*
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
-import android.os.IBinder
 import android.os.Process
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.*
 import androidx.activity.ComponentActivity
-import androidx.core.content.ContextCompat
-import com.nova.browser.data.BrowserSettingsRepository
-import com.nova.browser.data.FirewallRuleRepository
-import com.nova.browser.ai.BrowserAgentRuntime
-import com.nova.browser.ai.BrowserAgentRuntimeFactory
+import com.nova.browser.ai.AgentDownloadPayload
 import com.nova.browser.ai.AiCredentialStore
 import com.nova.browser.ai.AiProvider
 import com.nova.browser.ai.AiProviderSettings
@@ -26,37 +22,34 @@ import com.nova.browser.ai.AiRequestCancellation
 import com.nova.browser.ai.BrowserAgentActionResult
 import com.nova.browser.ai.BrowserAgentCancellationSignal
 import com.nova.browser.ai.BrowserAgentGateStatus
+import com.nova.browser.ai.BrowserAgentRuntime
+import com.nova.browser.ai.BrowserAgentRuntimeFactory
 import com.nova.browser.ai.BrowserAgentStepGate
-import com.nova.browser.ai.BrowserAgentDownloadUrlPolicy
+import com.nova.browser.ai.IsolatedAgentDownloadClient
+import com.nova.browser.ai.PendingAgentDownload
+import com.nova.browser.data.BrowserSettingsRepository
+import com.nova.browser.data.FirewallRuleRepository
 import com.nova.browser.engine.*
-import org.mozilla.geckoview.*
-import org.torproject.jni.TorService
 import java.io.File
 import java.io.FileOutputStream
-import java.net.Proxy
-import java.net.InetAddress
-import java.net.UnknownHostException
 import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.URI
-import java.util.concurrent.CountDownLatch
-import okhttp3.Dns
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.util.concurrent.atomic.AtomicReference
-import java.util.concurrent.atomic.AtomicBoolean
 import java.net.URLEncoder
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import org.mozilla.geckoview.*
 
 class IsolatedGeckoActivity : ComponentActivity() {
     companion object {
         const val EXTRA_MODE = "com.nova.browser.extra.ISOLATED_GECKO_MODE"
         const val EXTRA_INITIAL_URL = "com.nova.browser.extra.ISOLATED_GECKO_URL"
         private const val REQUEST_SAVE_ISOLATED_DOWNLOAD = 8417
-        private const val MAX_ISOLATED_DOWNLOAD_BYTES = 250L * 1024L * 1024L
-        private const val MAX_AGENT_DOWNLOAD_REDIRECTS = 5
+        private const val MAX_ISOLATED_DOWNLOAD_BYTES = IsolatedGeckoDownloadPolicy.MAX_DOWNLOAD_BYTES
     }
     private lateinit var mode: TabMode
     private lateinit var settings: BrowserSettingsRepository
@@ -73,20 +66,24 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private val agentTabId = UUID.randomUUID().toString()
     private var agentEngineAdapter: IsolatedGeckoAgentEngineAdapter? = null
     private var runtime: GeckoRuntime? = null
+    private val geckoRuntimeOwner by lazy { IsolatedGeckoRuntimeOwner(applicationContext, cacheDir) }
     private var isolatedProfileDir: File? = null
-    private var torService: TorService? = null
-    private var torConnection: ServiceConnection? = null
-    private var torBound = false
-    private var receiverRegistered = false
-    private var torReady: Boolean
-        get() = IsolatedGeckoProcessState.torReady
-        set(value) { IsolatedGeckoProcessState.torReady = value }
+    private var torConfigFile: File? = null
     @Volatile private var closing = false
-    @Volatile private var torBindingGeneration = 0L
-    @Volatile private var torLost = false
-    @Volatile private var torLossHandled = false
-    private val torStateLock = Any()
-    @Volatile private var guestNavigationSuspended = false
+    private var torController: GuestTorServiceController? = null
+    private val isolatedDownloadClient by lazy {
+        IsolatedAgentDownloadClient(
+            isGuest = { guest },
+            torSocksPort = { torService?.socksPort },
+            isTorReady = { torReady },
+            isTorBound = { torBound },
+            storageDirectory = { isolatedProfileDir ?: cacheDir }
+        )
+    }
+    private val torService get() = torController?.service
+    private val torBound get() = torController?.isBound == true
+    private val torReady get() = torController?.isReady == true
+    private val guestTorIsolationState = GuestTorIsolationState()
     private var runtimeStarted = false
     @Volatile private var loadedPageUrl = ""
     @Volatile private var pageLoading = false
@@ -99,27 +96,6 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private var pendingAgentDownload: PendingAgentDownload? = null
     private var pendingExport: PendingExport? = null
 
-    private data class PendingAgentDownload(
-        val url: String, val title: String, val cancellation: BrowserAgentCancellationSignal,
-        val latch: CountDownLatch = CountDownLatch(1),
-        val result: AtomicReference<BrowserAgentActionResult?> = AtomicReference(null),
-        val tempFile: AtomicReference<File?> = AtomicReference(null),
-        val copyTask: AtomicReference<java.util.concurrent.Future<*>?> = AtomicReference(null),
-        val networkCall: AtomicReference<okhttp3.Call?> = AtomicReference(null),
-        val exportTask: AtomicReference<java.util.concurrent.Future<*>?> = AtomicReference(null),
-        val exportOutput: AtomicReference<java.io.OutputStream?> = AtomicReference(null),
-        val active: AtomicBoolean = AtomicBoolean(true)
-    ) {
-        fun abandon() {
-            active.set(false)
-            networkCall.getAndSet(null)?.cancel()
-            copyTask.getAndSet(null)?.cancel(true)
-            exportTask.getAndSet(null)?.cancel(true)
-            runCatching { exportOutput.getAndSet(null)?.close() }
-            runCatching { tempFile.getAndSet(null)?.delete() }
-        }
-    }
-    private data class AgentDownloadPayload(val file: File, val mimeType: String, val displayName: String)
     private data class PendingExport(
         val file: File, val mimeType: String, val displayName: String,
         val waiter: PendingAgentDownload?, val onComplete: (Boolean) -> Unit
@@ -130,20 +106,9 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private val guest get() = mode == TabMode.GUEST
     private val route get() = if (guest) BrowserNetworkRoute.TOR else BrowserNetworkRoute.DIRECT
     /** Guest browsing is suspended because Tor is unavailable. Fail-closed: never direct. */
-    private val guestTorSuspended get() = guest && torLost
+    private val guestTorSuspended get() = guest && guestTorIsolationState.torLost
 
-    private val torReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            val status = intent.getStringExtra(TorService.EXTRA_STATUS)
-            val nowReady = status == TorService.STATUS_ON
-            val wasReady = torReady
-            torReady = nowReady
-            if (guest && wasReady && !nowReady && !closing) {
-                // Tor transitioned to STATUS_OFF (or otherwise lost). Fail closed.
-                handleTorLoss("Tor service status changed to $status")
-            }
-        }
-    }
+
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -152,6 +117,20 @@ class IsolatedGeckoActivity : ComponentActivity() {
             .getOrDefault(TabMode.PRIVATE)
         if (mode != TabMode.PRIVATE && mode != TabMode.GUEST) { finish(); return }
         settings = BrowserSettingsRepository(this)
+        if (guest) {
+            torController = GuestTorServiceController(
+                context = this,
+                worker = executor,
+                isClosing = { closing },
+                isRuntimeStarted = { runtimeStarted },
+                onVerifiedReady = { port ->
+                    resetGuestTorStateAfterVerifiedRecovery()
+                    startGecko(port)
+                },
+                onTorLost = ::handleTorLoss,
+                onFailure = { message -> fail(message, retry = { stopTor(); startTor() }) }
+            )
+        }
         cleanupStaleIsolatedArtifacts()
         buildUi()
         if (guest) startTor() else startGecko(null)
@@ -323,49 +302,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     }
 
     private fun startTor() {
-        torBindingGeneration += 1
-        ContextCompat.registerReceiver(this, torReceiver, IntentFilter(TorService.ACTION_STATUS), ContextCompat.RECEIVER_NOT_EXPORTED)
-        receiverRegistered = true
-        val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-                val service = (binder as? TorService.LocalBinder)?.service
-                if (service == null) { fail("Could not bind Guardian Project TorService.", retry = { stopTor(); startTor() }); return }
-                torService = service
-                val bindingGeneration = torBindingGeneration
-                executor.execute {
-                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(150)
-                    var port = 0
-                    while (!closing && System.nanoTime() < deadline) {
-                        if (torReady) { port = service.socksPort; if (port in 1..65535) break }
-                        try { Thread.sleep(500) } catch (_: InterruptedException) { return@execute }
-                    }
-                    val verified = port in 1..65535 && !closing && TorProxyAvailability.verifiesTorExit(port, 20000)
-                    runOnUiThread {
-                        if (closing || isFinishing || isDestroyed || bindingGeneration != torBindingGeneration || torService !== service || !torReady) return@runOnUiThread
-                        if (verified && service.socksPort == port) {
-                            // Reset Tor-loss fail-closed state only after a
-                            // verified, successful recovery, then restore the
-                            // Guest Gecko session and navigation.
-                            resetGuestTorStateAfterVerifiedRecovery()
-                            startGecko(port)
-                        } else {
-                            fail("Tor could not establish a verified Tor exit.", retry = { stopTor(); startTor() })
-                        }
-                    }
-                }
-            }
-            override fun onServiceDisconnected(name: ComponentName?) {
-                torBindingGeneration += 1
-                torService = null
-                torReady = false
-                if (guest && runtimeStarted && !closing) runOnUiThread {
-                    handleTorLoss("Tor service disconnected")
-                }
-            }
-        }
-        torConnection = connection
-        torBound = runCatching { bindService(Intent(this, TorService::class.java), connection, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
-        if (!torBound) fail("Android could not start the embedded Tor daemon.", retry = { stopTor(); startTor() })
+        torController?.start() ?: fail("Guest Tor controller is unavailable.")
     }
 
     private fun startGecko(port: Int?) {
@@ -379,34 +316,23 @@ class IsolatedGeckoActivity : ComponentActivity() {
         var configFile: File? = null
         var profileDirectory: File? = null
         try {
-            val builder = GeckoRuntimeSettings.Builder()
-            val profile = File(cacheDir, "nova-gecko-profile-${UUID.randomUUID()}")
-            check(profile.mkdirs() || profile.isDirectory) { "Could not create an isolated Gecko profile." }
-            profileDirectory = profile
-            isolatedProfileDir = profile
-            builder.arguments(arrayOf("-profile", profile.absolutePath))
-            if (guest) {
-                val socksPort = requireNotNull(port)
-                val torConfig = File(cacheDir, "nova-guest-gecko-tor-${UUID.randomUUID()}.yaml")
-                configFile = torConfig
-                torConfig.writeText(GeckoTorRuntimeConfig.yaml(socksPort))
-                check(torConfig.isFile && torConfig.length() > 0L) { "Guest Tor configuration is missing or empty." }
-                builder.configFilePath(torConfig.absolutePath)
-            } else builder.configFilePath("")
-            val created = runtime ?: GeckoRuntime.create(applicationContext, builder.build())
-            runtime = created
-            ownedRuntime = created
             val saved = settings.read()
-            if (guest) created.settings.setTrustedRecursiveResolverMode(GeckoRuntimeSettings.TRR_MODE_OFF)
-            else {
-                created.settings.setTrustedRecursiveResolverUri(saved.secureDnsUrl)
-                created.settings.setTrustedRecursiveResolverMode(
-                    if (!saved.secureDnsEnabled) GeckoRuntimeSettings.TRR_MODE_OFF
-                    else if (saved.secureDnsStrict) GeckoRuntimeSettings.TRR_MODE_ONLY else GeckoRuntimeSettings.TRR_MODE_FIRST)
-            }
-            created.settings.setGlobalPrivacyControl(saved.globalPrivacyControl)
-            created.settings.setFingerprintingProtection(guest || saved.fingerprintingProtection)
-            created.settings.setFingerprintingProtectionPrivateBrowsing(true)
+            val resources = geckoRuntimeOwner.create(
+                guest = guest,
+                torPort = port,
+                secureDnsUrl = saved.secureDnsUrl,
+                secureDnsEnabled = saved.secureDnsEnabled,
+                secureDnsStrict = saved.secureDnsStrict,
+                globalPrivacyControl = saved.globalPrivacyControl,
+                fingerprintingProtection = saved.fingerprintingProtection
+            )
+            val created = resources.runtime
+            ownedRuntime = created
+            runtime = created
+            profileDirectory = resources.profileDirectory
+            configFile = resources.torConfigFile
+            isolatedProfileDir = resources.profileDirectory
+            torConfigFile = resources.torConfigFile
             val sessionSettings = GeckoSessionSettings.Builder().usePrivateMode(true)
                 .useTrackingProtection(saved.trackingProtection)
                 .contextId(if (guest) "nova-guest-ephemeral" else "nova-private-ephemeral").build()
@@ -479,10 +405,10 @@ class IsolatedGeckoActivity : ComponentActivity() {
                         GeckoPageReaderBridge.unregisterSession(next)
                         runCatching { web.releaseSession() }
                         runCatching { next.close() }
-                        runCatching { created.shutdown() }
+                        geckoRuntimeOwner.release(created, isolatedProfileDir, torConfigFile)
                         runtime = null
-                        isolatedProfileDir?.let { runCatching { it.deleteRecursively() } }
                         isolatedProfileDir = null
+                        torConfigFile = null
                         fail("Nova Firewall could not initialise for this GeckoView session. Navigation is paused.", retry = {
                             if (guest) { stopTor(); startTor() } else startGecko(null)
                         })
@@ -502,11 +428,10 @@ class IsolatedGeckoActivity : ComponentActivity() {
             session = null
             agentEngineAdapter = null
             runtimeStarted = false
-            ownedRuntime?.let { runCatching { it.shutdown() } }
+            geckoRuntimeOwner.release(ownedRuntime, profileDirectory, configFile)
             if (runtime === ownedRuntime) runtime = null
-            configFile?.delete()
-            profileDirectory?.deleteRecursively()
             if (isolatedProfileDir === profileDirectory) isolatedProfileDir = null
+            if (torConfigFile == configFile) torConfigFile = null
             fail(error.message ?: "GeckoView could not start.", retry = { if (guest) { stopTor(); startTor() } else startGecko(null) })
         }
     }
@@ -560,16 +485,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     }
 
     private fun stopTor() {
-        torBindingGeneration += 1
-        torReady = false
-        torService = null
-        torConnection?.let { if (torBound) runCatching { unbindService(it) } }
-        torBound = false; torConnection = null
-        if (receiverRegistered) {
-            runCatching { unregisterReceiver(torReceiver) }
-            receiverRegistered = false
-        }
-        runCatching { stopService(Intent(this, TorService::class.java)) }
+        torController?.stop()
     }
 
     /**
@@ -585,16 +501,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
      * Must not be implemented by simply calling onDestroy() from a receiver.
      */
     private fun handleTorLoss(reason: String) {
-        val alreadyHandled = synchronized(torStateLock) {
-            if (torLossHandled || closing) true else {
-                torLossHandled = true
-                torLost = true
-                torReady = false
-                guestNavigationSuspended = true
-                false
-            }
-        }
-        if (alreadyHandled) return
+        if (!guestTorIsolationState.beginLoss(closing)) return
 
         runOnUiThread {
             status.text = "Guest · Tor lost"
@@ -673,9 +580,11 @@ class IsolatedGeckoActivity : ComponentActivity() {
                 runCatching { currentSession.close() }
             }; session = null
         }
-        runCatching { runtime?.shutdown() }; runtime = null
+        geckoRuntimeOwner.release(runtime, isolatedProfileDir, torConfigFile)
+        runtime = null
         runtimeStarted = false
-        isolatedProfileDir?.let { runCatching { it.deleteRecursively() } }; isolatedProfileDir = null
+        isolatedProfileDir = null
+        torConfigFile = null
         agentEngineAdapter = null
     }
 
@@ -683,22 +592,14 @@ class IsolatedGeckoActivity : ComponentActivity() {
      * Resets the Tor-loss fail-closed state only after a genuinely verified
      * Tor recovery. Restores Guest navigation and control state.
      *
-     * Reset is gated on [torLost] / [torLossHandled] / [guestNavigationSuspended]
+     * Reset is gated on [guestTorIsolationState]
      * so a fresh start (not in loss) is a no-op and a previous failure cannot
      * be mistaken for a recovery. The enabled state of existing controls is
      * restored here only after verification succeeds; their appearance and
      * layout are unchanged.
      */
     private fun resetGuestTorStateAfterVerifiedRecovery() {
-        val wasInLoss = synchronized(torStateLock) {
-            if (!torLost && !torLossHandled && !guestNavigationSuspended) false else {
-                torLost = false
-                torLossHandled = false
-                guestNavigationSuspended = false
-                torReady = true
-                true
-            }
-        }
+        val wasInLoss = guestTorIsolationState.resetAfterVerifiedRecovery()
         if (wasInLoss) {
             runOnUiThread {
                 web.isEnabled = true
@@ -734,7 +635,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private fun isAgentSessionAvailable(expectedSession: GeckoSession): Boolean {
         if (closing || !runtimeStarted || !activityResumed || session !== expectedSession) return false
         if (!guest) return true
-        return !torLost && torReady && torBound && torService?.socksPort?.let { it in 1..65535 } == true
+        return !guestTorIsolationState.torLost && torReady && torBound && torService?.socksPort?.let { it in 1..65535 } == true
     }
 
     /** Creates an agent runtime bound to this isolated session; Guest provider requests use the live Tor SOCKS route. */
@@ -1131,114 +1032,10 @@ class IsolatedGeckoActivity : ComponentActivity() {
         return waiter.result.get() ?: BrowserAgentActionResult(false, "Nova received no isolated download result.", mapOf("outcome" to "unknown"))
     }
 
-    private fun fetchAgentDownload(waiter: PendingAgentDownload): AgentDownloadPayload {
-        val proxy = if (guest) {
-            val port = torService?.socksPort ?: 0
-            check(torReady && torBound && port in 1..65_535 && TorProxyAvailability.hasSocksHandshake(port, 1_000)) {
-                "Guest Tor is unavailable. The download was not sent directly."
-            }
-            Proxy(Proxy.Type.SOCKS, InetSocketAddress(TorProxyAvailability.SOCKS_HOST, port))
-        } else Proxy.NO_PROXY
-        val clientBuilder = OkHttpClient.Builder()
-            .proxy(proxy)
-            .retryOnConnectionFailure(false)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-        if (!guest) {
-            clientBuilder.dns(object : Dns {
-                override fun lookup(hostname: String): List<InetAddress> {
-                    val addresses = Dns.SYSTEM.lookup(hostname)
-                    if (addresses.isEmpty() || addresses.any { BrowserAgentDownloadUrlPolicy.isNonPublicAddress(it) }) {
-                        throw UnknownHostException("The download host resolved to a local or non-public address.")
-                    }
-                    return addresses
-                }
-            })
-        }
-        val client = clientBuilder.build()
-        try {
-            var currentUrl = waiter.url
-            var redirects = 0
-            while (true) {
-                check(waiter.active.get() && !waiter.cancellation.isCancelled() && !Thread.currentThread().isInterrupted) {
-                    "The isolated download was cancelled."
-                }
-                validateAgentDownloadUrl(currentUrl)?.let { throw java.io.IOException(it) }
-                val call = client.newCall(Request.Builder().url(currentUrl).get().build())
-                waiter.networkCall.set(call)
-                if (!waiter.active.get() || waiter.cancellation.isCancelled()) {
-                    call.cancel()
-                    throw java.io.IOException("The isolated download was cancelled.")
-                }
-                val response = call.execute()
-                var redirectUrl: String? = null
-                var payload: AgentDownloadPayload? = null
-                try {
-                    response.use { received ->
-                    if (received.code in setOf(300, 301, 302, 303, 307, 308)) {
-                        if (redirects >= MAX_AGENT_DOWNLOAD_REDIRECTS) throw java.io.IOException("The download exceeded the redirect limit.")
-                        val location = received.header("Location")?.takeIf { it.isNotBlank() }
-                            ?: throw java.io.IOException("The download redirect did not include a destination.")
-                        val resolved = received.request.url.resolve(location)?.toString()
-                            ?: throw java.io.IOException("The download redirect destination is invalid.")
-                        validateAgentDownloadUrl(resolved)?.let { throw java.io.IOException("Redirect blocked: $it") }
-                        val oldScheme = received.request.url.scheme
-                        val newScheme = runCatching { URI(resolved).scheme?.lowercase() }.getOrNull()
-                        if (oldScheme == "https" && newScheme != "https") throw java.io.IOException("Nova blocked an HTTPS-to-HTTP download downgrade.")
-                        redirects += 1
-                        redirectUrl = resolved
-                    } else {
-                        if (received.code == 206) throw java.io.IOException("Partial download responses are not supported.")
-                        if (!received.isSuccessful) throw java.io.IOException("The download server returned HTTP ${received.code}.")
-                        val body = received.body ?: throw java.io.IOException("The download response did not contain a file body.")
-                        val length = body.contentLength()
-                        if (length > MAX_ISOLATED_DOWNLOAD_BYTES) throw java.io.IOException("The file exceeds the isolated download limit (250 MB).")
-                        val fallbackName = received.request.url.encodedPath.substringAfterLast('/').takeIf { it.isNotBlank() } ?: "download"
-                        val dispositionName = received.header("Content-Disposition")?.substringAfter("filename=", "")
-                            ?.trim()?.trim('"')?.takeIf { it.isNotBlank() }
-                        val displayName = (waiter.title.takeIf { it.isNotBlank() && it != "Nova download" } ?: dispositionName ?: fallbackName)
-                            .replace(Regex("[^A-Za-z0-9._-]"), "_").take(120).ifBlank { "download" }
-                        val mimeType = body.contentType()?.toString()?.substringBefore(';')?.takeIf { it.contains('/') } ?: "application/octet-stream"
-                        val folder = File(isolatedProfileDir ?: cacheDir, "downloads").apply { mkdirs() }
-                        val temp = File(folder, "${UUID.randomUUID()}-$displayName")
-                        waiter.tempFile.set(temp)
-                        body.byteStream().use { input -> FileOutputStream(temp).use { output ->
-                            val buffer = ByteArray(8 * 1024)
-                            var total = 0L
-                            while (true) {
-                                check(waiter.active.get() && !waiter.cancellation.isCancelled() && !Thread.currentThread().isInterrupted) {
-                                    "The isolated download was cancelled."
-                                }
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                total += count
-                                require(total <= MAX_ISOLATED_DOWNLOAD_BYTES) { "The file exceeds the isolated download limit (250 MB)." }
-                                output.write(buffer, 0, count)
-                            }
-                            output.fd.sync()
-                        } }
-                        payload = AgentDownloadPayload(temp, mimeType, displayName)
-                    }
-                }
-                } finally {
-                    waiter.networkCall.compareAndSet(call, null)
-                }
-                if (redirectUrl != null) {
-                    currentUrl = redirectUrl!!
-                    continue
-                }
-                return payload ?: throw java.io.IOException("The download response was empty.")
-            }
-        } finally {
-            waiter.networkCall.getAndSet(null)?.cancel()
-            client.connectionPool.evictAll()
-            client.dispatcher.executorService.shutdown()
-        }
-    }
+    private fun fetchAgentDownload(waiter: PendingAgentDownload): AgentDownloadPayload =
+        isolatedDownloadClient.fetch(waiter)
 
-    private fun validateAgentDownloadUrl(value: String): String? = BrowserAgentDownloadUrlPolicy.rejectionReason(value)
+    private fun validateAgentDownloadUrl(value: String): String? = isolatedDownloadClient.validateUrl(value)
 
     private fun handleExternalResponse(response: WebResponse) {
         val body = response.body ?: return
@@ -1255,7 +1052,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         val mimeType = response.headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value
             ?.substringBefore(';')?.trim()?.takeIf { it.contains('/') } ?: "application/octet-stream"
         val fallbackName = runCatching { URI(responseUrl).path.substringAfterLast('/').takeIf { it.isNotBlank() } }.getOrNull() ?: "download"
-        val displayName = fallbackName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120).ifBlank { "download" }
+        val displayName = IsolatedGeckoDownloadPolicy.sanitizeDisplayName(fallbackName)
         val folder = File(isolatedProfileDir ?: cacheDir, "downloads").apply { mkdirs() }
         val temp = File(folder, "${UUID.randomUUID()}-$displayName")
         downloadExecutor.execute {
@@ -1399,10 +1196,12 @@ class IsolatedGeckoActivity : ComponentActivity() {
             GeckoPageReaderBridge.unregisterSession(currentSession)
             runCatching { currentSession.close() }
         }; session = null
-        runCatching { runtime?.shutdown() }; runtime = null
-        isolatedProfileDir?.let { runCatching { it.deleteRecursively() } }; isolatedProfileDir = null
-        stopTor()
-        if (receiverRegistered) runCatching { unregisterReceiver(torReceiver) }
+        geckoRuntimeOwner.release(runtime, isolatedProfileDir, torConfigFile)
+        runtime = null
+        isolatedProfileDir = null
+        torConfigFile = null
+        torController?.close()
+        torController = null
         activeAgentPlanningCancellation?.cancel()
         activeAgentTaskId?.let { activeAgentRuntime?.cancelTask(it) }
         pendingAgentDownload?.let { it.abandon(); completeAgentDownload(it, BrowserAgentActionResult(false, "The isolated session closed.", mapOf("outcome" to "unknown"))) }

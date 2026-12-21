@@ -8,11 +8,6 @@ enum class EngineType { CEFRIUM, GECKO }
 const val NOVA_QUICK_SETTINGS_URL = "nova://quick-settings"
 enum class TabMode { NORMAL, PRIVATE, GUEST }
 
-object PictureInPicturePolicy {
-    fun canEnter(mode: TabMode?, mediaPlaying: Boolean): Boolean =
-        mode == TabMode.NORMAL && mediaPlaying
-}
-
 data class NavigationRecord(
     val url: String,
     val title: String,
@@ -21,11 +16,6 @@ data class NavigationRecord(
 )
 
 data class FindInPageResult(val activeMatch: Int, val totalMatches: Int)
-
-object EngineSelectionPolicy {
-    fun preferredEngine(mode: TabMode): EngineType =
-        if (mode == TabMode.NORMAL) EngineType.CEFRIUM else EngineType.GECKO
-}
 
 interface BrowserEngine {
     val view: View
@@ -78,10 +68,3 @@ interface BrowserEngine {
     fun close()
 }
 
-object SafeEngineHandoffPolicy {
-    fun nextIsSafe(previousWasGet: Boolean, method: String, isMainFrame: Boolean, isRedirect: Boolean): Boolean {
-        if (!isMainFrame) return previousWasGet
-        val get = method.equals("GET", true)
-        return if (isRedirect) previousWasGet && get else get
-    }
-}

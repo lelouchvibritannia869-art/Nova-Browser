@@ -1,6 +1,8 @@
 plugins {
     id("com.android.application")
     id("com.cefrium") version "0.22.0"
+    id("org.jlleitschuh.gradle.ktlint")
+    id("dev.detekt")
 }
 android {
     namespace = "com.nova.browser"
@@ -62,4 +64,19 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:core:1.6.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
+}
+
+// Initial adoption is report-only; make these checks blocking after the
+// existing repository findings have been reviewed and resolved.
+configure<org.jlleitschuh.gradle.ktlint.KtlintExtension> {
+    outputToConsole.set(true)
+    ignoreFailures.set(true)
+    filter {
+        exclude("**/build/**")
+        exclude("**/generated/**")
+    }
+}
+
+detekt {
+    failOnSeverity.set(dev.detekt.gradle.extensions.FailOnSeverity.Never)
 }
