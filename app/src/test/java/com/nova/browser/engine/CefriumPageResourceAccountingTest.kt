@@ -265,6 +265,23 @@ class CefriumPageResourceAccountingTest {
         assertEquals(0L, accounting.currentPageBytes.get())
     }
 
+    @Test fun clearIsTerminalAndRejectsLateCallbacksAfterReuse() {
+        val accounting = CefriumPageResourceAccounting()
+        val firstPage = "https://first.example/page"
+        val nextPage = "https://next.example/page"
+        val sharedResource = "https://cdn.example/shared.js"
+        accounting.beginNavigation(firstPage, 1L)
+        assertTrue(accounting.registerResource(sharedResource, firstPage, 1L))
+
+        accounting.clear()
+        accounting.beginNavigation(nextPage, 2L)
+
+        assertFalse(accounting.registerResource(sharedResource, nextPage, 2L))
+        assertFalse(accounting.completeResource(sharedResource, 4096L))
+        assertFalse(accounting.recordBlockedRequest(nextPage, 2L))
+        assertEquals(0L, accounting.currentPageBytes.get())
+    }
+
     @Test fun blockedRequestsFromPreviousDocumentCannotIncrementCurrentPage() {
         val accounting = CefriumPageResourceAccounting()
         accounting.beginNavigation("https://first.example", 1L)
