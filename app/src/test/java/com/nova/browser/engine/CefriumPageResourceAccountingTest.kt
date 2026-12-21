@@ -156,6 +156,26 @@ class CefriumPageResourceAccountingTest {
         assertEquals(2048L, accounting.currentPageBytes.get())
     }
 
+    @Test fun ambiguousRedirectTargetReleasesPendingOwnerCapacity() {
+        val accounting = CefriumPageResourceAccounting()
+        val firstPage = "https://first.example/page"
+        val nextPage = "https://next.example/page"
+        val ambiguousSource = "https://cdn.example/source.js"
+        val redirectTarget = "https://cdn.example/target.js"
+        accounting.beginNavigation(firstPage, 1L)
+        assertTrue(accounting.registerResource(ambiguousSource, firstPage, 1L))
+        assertFalse(accounting.registerResource(ambiguousSource, firstPage, 1L))
+        assertTrue(accounting.registerResource(redirectTarget, firstPage, 1L))
+
+        accounting.redirectResource(ambiguousSource, redirectTarget)
+        assertFalse(accounting.completeResource(redirectTarget, 1024L))
+        accounting.beginNavigation(nextPage, 2L)
+
+        repeat(2_048) { index ->
+            assertTrue(accounting.registerResource("https://cdn.example/fill/$index.js", nextPage, 2L))
+        }
+    }
+
     @Test fun blockedRequestsFromPreviousDocumentCannotIncrementCurrentPage() {
         val accounting = CefriumPageResourceAccounting()
         accounting.beginNavigation("https://first.example", 1L)
