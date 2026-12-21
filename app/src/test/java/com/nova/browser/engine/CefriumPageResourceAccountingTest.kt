@@ -127,6 +127,7 @@ class CefriumPageResourceAccountingTest {
         assertFalse(accounting.registerResource(overflowUrl, nextPage, 2L))
         assertFalse(accounting.completeResource(overflowUrl, 8192L))
         assertEquals(0L, accounting.currentPageBytes.get())
+        assertTrue(accounting.registerResource("https://cdn.example/fresh.js", nextPage, 2L))
     }
 
     @Test fun subresourceRedirectPreservesItsOriginalPageOwner() {
@@ -248,6 +249,20 @@ class CefriumPageResourceAccountingTest {
         assertFalse(accounting.registerResource("https://cdn.example/after.js", pageUrl, 1L))
         assertFalse(accounting.recordBlockedRequest(pageUrl, 1L))
         assertFalse(accounting.completeResource("https://cdn.example/after.js", 1024L))
+    }
+
+    @Test fun lateMainFrameRedirectCannotBeReownedByNewDocument() {
+        val accounting = CefriumPageResourceAccounting()
+        val firstPage = "https://first.example/page"
+        val nextPage = "https://next.example/page"
+        accounting.beginNavigation(firstPage, 1L)
+        assertTrue(accounting.registerResource(firstPage, firstPage, 1L, isMainFrame = true))
+
+        accounting.beginNavigation(nextPage, 1L)
+        accounting.redirectResource(firstPage, nextPage)
+
+        assertFalse(accounting.completeResource(nextPage, 8192L))
+        assertEquals(0L, accounting.currentPageBytes.get())
     }
 
     @Test fun blockedRequestsFromPreviousDocumentCannotIncrementCurrentPage() {
