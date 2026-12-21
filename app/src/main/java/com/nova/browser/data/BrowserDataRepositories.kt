@@ -13,5 +13,5 @@ internal class BrowserDataRepositories(context: Context) {
     val accountAuth = SupabaseAuthRepository(context)
     val syncRepository = SupabaseSyncRepository(context)
     val syncCodec = BrowserSyncSnapshotCodec(context)
-    val tabRepository = TabRepository(context)
+    val tabRepository by lazy { TabRepository(context) }
 }

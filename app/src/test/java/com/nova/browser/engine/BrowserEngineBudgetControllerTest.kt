@@ -5,15 +5,18 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class BrowserEngineBudgetControllerTest {
-    @Test fun evictionSkipsPinnedAndEphemeralTabs() {
+    @Test fun evictionSkipsActivePinnedAndEphemeralTabs() {
         val tabs = BrowserTabManager()
-        val normal = tabs.create(TabMode.NORMAL)
+        val activeNormal = tabs.create(TabMode.NORMAL)
+        val backgroundNormal = tabs.create(TabMode.NORMAL)
         val privateTab = tabs.create(TabMode.PRIVATE)
         val guestTab = tabs.create(TabMode.GUEST)
         val candidate = BrowserEngineBudgetController.evictionCandidate(
-            listOf(normal.id, privateTab.id, guestTab.id), tabs, setOf(privateTab.id)
+            listOf(activeNormal.id, backgroundNormal.id, privateTab.id, guestTab.id),
+            tabs,
+            setOf(activeNormal.id, privateTab.id)
         )
-        assertEquals(normal.id, candidate)
+        assertEquals(backgroundNormal.id, candidate)
     }
 
     @Test fun noEligibleBackgroundEngineReturnsNull() {
