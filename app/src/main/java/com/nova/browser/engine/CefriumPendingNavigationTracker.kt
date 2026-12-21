@@ -9,6 +9,12 @@ internal sealed class PendingNavigationStart {
 }
 
 /** Matches asynchronous load-start callbacks to the navigation URL that reserved their generation. */
+internal sealed interface PendingNavigationRequestResolution {
+    data class Matched(val generation: Long) : PendingNavigationRequestResolution
+    data object PreviouslySeen : PendingNavigationRequestResolution
+    data object New : PendingNavigationRequestResolution
+}
+
 internal class CefriumPendingNavigationTracker(private val maxPendingNavigations: Int = 32) {
     private val lock = Any()
     private val pending = LinkedHashMap<String, Long>()
@@ -26,6 +32,16 @@ internal class CefriumPendingNavigationTracker(private val maxPendingNavigations
     fun generationFor(url: String): Long? = synchronized(lock) {
         pending[url.substringBefore('#')]
     }
+
+    fun resolveRequest(url: String, hasSeenDocumentUrl: Boolean): PendingNavigationRequestResolution =
+        synchronized(lock) {
+            val generation = pending[url.substringBefore('#')]
+            when {
+                generation != null -> PendingNavigationRequestResolution.Matched(generation)
+                hasSeenDocumentUrl -> PendingNavigationRequestResolution.PreviouslySeen
+                else -> PendingNavigationRequestResolution.New
+            }
+        }
 
     fun consumeLoadStart(url: String, latestGeneration: Long): PendingNavigationStart = synchronized(lock) {
         val generation = pending.remove(url.substringBefore('#'))
