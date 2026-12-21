@@ -1,18 +1,47 @@
 package com.nova.browser.engine
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CefriumPageResourceAccountingTest {
     @Test fun navigationResetsPerDocumentResourceState() {
         val accounting = CefriumPageResourceAccounting()
+        accounting.beginNavigation("https://example.com/first", 1L)
         accounting.currentPageBytes.set(512L)
         accounting.currentPageBlockedRequests.set(3)
-        accounting.resourceOwners["https://example.com/a.js"] = "https://example.com/"
-        accounting.beginNavigation("https://next.example/page#section")
+        assertTrue(accounting.registerResource("https://example.com/a.js", "https://example.com/first", 1L))
+        accounting.beginNavigation("https://next.example/page#section", 2L)
         assertEquals("https://next.example/page", accounting.currentPageUrl)
         assertEquals(0L, accounting.currentPageBytes.get())
         assertEquals(0, accounting.currentPageBlockedRequests.get())
-        assertEquals(0, accounting.resourceOwners.size)
+        assertFalse(accounting.completeResource("https://example.com/a.js", 2048L))
+        assertEquals(0L, accounting.currentPageBytes.get())
+    }
+
+    @Test fun staleRequestCannotBeAttributedToNextDocumentWhenUrlIsReused() {
+        val accounting = CefriumPageResourceAccounting()
+        val sharedUrl = "https://cdn.example/shared.js"
+        accounting.beginNavigation("https://first.example", 1L)
+        assertTrue(accounting.registerResource(sharedUrl, "https://first.example", 1L))
+        accounting.beginNavigation("https://next.example", 2L)
+        assertFalse(accounting.registerResource(sharedUrl, "https://next.example", 2L))
+        assertFalse(accounting.completeResource(sharedUrl, 4096L))
+        assertEquals(0L, accounting.currentPageBytes.get())
+        val nextResource = "https://cdn.example/next.js"
+        assertTrue(accounting.registerResource(nextResource, "https://next.example", 2L))
+        assertTrue(accounting.completeResource(nextResource, 2048L))
+        assertEquals(2048L, accounting.currentPageBytes.get())
+    }
+
+    @Test fun blockedRequestsFromPreviousDocumentCannotIncrementCurrentPage() {
+        val accounting = CefriumPageResourceAccounting()
+        accounting.beginNavigation("https://first.example", 1L)
+        accounting.beginNavigation("https://next.example", 2L)
+        assertFalse(accounting.recordBlockedRequest("https://first.example", 1L))
+        assertEquals(0, accounting.currentPageBlockedRequests.get())
+        assertTrue(accounting.recordBlockedRequest("https://next.example", 2L))
+        assertEquals(1, accounting.currentPageBlockedRequests.get())
     }
 }

@@ -123,9 +123,9 @@ class IsolatedGeckoActivity : ComponentActivity() {
                 worker = executor,
                 isClosing = { closing },
                 isRuntimeStarted = { runtimeStarted },
-                onVerifiedReady = { port ->
-                    resetGuestTorStateAfterVerifiedRecovery()
-                    startGecko(port)
+                onVerifiedReady = { verifiedExit ->
+                    resetGuestTorStateAfterVerifiedRecovery(verifiedExit)
+                    startGecko(verifiedExit.socksPort)
                 },
                 onTorLost = ::handleTorLoss,
                 onFailure = { message -> fail(message, retry = { stopTor(); startTor() }) }
@@ -598,8 +598,8 @@ class IsolatedGeckoActivity : ComponentActivity() {
      * restored here only after verification succeeds; their appearance and
      * layout are unchanged.
      */
-    private fun resetGuestTorStateAfterVerifiedRecovery() {
-        val wasInLoss = guestTorIsolationState.resetAfterVerifiedRecovery()
+    private fun resetGuestTorStateAfterVerifiedRecovery(verifiedExit: VerifiedGuestTorExit) {
+        val wasInLoss = guestTorIsolationState.resetAfterVerifiedRecovery(verifiedExit)
         if (wasInLoss) {
             runOnUiThread {
                 web.isEnabled = true

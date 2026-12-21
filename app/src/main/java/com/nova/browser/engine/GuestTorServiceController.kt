@@ -20,7 +20,7 @@ internal class GuestTorServiceController(
     private val worker: Executor,
     private val isClosing: () -> Boolean,
     private val isRuntimeStarted: () -> Boolean,
-    private val onVerifiedReady: (Int) -> Unit,
+    private val onVerifiedReady: (VerifiedGuestTorExit) -> Unit,
     private val onTorLost: (String) -> Unit,
     private val onFailure: (String) -> Unit
 ) {
@@ -94,7 +94,7 @@ internal class GuestTorServiceController(
                     mainHandler.post {
                         if (isClosing() || connectionGeneration != bindingGeneration ||
                             currentService !== connectedService || !isReady) return@post
-                        if (verified && connectedService.socksPort == port) onVerifiedReady(port)
+                        if (verified && connectedService.socksPort == port) onVerifiedReady(VerifiedGuestTorExit(port))
                         else fail("Tor could not establish a verified Tor exit.", expectedGeneration = connectionGeneration)
                     }
                 }

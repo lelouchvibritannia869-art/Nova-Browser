@@ -6,8 +6,23 @@ internal class BrowserTabCollection(initialTabs: List<BrowserTab>) : AbstractMut
 
     override val size: Int get() = items.size
     override fun get(index: Int): BrowserTab = items[index]
-    override fun set(index: Int, element: BrowserTab): BrowserTab = items.set(index, element)
-    override fun add(index: Int, element: BrowserTab) { items.add(index, element) }
+
+    override fun set(index: Int, element: BrowserTab): BrowserTab {
+        items[index] // Validate the index before checking ID uniqueness.
+        require(items.indices.none { it != index && items[it].id == element.id }) {
+            "A tab collection cannot contain duplicate tab IDs"
+        }
+        return items.set(index, element)
+    }
+
+    override fun add(index: Int, element: BrowserTab) {
+        require(index in 0..items.size) { "Tab insertion index is out of bounds" }
+        require(items.none { it.id == element.id }) {
+            "A tab collection cannot contain duplicate tab IDs"
+        }
+        items.add(index, element)
+    }
+
     override fun removeAt(index: Int): BrowserTab = items.removeAt(index)
 }
 

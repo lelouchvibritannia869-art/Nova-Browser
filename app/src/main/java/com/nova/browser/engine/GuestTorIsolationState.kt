@@ -34,8 +34,8 @@ internal class GuestTorIsolationState {
     }
 
     /** Must be called only after a fresh Tor exit has been verified. */
-    fun resetAfterVerifiedRecovery(): Boolean = synchronized(lock) {
-        if (!lost && !lossHandled && !navigationSuspended) {
+    fun resetAfterVerifiedRecovery(verifiedExit: VerifiedGuestTorExit): Boolean = synchronized(lock) {
+        if (verifiedExit.socksPort !in 1..65_535 || !lost && !lossHandled && !navigationSuspended) {
             false
         } else {
             lost = false
