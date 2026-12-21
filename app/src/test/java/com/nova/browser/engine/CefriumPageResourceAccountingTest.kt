@@ -35,6 +35,23 @@ class CefriumPageResourceAccountingTest {
         assertEquals(2048L, accounting.currentPageBytes.get())
     }
 
+    @Test fun documentHistoryOverflowFailsClosedWithoutAttributingBytes() {
+        val accounting = CefriumPageResourceAccounting()
+        repeat(512) { index ->
+            accounting.beginNavigation("https://example.com/document/$index", index + 1L)
+        }
+
+        val overflowPage = "https://example.com/document/overflow"
+        val resource = "https://cdn.example/overflow.js"
+        accounting.beginNavigation(overflowPage, 513L)
+
+        assertFalse(accounting.registerResource(resource, overflowPage, 513L))
+        assertFalse(accounting.recordBlockedRequest(overflowPage, 513L))
+        assertFalse(accounting.completeResource(resource, 2048L))
+        assertEquals(0L, accounting.currentPageBytes.get())
+        assertEquals(0, accounting.currentPageBlockedRequests.get())
+    }
+
     @Test fun blockedRequestsFromPreviousDocumentCannotIncrementCurrentPage() {
         val accounting = CefriumPageResourceAccounting()
         accounting.beginNavigation("https://first.example", 1L)
