@@ -78,5 +78,5 @@ configure<org.jlleitschuh.gradle.ktlint.KtlintExtension> {
 }
 
 detekt {
-    failOnSeverity.set(dev.detekt.gradle.FailOnSeverity.Never)
+    failOnSeverity.set(dev.detekt.gradle.extensions.FailOnSeverity.Never)
 }
