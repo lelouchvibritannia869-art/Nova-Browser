@@ -172,7 +172,7 @@ class CefriumBrowserEngine(
                     return true
                 }
                 if (isHttpRequest) {
-                    pageResourceAccounting.registerResource(requestUrl, owner, requestGeneration)
+                    pageResourceAccounting.registerResource(requestUrl, owner, requestGeneration, request.isMainFrame)
                     if (request.method.equals("GET", true)) {
                         val state = captureState
                         if (request.isMainFrame) state?.targetUrl = requestUrl

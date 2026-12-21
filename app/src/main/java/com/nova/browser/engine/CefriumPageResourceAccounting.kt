@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** Per-document resource accounting shared by asynchronous Cefrium callbacks. */
 internal class CefriumPageResourceAccounting {
-    private data class ResourceOwner(val owner: String, val generation: Long)
+    private data class ResourceOwner(val owner: String, val generation: Long, val isMainFrame: Boolean)
 
     private val lock = Any()
     private val resourceOwners = mutableMapOf<String, ResourceOwner>()
@@ -69,7 +69,12 @@ internal class CefriumPageResourceAccounting {
     }
 
     /** Rejects stale, duplicate or cross-generation ambiguous requests rather than misattributing them. */
-    fun registerResource(url: String, owner: String, generation: Long): Boolean = synchronized(lock) {
+    fun registerResource(
+        url: String,
+        owner: String,
+        generation: Long,
+        isMainFrame: Boolean = false
+    ): Boolean = synchronized(lock) {
         val normalizedUrl = url.substringBefore('#')
         val normalizedOwner = owner.substringBefore('#')
         if (trackingDisabled || normalizedUrl.isBlank() || normalizedOwner.isBlank() ||
@@ -77,12 +82,13 @@ internal class CefriumPageResourceAccounting {
             normalizedOwner in ambiguousPageUrls || normalizedUrl in ambiguousResourceUrls
         ) return@synchronized false
         if (normalizedUrl !in resourceOwners && resourceOwners.size >= MAX_PENDING_RESOURCE_OWNERS) {
+            markAmbiguous(normalizedUrl)
             return@synchronized false
         }
 
         val existing = resourceOwners[normalizedUrl]
         if (existing == null) {
-            resourceOwners[normalizedUrl] = ResourceOwner(normalizedOwner, generation)
+            resourceOwners[normalizedUrl] = ResourceOwner(normalizedOwner, generation, isMainFrame)
             true
         } else {
             // URL-only completion callbacks cannot distinguish concurrent duplicate requests.
@@ -104,7 +110,7 @@ internal class CefriumPageResourceAccounting {
         }
         val entry = resourceOwners.remove(old) ?: return@synchronized
         if (new in ambiguousResourceUrls) return@synchronized
-        val redirected = entry.copy(owner = if (entry.owner == old) new else entry.owner)
+        val redirected = entry.copy(owner = if (entry.isMainFrame) new else entry.owner)
         val existing = resourceOwners[new]
         if (existing == null) {
             if (resourceOwners.size < MAX_PENDING_RESOURCE_OWNERS) resourceOwners[new] = redirected
