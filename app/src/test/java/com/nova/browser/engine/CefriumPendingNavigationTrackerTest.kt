@@ -14,6 +14,15 @@ class CefriumPendingNavigationTrackerTest {
         assertEquals(PendingNavigationStart.Matched(2L), tracker.consumeLoadStart("https://second.example", 2L))
     }
 
+    @Test fun stalePendingRequestKeepsItsOriginalGeneration() {
+        val tracker = CefriumPendingNavigationTracker()
+        tracker.reserve("https://first.example", 1L)
+        tracker.reserve("https://second.example", 2L)
+
+        assertEquals(1L, tracker.generationFor("https://first.example"))
+        assertEquals(2L, tracker.generationFor("https://second.example"))
+    }
+
     @Test fun redirectMovesPendingGenerationToFinalUrl() {
         val tracker = CefriumPendingNavigationTracker()
         tracker.reserve("http://first.example", 4L)
