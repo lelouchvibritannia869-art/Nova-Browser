@@ -21,10 +21,10 @@ internal class BrowserDownloadPublisher(
     private fun runOnUiThread(action: () -> Unit) = activity.runOnUiThread { action() }
 
     fun saveCefriumDownload(sourceUrl: String, title: String, sourcePath: String) {
-        downloadExecutor.execute {
+        executor.execute {
             val source = File(sourcePath)
             if (!source.isFile) {
-                runOnUiThread { Toast.makeText(this, "Cefrium download file was not found", Toast.LENGTH_LONG).show() }
+                runOnUiThread { Toast.makeText(activity, "Cefrium download file was not found", Toast.LENGTH_LONG).show() }
                 return@execute
             }
             val fileName = title.ifBlank { source.name }.replace(Regex("[\\\\/:*?\"<>|]"), "_")
@@ -47,11 +47,11 @@ internal class BrowserDownloadPublisher(
                 }, null, null)
                 downloads.recordCompleted(sourceUrl, fileName, destination.toString())
                 source.delete()
-                runOnUiThread { Toast.makeText(this, "Saved to Downloads/Nova", Toast.LENGTH_LONG).show() }
+                runOnUiThread { Toast.makeText(activity, "Saved to Downloads/Nova", Toast.LENGTH_LONG).show() }
             } catch (error: Exception) {
                 destination?.let { runCatching { contentResolver.delete(it, null, null) } }
                 runOnUiThread {
-                    Toast.makeText(this, "Downloaded, but could not publish to Downloads: " + (error.message ?: "storage error"), Toast.LENGTH_LONG).show()
+                    Toast.makeText(activity, "Downloaded, but could not publish to Downloads: " + (error.message ?: "storage error"), Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -65,7 +65,7 @@ internal class BrowserDownloadPublisher(
             .ifBlank { sourceUrl.substringAfterLast('/').substringBefore('?').ifBlank { "nova-download" } }
         val fileName = suggested.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120).ifBlank { "nova-download" }
         val mime = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
-        downloadExecutor.execute {
+        executor.execute {
             var destination: Uri? = null
             try {
                 val values = ContentValues().apply {
@@ -78,10 +78,10 @@ internal class BrowserDownloadPublisher(
                 body.use { input -> output.use { input.copyTo(it) } }
                 contentResolver.update(destination!!, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 downloads.recordCompleted(sourceUrl, fileName, destination.toString())
-                runOnUiThread { Toast.makeText(this, "Saved to Downloads/Nova", Toast.LENGTH_LONG).show() }
+                runOnUiThread { Toast.makeText(activity, "Saved to Downloads/Nova", Toast.LENGTH_LONG).show() }
             } catch (error: Exception) {
                 runCatching { body.close() }; destination?.let { runCatching { contentResolver.delete(it, null, null) } }
-                runOnUiThread { Toast.makeText(this, "Download failed: ${error.message ?: "storage error"}", Toast.LENGTH_LONG).show() }
+                runOnUiThread { Toast.makeText(activity, "Download failed: ${error.message ?: "storage error"}", Toast.LENGTH_LONG).show() }
             }
         }
     }

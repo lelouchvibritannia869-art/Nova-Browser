@@ -138,14 +138,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 
 class MainActivity : ComponentActivity() {
-    private data class PageSummaryRequest(val tabId: String, val engine: BrowserEngine, val url: String)
+    internal data class PageSummaryRequest(val tabId: String, val engine: BrowserEngine, val url: String)
     private data class PendingGeckoFilePrompt(
         val tabId: String,
         val engine: GeckoBrowserEngine,
         val prompt: FilePrompt,
         val result: GeckoResult<PromptResponse>
     )
-    @Volatile private var pendingPageSummaryRequest: PageSummaryRequest? = null
+    @Volatile internal var pendingPageSummaryRequest: PageSummaryRequest? = null
     private var pendingBrowserSyncRefresh = false
     internal lateinit var browser: BrowserEngine
     internal lateinit var history: NavigationHistoryRepository
