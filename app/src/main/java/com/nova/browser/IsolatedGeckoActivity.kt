@@ -83,10 +83,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         set(value) { IsolatedGeckoProcessState.torReady = value }
     @Volatile private var closing = false
     @Volatile private var torBindingGeneration = 0L
-    @Volatile private var torLost = false
-    @Volatile private var torLossHandled = false
-    private val torStateLock = Any()
-    @Volatile private var guestNavigationSuspended = false
+    private val guestTorIsolationState = GuestTorIsolationState()
     private var runtimeStarted = false
     @Volatile private var loadedPageUrl = ""
     @Volatile private var pageLoading = false
@@ -130,7 +127,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private val guest get() = mode == TabMode.GUEST
     private val route get() = if (guest) BrowserNetworkRoute.TOR else BrowserNetworkRoute.DIRECT
     /** Guest browsing is suspended because Tor is unavailable. Fail-closed: never direct. */
-    private val guestTorSuspended get() = guest && torLost
+    private val guestTorSuspended get() = guest && guestTorIsolationState.torLost
 
     private val torReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -585,16 +582,8 @@ class IsolatedGeckoActivity : ComponentActivity() {
      * Must not be implemented by simply calling onDestroy() from a receiver.
      */
     private fun handleTorLoss(reason: String) {
-        val alreadyHandled = synchronized(torStateLock) {
-            if (torLossHandled || closing) true else {
-                torLossHandled = true
-                torLost = true
-                torReady = false
-                guestNavigationSuspended = true
-                false
-            }
-        }
-        if (alreadyHandled) return
+        if (!guestTorIsolationState.beginLoss(closing)) return
+        torReady = false
 
         runOnUiThread {
             status.text = "Guest · Tor lost"
@@ -683,22 +672,15 @@ class IsolatedGeckoActivity : ComponentActivity() {
      * Resets the Tor-loss fail-closed state only after a genuinely verified
      * Tor recovery. Restores Guest navigation and control state.
      *
-     * Reset is gated on [torLost] / [torLossHandled] / [guestNavigationSuspended]
+     * Reset is gated on [guestTorIsolationState]
      * so a fresh start (not in loss) is a no-op and a previous failure cannot
      * be mistaken for a recovery. The enabled state of existing controls is
      * restored here only after verification succeeds; their appearance and
      * layout are unchanged.
      */
     private fun resetGuestTorStateAfterVerifiedRecovery() {
-        val wasInLoss = synchronized(torStateLock) {
-            if (!torLost && !torLossHandled && !guestNavigationSuspended) false else {
-                torLost = false
-                torLossHandled = false
-                guestNavigationSuspended = false
-                torReady = true
-                true
-            }
-        }
+        val wasInLoss = guestTorIsolationState.resetAfterVerifiedRecovery()
+        if (wasInLoss) torReady = true
         if (wasInLoss) {
             runOnUiThread {
                 web.isEnabled = true
@@ -734,7 +716,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private fun isAgentSessionAvailable(expectedSession: GeckoSession): Boolean {
         if (closing || !runtimeStarted || !activityResumed || session !== expectedSession) return false
         if (!guest) return true
-        return !torLost && torReady && torBound && torService?.socksPort?.let { it in 1..65535 } == true
+        return !guestTorIsolationState.torLost && torReady && torBound && torService?.socksPort?.let { it in 1..65535 } == true
     }
 
     /** Creates an agent runtime bound to this isolated session; Guest provider requests use the live Tor SOCKS route. */

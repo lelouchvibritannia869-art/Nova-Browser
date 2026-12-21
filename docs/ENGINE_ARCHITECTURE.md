@@ -19,7 +19,7 @@ This document records the runtime boundaries that code changes must preserve. It
 - `BrowserNetworkRoutingPolicy` decides which engine and browser-scoped route are valid for a tab mode. It must never create an Android-wide VPN.
 - `CefriumBrowserEngine` adapts Cefrium APIs and owns its Cefrium browser/profile lifecycle. The 1VPN proxy must be configured successfully before protected browsing continues; proxy failure must not silently become direct traffic. `CefriumProxyFailureRegistry` routes proxy failures to the owning browser.
 - `GeckoBrowserEngine` adapts GeckoView for normal-tab fallback and native Gecko features.
-- `IsolatedGeckoActivity` owns the dedicated Private/Guest activity lifecycle and Gecko runtime/session. Guest Tor startup, verification, loss, and recovery remain fail-closed.
+- `IsolatedGeckoActivity` owns the dedicated Private/Guest activity lifecycle and Gecko runtime/session. Guest Tor startup, verification, and Android/Gecko side effects remain here. `GuestTorIsolationState` owns the thread-safe loss/recovery transition flags and is unit tested.
 - `EphemeralContextRegistry` tracks Private and Guest context ownership and cleanup. A failed session close must retain its context identity until cleanup succeeds; never reuse a context while an older session may still be alive.
 - `GeckoTorRuntimeConfig` configures SOCKS5 remote DNS and disables direct proxy fallback. `TorProxyAvailability` verifies both the local SOCKS handshake and an external Tor exit before Guest navigation is enabled.
 
