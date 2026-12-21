@@ -109,7 +109,10 @@ internal class CefriumPageResourceAccounting {
             return@synchronized
         }
         val entry = resourceOwners.remove(old) ?: return@synchronized
-        if (new in ambiguousResourceUrls) return@synchronized
+        if (new in ambiguousResourceUrls) {
+            resourceOwners.remove(new)
+            return@synchronized
+        }
         val redirected = entry.copy(owner = if (entry.isMainFrame) new else entry.owner)
         val existing = resourceOwners[new]
         if (existing == null) {
@@ -123,7 +126,11 @@ internal class CefriumPageResourceAccounting {
 
     fun completeResource(url: String, receivedBytes: Long): Boolean = synchronized(lock) {
         val normalizedUrl = url.substringBefore('#')
-        if (trackingDisabled || normalizedUrl in ambiguousResourceUrls) return@synchronized false
+        if (trackingDisabled) return@synchronized false
+        if (normalizedUrl in ambiguousResourceUrls) {
+            resourceOwners.remove(normalizedUrl)
+            return@synchronized false
+        }
         val owner = resourceOwners.remove(normalizedUrl) ?: return@synchronized false
         if (owner.generation != currentGeneration || owner.owner != currentPageUrl ||
             owner.owner in ambiguousPageUrls
@@ -157,6 +164,8 @@ internal class CefriumPageResourceAccounting {
 
     private fun markAmbiguous(url: String) {
         if (url.isBlank()) return
+        resourceOwners.remove(url)
+        if (url in ambiguousResourceUrls) return
         if (ambiguousResourceUrls.size >= MAX_AMBIGUOUS_RESOURCE_URLS) {
             trackingDisabled = true
             resourceOwners.clear()
