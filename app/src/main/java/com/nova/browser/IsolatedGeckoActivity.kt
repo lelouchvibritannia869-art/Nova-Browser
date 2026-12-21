@@ -1,7 +1,5 @@
 package com.nova.browser
 
-import com.nova.browser.ai.BrowserAgentDownloadUrlPolicy
-
 import android.app.AlertDialog
 import android.content.*
 import android.content.res.Configuration
@@ -49,7 +47,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         const val EXTRA_MODE = "com.nova.browser.extra.ISOLATED_GECKO_MODE"
         const val EXTRA_INITIAL_URL = "com.nova.browser.extra.ISOLATED_GECKO_URL"
         private const val REQUEST_SAVE_ISOLATED_DOWNLOAD = 8417
-        private const val MAX_ISOLATED_DOWNLOAD_BYTES = 250L * 1024L * 1024L
+        private const val MAX_ISOLATED_DOWNLOAD_BYTES = IsolatedGeckoDownloadPolicy.MAX_DOWNLOAD_BYTES
     }
     private lateinit var mode: TabMode
     private lateinit var settings: BrowserSettingsRepository
@@ -1052,7 +1050,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         val mimeType = response.headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value
             ?.substringBefore(';')?.trim()?.takeIf { it.contains('/') } ?: "application/octet-stream"
         val fallbackName = runCatching { URI(responseUrl).path.substringAfterLast('/').takeIf { it.isNotBlank() } }.getOrNull() ?: "download"
-        val displayName = fallbackName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120).ifBlank { "download" }
+        val displayName = IsolatedGeckoDownloadPolicy.sanitizeDisplayName(fallbackName)
         val folder = File(isolatedProfileDir ?: cacheDir, "downloads").apply { mkdirs() }
         val temp = File(folder, "${UUID.randomUUID()}-$displayName")
         downloadExecutor.execute {

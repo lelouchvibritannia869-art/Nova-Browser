@@ -1240,41 +1240,6 @@ class MainActivity : ComponentActivity() {
         ).show()
     }
 
-    private fun restartLiveSessionsForPrivacyChange(rollbackSettings: () -> Unit): Boolean {
-        val activeId = tabManager.activeTabId ?: return true
-        val failed = mutableListOf<String>()
-        engines.entries.toList().forEach { (id, engine) ->
-            runCatching { engine.setActive(false) }
-            if (runCatching { engine.close() }.isSuccess) engines.remove(id, engine) else {
-                failed += id
-                if (id == activeId) runCatching { engine.setActive(true) }
-            }
-        }
-        if (failed.isNotEmpty()) {
-            // Never show a new 1VPN/Tor route label for an engine that kept its old route.
-            rollbackSettings()
-            browserContainer.removeAllViews()
-            runCatching { selectTab(activeId) }
-            Toast.makeText(this, "Privacy settings were not applied because an engine could not close safely. Previous routing settings were restored.", Toast.LENGTH_LONG).show()
-            return false
-        }
-        browserContainer.removeAllViews()
-        val restarted = selectTab(activeId)
-        if (!restarted) {
-            rollbackSettings()
-            // Any engine created during the failed restart may have captured the
-            // rejected routing settings. Retire or quarantine every such instance
-            // before restoring the active tab under the rolled-back settings.
-            engines.toList().forEach { (id, engine) -> discardEngineAfterFailedActivation(id, engine) }
-            splitSecondaryTabId = null
-            browserContainer.removeAllViews()
-            runCatching { selectTab(activeId) }
-            Toast.makeText(this, "Nova could not restart the browser with the new settings. Previous routing settings were restored; Split View was closed for safety.", Toast.LENGTH_LONG).show()
-            return false
-        }
-        return true
-    }
-
     private fun showMenu(anchor: View) {
         PopupMenu(this, anchor).apply {
             menu.add("New tab").setOnMenuItemClickListener { createTab(); true }
@@ -1639,7 +1604,7 @@ class MainActivity : ComponentActivity() {
         val raw = input.trim(); if (raw.isEmpty()) return
         val resolved = runCatching { com.nova.browser.engine.NovaCore.resolveNavigation(raw) }.getOrNull()
         if (resolved == null) { Toast.makeText(this, "This address is not supported", Toast.LENGTH_SHORT).show(); return }
-        val target = if (resolved.startsWith("SEARCH:")) settings.read().searchProvider.template + URLEncoder.encode(resolved.removePrefix("SEARCH:"), "UTF-8") else resolved
+        val target = BrowserNavigationInputPolicy.searchTarget(resolved, settings.read().searchProvider.template)
         navigate(target)
     }
 
