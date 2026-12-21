@@ -10,7 +10,7 @@ import android.net.NetworkCapabilities
 object NovaHomePage {
     private const val BEST_SCORE_PREFS = "nova_2048"
     private const val BEST_SCORE_KEY = "best_score"
-    const val BEST_SCORE_TITLE_PREFIX = "nova2048best:"
+    const val BEST_SCORE_TITLE_PREFIX = NovaHomePageRenderer.BEST_SCORE_TITLE_PREFIX
 
     fun bestScore(context: Context): Int = context.getSharedPreferences(BEST_SCORE_PREFS, Context.MODE_PRIVATE)
         .getInt(BEST_SCORE_KEY, 0).coerceAtLeast(0)

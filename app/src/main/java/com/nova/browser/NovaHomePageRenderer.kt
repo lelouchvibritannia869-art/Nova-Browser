@@ -6,6 +6,8 @@ import java.util.Base64
 
 /** Builds the self-contained local start-page document without owning browser state. */
 internal object NovaHomePageRenderer {
+    const val BEST_SCORE_TITLE_PREFIX = "nova2048best:"
+
     fun render(
         provider: SearchProvider,
         theme: HomePageTheme = HomePageTheme.KALI_DRAGON,
