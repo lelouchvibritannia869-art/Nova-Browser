@@ -1,47 +1,54 @@
 # Nova browser engine architecture
 
-This document records the runtime boundaries that code changes must preserve. It describes Nova's current architecture; it does not claim Tor Browser equivalence or device-wide VPN coverage.
+This document records the runtime boundaries that code changes must preserve. It describes Nova's current implementation; it does not claim Tor Browser equivalence or device-wide VPN coverage.
 
-## Engine selection
+## Engine and storage selection
 
 | Browser context | Engine | Network route | Storage boundary |
 | --- | --- | --- | --- |
-| Normal tab | Cefrium by default; GeckoView only when an explicit supported fallback/override is selected | Direct, or 1VPN through the Cefrium profile | Normal browser profile |
-| Private tab | GeckoView only | Direct | Private Gecko context/profile, separate from normal and Guest |
-| Guest tab | GeckoView only | Tor SOCKS, fail-closed | Guest Gecko context/profile, separate from normal and Private |
+| Normal tab | Cefrium by default; GeckoView only for an explicit supported fallback/override | Direct or browser-scoped 1VPN through the Cefrium profile | Normal browser profile |
+| Private tab | GeckoView only | Direct | Dedicated Private Gecko runtime/profile and ephemeral context |
+| Guest tab | GeckoView only | Embedded Tor SOCKS, fail-closed | Dedicated Guest Gecko runtime/profile and ephemeral context |
 
-`BrowserNetworkRoutingPolicy` is the authoritative mapping from tab mode and 1VPN state to an engine/route plan. `EngineSelectionPolicy` provides the default engine preference. Keep both policies pure and covered by unit tests.
+`BrowserNetworkRoutingPolicy` is the authoritative mapping from tab mode and 1VPN state to an engine/route plan. `EngineSelectionPolicy` supplies the default engine preference. Keep both policies pure and covered by JVM unit tests.
 
-## Core ownership
+## Core ownership map
 
-- `BrowserEngine` is the UI-facing engine contract. It owns no profile selection or cross-engine storage migration.
-- `BrowserTabManager` owns tab metadata and active-tab selection, not WebView/Gecko session instances.
-- `BrowserNetworkRoutingPolicy` decides which engine and browser-scoped route are valid for a tab mode. It must never create an Android-wide VPN.
-- `CefriumBrowserEngine` adapts Cefrium APIs and owns its Cefrium browser/profile lifecycle. The 1VPN proxy must be configured successfully before protected browsing continues; proxy failure must not silently become direct traffic. `CefriumProxyFailureRegistry` routes proxy failures to the owning browser.
-- `GeckoBrowserEngine` adapts GeckoView for normal-tab fallback and native Gecko features.
-- `IsolatedGeckoActivity` owns the dedicated Private/Guest activity lifecycle and Gecko runtime/session. Guest Tor startup, verification, and Android/Gecko side effects remain here. `GuestTorIsolationState` owns the thread-safe loss/recovery transition flags and is unit tested.
-- `EphemeralContextRegistry` tracks Private and Guest context ownership and cleanup. A failed session close must retain its context identity until cleanup succeeds; never reuse a context while an older session may still be alive.
-- `GeckoTorRuntimeConfig` configures SOCKS5 remote DNS and disables direct proxy fallback. `TorProxyAvailability` verifies both the local SOCKS handshake and an external Tor exit before Guest navigation is enabled.
+- `BrowserEngine` is the UI-facing engine contract. It owns no profile selection and performs no cross-engine storage migration.
+- `BrowserEngineFactory` validates that only Normal tabs are constructed in `MainActivity`, applies the pure network plan, and creates the selected Cefrium or Gecko fallback adapter. Private and Guest creation stays in the isolated Gecko Activity.
+- `BrowserTab` and `BrowserTabManager` own tab metadata and active-tab selection, not WebView/Gecko session instances.
+- `EngineSelectionPolicy`, `BrowserNetworkRoutingPolicy`, `BrowserEngineEvictionPolicy`, `SafeEngineHandoffPolicy`, `PictureInPicturePolicy`, `SplitViewPolicy`, and `MemoryBudgetPolicy` are policy-only components. They should remain independent of Android UI classes wherever practical.
+- `CefriumBrowserEngine` owns its Cefrium browser instance, content interception, navigation callbacks, offline capture, and page-data accounting.
+- `CefriumNetworkRouteController` owns Cefrium profile proxy configuration, 1VPN host rotation, protected-route failure state, and proxy callback cleanup. `CefriumProxyFailureRegistry` dispatches failures to the owning browser only.
+- `GeckoBrowserEngine` adapts GeckoView for normal-tab fallback and native Gecko features. `GeckoRuntimeSettingsConfigurator` applies shared secure-DNS and runtime privacy settings to both normal fallback and isolated Gecko runtimes.
+- `IsolatedGeckoActivity` owns the dedicated Private/Guest UI and GeckoSession delegates. It remains the integration boundary for navigation, page-reader/firewall bridges, and the isolated browser-agent adapter.
+- `IsolatedGeckoRuntimeOwner` creates and releases the isolated GeckoRuntime, profile directory, and Guest Tor YAML file. Runtime/profile cleanup is centralized there; session delegates remain with the Activity.
+- `GuestTorServiceController` owns embedded Tor service binding, status receiver registration, SOCKS-port readiness waiting, generation cancellation, and external Tor-exit verification. It does not create or control Gecko sessions.
+- `GuestTorIsolationState` owns only the thread-safe loss/recovery transition flags. Android service and Gecko side effects remain in their respective owners.
+- `GeckoTorRuntimeConfig` configures SOCKS5, remote DNS, and no direct proxy failover. `TorProxyAvailability` verifies the SOCKS handshake and requires the Tor check API's JSON boolean `IsTor: true` before Guest startup/recovery is accepted.
 
 ## Guest Tor lifecycle
 
-1. Bind the embedded Tor service and wait for its SOCKS port.
-2. Verify the SOCKS handshake and verify the external Tor check response (`IsTor` must be the JSON boolean `true`).
-3. Create a fresh Gecko runtime profile and a Guest-only context; configure SOCKS5, remote DNS, no direct fallback, and disable WebRTC paths that could bypass Tor.
-4. Enable navigation only after Gecko's required security bridge is ready.
-5. On Tor loss, suspend navigation and in-flight Guest network operations. Do not fall back to direct or 1VPN.
-6. Resume only after a new Tor exit has been verified and the Guest session has been safely recreated.
-7. On close, clear Guest profile artifacts and context only after the owning Gecko session has closed successfully.
+1. Guest mode creates a `GuestTorServiceController`; Private mode does not start or stop the Tor service.
+2. The controller binds the embedded Tor service and waits for a valid SOCKS port. Stale callbacks are rejected using a binding generation.
+3. The controller verifies a real Tor exit before invoking the Activity's Gecko startup callback.
+4. `IsolatedGeckoRuntimeOwner` creates a fresh Guest profile and Tor-only Gecko runtime configuration. The Activity opens a new GeckoSession and waits for the required firewall bridge before allowing navigation.
+5. On Tor loss, `GuestTorIsolationState` accepts only the first loss transition. The Activity suspends controls, cancels Guest network work, closes the Gecko session/runtime, and offers an explicit retry.
+6. Recovery requires a new SOCKS port and a fresh `IsTor: true` check. Only then is a new Guest Gecko runtime/session created and navigation restored.
+7. Shutdown closes the session before the runtime/profile and Tor service are released. Temporary profile/config artifacts are removed by the runtime owner.
 
-## Change rules
+There is no direct or 1VPN fallback for Guest. A failed Tor bootstrap or verification leaves Guest browsing unavailable. Source-level tests do not replace physical-device Tor verification.
 
-- Do not share cookies, caches, profiles, or session state across Cefrium and GeckoView.
-- Do not migrate an active page between engines unless a separate, explicit safe-handoff policy permits it; never claim storage continuity.
-- Private and Guest remain GeckoView-only. Guest is Tor-only.
-- Keep route and lifecycle policies independent of Android UI classes so they can be unit tested.
-- Treat engine shutdown and profile cleanup as fallible operations; retain ownership state on failure.
-- Validate changes with unit tests, Android build, and instrumentation tests. Source-level policy tests do not replace physical-device Tor verification.
+## Cefrium and 1VPN boundaries
 
-## Kotlin quality checks
+- Cefrium's protected route must be configured successfully before protected browsing continues. A proxy failure marks the route failed and blocks requests; it must never silently become direct traffic.
+- 1VPN is browser-scoped through the Cefrium profile. It is not an Android `VpnService` and does not route unrelated apps.
+- Guest Tor is not routed through Cefrium; Guest remains GeckoView-only.
+- Do not share cookies, caches, profiles, or session state across Cefrium and GeckoView. Do not claim storage continuity after an engine handoff.
 
-`ktlintCheck` and `detekt` are wired into Android CI. Their initial adoption is report-only because the repository has existing code that has not yet been normalized. Findings must be reviewed and fixed in focused batches; once the existing baseline is clean, change both plugins to fail CI on new violations.
+## Change and verification rules
+
+- Keep route and lifecycle policies independent of Android UI classes where possible so they can be unit tested.
+- Treat engine shutdown and profile cleanup as fallible operations; preserve ownership state until cleanup has been attempted.
+- Validate changes with JVM unit tests, Android builds, and instrumentation tests. Source-level Tor policy tests do not prove physical-device anonymity or leak resistance.
+- `ktlintCheck` and `detekt` are wired into Android CI in report-only mode while the existing baseline is inventoried. Review and fix findings in focused batches, then make new violations blocking once the baseline is clean.

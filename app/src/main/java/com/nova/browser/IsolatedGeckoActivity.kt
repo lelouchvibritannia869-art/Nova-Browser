@@ -5,7 +5,6 @@ import android.content.*
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
-import android.os.IBinder
 import android.os.Process
 import android.text.InputType
 import android.view.Gravity
@@ -14,7 +13,6 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.*
 import androidx.activity.ComponentActivity
-import androidx.core.content.ContextCompat
 import com.nova.browser.data.BrowserSettingsRepository
 import com.nova.browser.data.FirewallRuleRepository
 import com.nova.browser.ai.BrowserAgentRuntime
@@ -30,7 +28,6 @@ import com.nova.browser.ai.BrowserAgentStepGate
 import com.nova.browser.ai.BrowserAgentDownloadUrlPolicy
 import com.nova.browser.engine.*
 import org.mozilla.geckoview.*
-import org.torproject.jni.TorService
 import java.io.File
 import java.io.FileOutputStream
 import java.net.Proxy
@@ -73,16 +70,14 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private val agentTabId = UUID.randomUUID().toString()
     private var agentEngineAdapter: IsolatedGeckoAgentEngineAdapter? = null
     private var runtime: GeckoRuntime? = null
+    private val geckoRuntimeOwner by lazy { IsolatedGeckoRuntimeOwner(applicationContext, cacheDir) }
     private var isolatedProfileDir: File? = null
-    private var torService: TorService? = null
-    private var torConnection: ServiceConnection? = null
-    private var torBound = false
-    private var receiverRegistered = false
-    private var torReady: Boolean
-        get() = IsolatedGeckoProcessState.torReady
-        set(value) { IsolatedGeckoProcessState.torReady = value }
+    private var torConfigFile: File? = null
     @Volatile private var closing = false
-    @Volatile private var torBindingGeneration = 0L
+    private var torController: GuestTorServiceController? = null
+    private val torService get() = torController?.service
+    private val torBound get() = torController?.isBound == true
+    private val torReady get() = torController?.isReady == true
     private val guestTorIsolationState = GuestTorIsolationState()
     private var runtimeStarted = false
     @Volatile private var loadedPageUrl = ""
@@ -129,18 +124,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     /** Guest browsing is suspended because Tor is unavailable. Fail-closed: never direct. */
     private val guestTorSuspended get() = guest && guestTorIsolationState.torLost
 
-    private val torReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            val status = intent.getStringExtra(TorService.EXTRA_STATUS)
-            val nowReady = status == TorService.STATUS_ON
-            val wasReady = torReady
-            torReady = nowReady
-            if (guest && wasReady && !nowReady && !closing) {
-                // Tor transitioned to STATUS_OFF (or otherwise lost). Fail closed.
-                handleTorLoss("Tor service status changed to $status")
-            }
-        }
-    }
+
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -149,6 +133,20 @@ class IsolatedGeckoActivity : ComponentActivity() {
             .getOrDefault(TabMode.PRIVATE)
         if (mode != TabMode.PRIVATE && mode != TabMode.GUEST) { finish(); return }
         settings = BrowserSettingsRepository(this)
+        if (guest) {
+            torController = GuestTorServiceController(
+                context = this,
+                worker = executor,
+                isClosing = { closing },
+                isRuntimeStarted = { runtimeStarted },
+                onVerifiedReady = { port ->
+                    resetGuestTorStateAfterVerifiedRecovery()
+                    startGecko(port)
+                },
+                onTorLost = ::handleTorLoss,
+                onFailure = { message -> fail(message, retry = { stopTor(); startTor() }) }
+            )
+        }
         cleanupStaleIsolatedArtifacts()
         buildUi()
         if (guest) startTor() else startGecko(null)
@@ -320,49 +318,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     }
 
     private fun startTor() {
-        torBindingGeneration += 1
-        ContextCompat.registerReceiver(this, torReceiver, IntentFilter(TorService.ACTION_STATUS), ContextCompat.RECEIVER_NOT_EXPORTED)
-        receiverRegistered = true
-        val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-                val service = (binder as? TorService.LocalBinder)?.service
-                if (service == null) { fail("Could not bind Guardian Project TorService.", retry = { stopTor(); startTor() }); return }
-                torService = service
-                val bindingGeneration = torBindingGeneration
-                executor.execute {
-                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(150)
-                    var port = 0
-                    while (!closing && System.nanoTime() < deadline) {
-                        if (torReady) { port = service.socksPort; if (port in 1..65535) break }
-                        try { Thread.sleep(500) } catch (_: InterruptedException) { return@execute }
-                    }
-                    val verified = port in 1..65535 && !closing && TorProxyAvailability.verifiesTorExit(port, 20000)
-                    runOnUiThread {
-                        if (closing || isFinishing || isDestroyed || bindingGeneration != torBindingGeneration || torService !== service || !torReady) return@runOnUiThread
-                        if (verified && service.socksPort == port) {
-                            // Reset Tor-loss fail-closed state only after a
-                            // verified, successful recovery, then restore the
-                            // Guest Gecko session and navigation.
-                            resetGuestTorStateAfterVerifiedRecovery()
-                            startGecko(port)
-                        } else {
-                            fail("Tor could not establish a verified Tor exit.", retry = { stopTor(); startTor() })
-                        }
-                    }
-                }
-            }
-            override fun onServiceDisconnected(name: ComponentName?) {
-                torBindingGeneration += 1
-                torService = null
-                torReady = false
-                if (guest && runtimeStarted && !closing) runOnUiThread {
-                    handleTorLoss("Tor service disconnected")
-                }
-            }
-        }
-        torConnection = connection
-        torBound = runCatching { bindService(Intent(this, TorService::class.java), connection, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
-        if (!torBound) fail("Android could not start the embedded Tor daemon.", retry = { stopTor(); startTor() })
+        torController?.start() ?: fail("Guest Tor controller is unavailable.")
     }
 
     private fun startGecko(port: Int?) {
@@ -376,34 +332,23 @@ class IsolatedGeckoActivity : ComponentActivity() {
         var configFile: File? = null
         var profileDirectory: File? = null
         try {
-            val builder = GeckoRuntimeSettings.Builder()
-            val profile = File(cacheDir, "nova-gecko-profile-${UUID.randomUUID()}")
-            check(profile.mkdirs() || profile.isDirectory) { "Could not create an isolated Gecko profile." }
-            profileDirectory = profile
-            isolatedProfileDir = profile
-            builder.arguments(arrayOf("-profile", profile.absolutePath))
-            if (guest) {
-                val socksPort = requireNotNull(port)
-                val torConfig = File(cacheDir, "nova-guest-gecko-tor-${UUID.randomUUID()}.yaml")
-                configFile = torConfig
-                torConfig.writeText(GeckoTorRuntimeConfig.yaml(socksPort))
-                check(torConfig.isFile && torConfig.length() > 0L) { "Guest Tor configuration is missing or empty." }
-                builder.configFilePath(torConfig.absolutePath)
-            } else builder.configFilePath("")
-            val created = runtime ?: GeckoRuntime.create(applicationContext, builder.build())
-            runtime = created
-            ownedRuntime = created
             val saved = settings.read()
-            if (guest) created.settings.setTrustedRecursiveResolverMode(GeckoRuntimeSettings.TRR_MODE_OFF)
-            else {
-                created.settings.setTrustedRecursiveResolverUri(saved.secureDnsUrl)
-                created.settings.setTrustedRecursiveResolverMode(
-                    if (!saved.secureDnsEnabled) GeckoRuntimeSettings.TRR_MODE_OFF
-                    else if (saved.secureDnsStrict) GeckoRuntimeSettings.TRR_MODE_ONLY else GeckoRuntimeSettings.TRR_MODE_FIRST)
-            }
-            created.settings.setGlobalPrivacyControl(saved.globalPrivacyControl)
-            created.settings.setFingerprintingProtection(guest || saved.fingerprintingProtection)
-            created.settings.setFingerprintingProtectionPrivateBrowsing(true)
+            val resources = geckoRuntimeOwner.create(
+                guest = guest,
+                torPort = port,
+                secureDnsUrl = saved.secureDnsUrl,
+                secureDnsEnabled = saved.secureDnsEnabled,
+                secureDnsStrict = saved.secureDnsStrict,
+                globalPrivacyControl = saved.globalPrivacyControl,
+                fingerprintingProtection = saved.fingerprintingProtection
+            )
+            val created = resources.runtime
+            ownedRuntime = created
+            runtime = created
+            profileDirectory = resources.profileDirectory
+            configFile = resources.torConfigFile
+            isolatedProfileDir = resources.profileDirectory
+            torConfigFile = resources.torConfigFile
             val sessionSettings = GeckoSessionSettings.Builder().usePrivateMode(true)
                 .useTrackingProtection(saved.trackingProtection)
                 .contextId(if (guest) "nova-guest-ephemeral" else "nova-private-ephemeral").build()
@@ -476,10 +421,10 @@ class IsolatedGeckoActivity : ComponentActivity() {
                         GeckoPageReaderBridge.unregisterSession(next)
                         runCatching { web.releaseSession() }
                         runCatching { next.close() }
-                        runCatching { created.shutdown() }
+                        geckoRuntimeOwner.release(created, isolatedProfileDir, torConfigFile)
                         runtime = null
-                        isolatedProfileDir?.let { runCatching { it.deleteRecursively() } }
                         isolatedProfileDir = null
+                        torConfigFile = null
                         fail("Nova Firewall could not initialise for this GeckoView session. Navigation is paused.", retry = {
                             if (guest) { stopTor(); startTor() } else startGecko(null)
                         })
@@ -499,11 +444,10 @@ class IsolatedGeckoActivity : ComponentActivity() {
             session = null
             agentEngineAdapter = null
             runtimeStarted = false
-            ownedRuntime?.let { runCatching { it.shutdown() } }
+            geckoRuntimeOwner.release(ownedRuntime, profileDirectory, configFile)
             if (runtime === ownedRuntime) runtime = null
-            configFile?.delete()
-            profileDirectory?.deleteRecursively()
             if (isolatedProfileDir === profileDirectory) isolatedProfileDir = null
+            if (torConfigFile == configFile) torConfigFile = null
             fail(error.message ?: "GeckoView could not start.", retry = { if (guest) { stopTor(); startTor() } else startGecko(null) })
         }
     }
@@ -557,16 +501,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     }
 
     private fun stopTor() {
-        torBindingGeneration += 1
-        torReady = false
-        torService = null
-        torConnection?.let { if (torBound) runCatching { unbindService(it) } }
-        torBound = false; torConnection = null
-        if (receiverRegistered) {
-            runCatching { unregisterReceiver(torReceiver) }
-            receiverRegistered = false
-        }
-        runCatching { stopService(Intent(this, TorService::class.java)) }
+        torController?.stop()
     }
 
     /**
@@ -583,7 +518,6 @@ class IsolatedGeckoActivity : ComponentActivity() {
      */
     private fun handleTorLoss(reason: String) {
         if (!guestTorIsolationState.beginLoss(closing)) return
-        torReady = false
 
         runOnUiThread {
             status.text = "Guest · Tor lost"
@@ -662,9 +596,11 @@ class IsolatedGeckoActivity : ComponentActivity() {
                 runCatching { currentSession.close() }
             }; session = null
         }
-        runCatching { runtime?.shutdown() }; runtime = null
+        geckoRuntimeOwner.release(runtime, isolatedProfileDir, torConfigFile)
+        runtime = null
         runtimeStarted = false
-        isolatedProfileDir?.let { runCatching { it.deleteRecursively() } }; isolatedProfileDir = null
+        isolatedProfileDir = null
+        torConfigFile = null
         agentEngineAdapter = null
     }
 
@@ -680,7 +616,6 @@ class IsolatedGeckoActivity : ComponentActivity() {
      */
     private fun resetGuestTorStateAfterVerifiedRecovery() {
         val wasInLoss = guestTorIsolationState.resetAfterVerifiedRecovery()
-        if (wasInLoss) torReady = true
         if (wasInLoss) {
             runOnUiThread {
                 web.isEnabled = true
@@ -1381,10 +1316,12 @@ class IsolatedGeckoActivity : ComponentActivity() {
             GeckoPageReaderBridge.unregisterSession(currentSession)
             runCatching { currentSession.close() }
         }; session = null
-        runCatching { runtime?.shutdown() }; runtime = null
-        isolatedProfileDir?.let { runCatching { it.deleteRecursively() } }; isolatedProfileDir = null
-        stopTor()
-        if (receiverRegistered) runCatching { unregisterReceiver(torReceiver) }
+        geckoRuntimeOwner.release(runtime, isolatedProfileDir, torConfigFile)
+        runtime = null
+        isolatedProfileDir = null
+        torConfigFile = null
+        torController?.close()
+        torController = null
         activeAgentPlanningCancellation?.cancel()
         activeAgentTaskId?.let { activeAgentRuntime?.cancelTask(it) }
         pendingAgentDownload?.let { it.abandon(); completeAgentDownload(it, BrowserAgentActionResult(false, "The isolated session closed.", mapOf("outcome" to "unknown"))) }

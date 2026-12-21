@@ -15,7 +15,6 @@ import com.cefrium.CefriumContentRequest
 import com.cefrium.CefriumContentResponse
 import com.cefrium.CefriumNavigationClient
 import com.cefrium.CefriumSecureDnsMode
-import com.cefrium.CefriumProfile
 import com.nova.browser.engine.BrowserNetworkRoute
 import com.nova.browser.data.BrowserSettingsRepository
 import com.nova.browser.data.FirewallRuleRepository
@@ -35,7 +34,6 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
-import java.util.UUID
 
 @Suppress("DEPRECATION")
 private const val MAX_AI_PAGE_OBSERVATION_CHARS = 12_000
@@ -45,11 +43,7 @@ class CefriumBrowserEngine(
     val networkRoute: BrowserNetworkRoute = BrowserNetworkRoute.DIRECT
 ) : BrowserEngine {
     private val browser: CefriumBrowser
-    private val profile: CefriumProfile
-    @Volatile private var activeVpnHost: String? = null
-    @Volatile private var activeVpnGeneration: Long = 0L
-    @Volatile private var protectedRouteFailed = false
-    private val vpnEngineId = UUID.randomUUID().toString()
+    private lateinit var networkRouteController: CefriumNetworkRouteController
     var onProxyFailure: ((Int) -> Unit)? = null
     private val browserContext = activity.applicationContext
     private val firewallRuleRepository = FirewallRuleRepository(browserContext)
@@ -145,19 +139,20 @@ class CefriumBrowserEngine(
         } else {
             CefriumBrowser.createWithSurface(activity)
         }
-        profile = browser.getProfile()
+        val browserProfile = browser.getProfile()
+        networkRouteController = CefriumNetworkRouteController(browser, browserProfile, networkRoute) { error, mainFrame ->
+            if (mainFrame) handler.post { if (!closed) onProxyFailure?.invoke(error) }
+        }
         try {
-            configureNetworkRoute()
+            networkRouteController.configure()
         } catch (error: Throwable) {
-            CefriumProxyFailureRegistry.unregister(browser)
-            runCatching { OneVpnProxyProvider.clearActiveProfileHost(vpnEngineId, activeVpnGeneration) }
+            networkRouteController.close()
             runCatching { if (!browser.isClosed()) browser.close() }
             throw error
         }
         browser.setResourceInterceptor(object : CefriumResourceInterceptor {
             override fun shouldBlockRequest(request: CefriumBrowser.ResourceRequest): Boolean {
-                if (networkRoute != BrowserNetworkRoute.DIRECT &&
-                    (protectedRouteFailed || BrowserNetworkRoutingPolicy.blocksLoopbackDestination(networkRoute, request.url))) return true
+                if (networkRouteController.blocksRequest(request.url)) return true
                 if (offlineSnapshotId != null) return false
                 if (BrowserFirewallRuntimeState.isEnabled(browserContext)) {
                     val firewallPolicy = firewallRuleRepository.policySnapshot()
@@ -293,8 +288,7 @@ class CefriumBrowserEngine(
                     onInternalNavigation?.invoke(request.url)
                     return true
                 }
-                if (networkRoute != BrowserNetworkRoute.DIRECT &&
-                    (protectedRouteFailed || BrowserNetworkRoutingPolicy.blocksLoopbackDestination(networkRoute, request.url))) return true
+                if (networkRouteController.blocksRequest(request.url)) return true
                 if (request.isForMainFrame && offlineSnapshotId == null && BrowserFirewallRuntimeState.isEnabled()) {
                     val firewallPolicy = firewallRuleRepository.policySnapshot()
                     if (BrowserFirewallPolicy.shouldBlock(request.url, firewallPolicy.rules, firewallPolicy.available)) {
@@ -389,65 +383,6 @@ class CefriumBrowserEngine(
                 } else if (item.isInterrupted || item.isCanceled) onDownloadFailed?.invoke(item.url.orEmpty())
             }
         })
-        registerProxyFailureCallback()
-    }
-
-    private fun registerProxyFailureCallback() {
-        if (networkRoute != BrowserNetworkRoute.DIRECT) {
-            CefriumProxyFailureRegistry.register(browser) { error, mainFrame ->
-                protectedRouteFailed = true
-                if (mainFrame) handler.post { if (!closed) onProxyFailure?.invoke(error) }
-            }
-        }
-    }
-
-    private fun configureNetworkRoute() {
-        profile.setProxyErrorListener { failedBrowser, _, error, mainFrame ->
-            CefriumProxyFailureRegistry.dispatch(failedBrowser, error, mainFrame)
-        }
-        when (networkRoute) {
-            BrowserNetworkRoute.DIRECT -> {
-                profile.clearProxy()
-                OneVpnProxyProvider.clearActiveProfileHost(vpnEngineId)
-                profile.setWebRtcIpHandlingPolicy(CefriumProfile.WEBRTC_DEFAULT)
-            }
-            BrowserNetworkRoute.ONE_VPN -> {
-                activeVpnHost = OneVpnProxyProvider.initialHost()
-                check(profile.setProxy("https://${activeVpnHost}:443")) {
-                    "Cefrium rejected the 1VPN HTTPS proxy; browsing was stopped to prevent a direct connection"
-                }
-                check(profile.setWebRtcIpHandlingPolicy(CefriumProfile.WEBRTC_DISABLE_NON_PROXIED_UDP)) {
-                    "Cefrium could not disable WebRTC paths that bypass the 1VPN proxy"
-                }
-                activeVpnGeneration = OneVpnProxyProvider.setActiveProfileHost(vpnEngineId, activeVpnHost)
-                OneVpnProxyProvider.refreshHosts { host ->
-                    android.os.Handler(Looper.getMainLooper()).post {
-                        if (!closed && host != activeVpnHost) {
-                            val previousHost = activeVpnHost
-                            val nextGeneration = OneVpnProxyProvider.updateActiveProfileHost(
-                                vpnEngineId, previousHost, host, activeVpnGeneration
-                            ) {
-                                val applied = profile.setProxy("https://$host:443")
-                                if (applied) protectedRouteFailed = false
-                                applied
-                            }
-                            if (nextGeneration != null) {
-                                activeVpnHost = host
-                                activeVpnGeneration = nextGeneration
-                            }
-                        }
-                    }
-                }
-            }
-            BrowserNetworkRoute.TOR -> {
-                check(profile.setProxy("socks5://${TorProxyAvailability.SOCKS_HOST}:${TorProxyAvailability.SOCKS_PORT}")) {
-                    "Cefrium rejected the Orbot SOCKS proxy; Guest mode browsing was stopped"
-                }
-                check(profile.setWebRtcIpHandlingPolicy(CefriumProfile.WEBRTC_DISABLE_NON_PROXIED_UDP)) {
-                    "Cefrium could not disable WebRTC paths that bypass Tor"
-                }
-            }
-        }
     }
 
     private fun installPrivacySignals(gpc: Boolean, fingerprinting: Boolean) {
@@ -765,15 +700,12 @@ class CefriumBrowserEngine(
         handler.removeCallbacksAndMessages(null)
         mediaPlaying = false
         runCatching { onMediaPlaybackChanged?.invoke(false) }
-        if (networkRoute == BrowserNetworkRoute.ONE_VPN) {
-            OneVpnProxyProvider.clearActiveProfileHost(vpnEngineId, activeVpnGeneration)
-        }
-        CefriumProxyFailureRegistry.unregister(browser)
+        networkRouteController.beforeBrowserClose()
         try {
             if (!browser.isClosed()) browser.close()
             closed = true
         } catch (error: Throwable) {
-            registerProxyFailureCallback()
+            networkRouteController.onBrowserCloseFailed()
             throw error
         }
     }

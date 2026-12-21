@@ -9,7 +9,6 @@ import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.MediaSession
 import org.mozilla.geckoview.GeckoRuntime
-import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.FilePrompt
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
@@ -27,25 +26,23 @@ class GeckoBrowserEngine(
 ) : BrowserEngine {
     private val appContext = context.applicationContext
     private val firewallRuleRepository = FirewallRuleRepository(appContext)
+    private val browserSettings = BrowserSettingsRepository(context).read()
     init { BrowserFirewallRuntimeState.initialize(context) }
-    private val runtime = GeckoRuntime.getDefault(appContext)
-    .also { runtime ->
-        val browserSettings = BrowserSettingsRepository(context).read()
-        runtime.settings.setTrustedRecursiveResolverUri(browserSettings.secureDnsUrl)
-        runtime.settings.setTrustedRecursiveResolverMode(
-            if (!browserSettings.secureDnsEnabled) GeckoRuntimeSettings.TRR_MODE_OFF
-            else if (browserSettings.secureDnsStrict) GeckoRuntimeSettings.TRR_MODE_ONLY
-            else GeckoRuntimeSettings.TRR_MODE_FIRST
+    private val runtime = GeckoRuntime.getDefault(appContext).also { activeRuntime ->
+        GeckoRuntimeSettingsConfigurator.apply(
+            runtime = activeRuntime,
+            secureDnsUrl = browserSettings.secureDnsUrl,
+            secureDnsEnabled = browserSettings.secureDnsEnabled,
+            secureDnsStrict = browserSettings.secureDnsStrict,
+            globalPrivacyControl = browserSettings.globalPrivacyControl,
+            fingerprintingProtection = browserSettings.fingerprintingProtection
         )
-        runtime.settings.setGlobalPrivacyControl(browserSettings.globalPrivacyControl)
-        runtime.settings.setFingerprintingProtection(browserSettings.fingerprintingProtection)
-        runtime.settings.setFingerprintingProtectionPrivateBrowsing(true)
     }
     private val sessionSettings = GeckoSessionSettings.Builder().apply {
         usePrivateMode(privateMode)
         // Apply the saved Nova Shield preference to the engine itself. This enables
         // GeckoView's native tracker blocking; it is not a claim of comprehensive ad blocking.
-        useTrackingProtection(BrowserSettingsRepository(context).read().trackingProtection)
+        useTrackingProtection(browserSettings.trackingProtection)
         contextId?.let { contextId(it) }
     }.build()
     private var session = GeckoSession(sessionSettings)

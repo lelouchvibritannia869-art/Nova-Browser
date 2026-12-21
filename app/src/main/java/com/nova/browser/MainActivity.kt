@@ -114,13 +114,12 @@ import com.nova.browser.data.TabRepository
 import com.nova.browser.engine.BrowserTab
 import com.nova.browser.engine.BrowserTabManager
 import com.nova.browser.engine.BrowserEngine
+import com.nova.browser.engine.BrowserEngineFactory
 import com.nova.browser.engine.CefriumBrowserEngine
 import com.nova.browser.engine.BrowserNetworkRoute
-import com.nova.browser.engine.BrowserNetworkRoutingPolicy
 import com.nova.browser.engine.BrowserFirewallRuntimeState
 import com.nova.browser.engine.BrowserEngineEvictionPolicy
 import com.nova.browser.engine.SplitViewPolicy
-import com.nova.browser.engine.EngineSelectionPolicy
 import com.nova.browser.engine.EngineType
 import com.nova.browser.engine.EphemeralContextRegistry
 import com.nova.browser.engine.GeckoBrowserEngine
@@ -455,19 +454,9 @@ class MainActivity : ComponentActivity() {
 
     private fun createEngine(tab: BrowserTab, load: Boolean): BrowserEngine {
         val browserSettings = settings.read()
-        // Private and Guest Gecko sessions stay in the isolated process. Normal Gecko
-        // is direct-only; 1VPN is routed through Cefrium with its authenticated HTTPS proxy.
-        require(tab.mode == TabMode.NORMAL) {
-            "Private and Guest Gecko sessions must run in the isolated Gecko process."
-        }
-        val networkPlan = BrowserNetworkRoutingPolicy.select(
-            tab.mode, browserSettings.oneVpnEnabled, if (tab.engineOverride) tab.engine else null
-        )
-        val route = networkPlan.route
-        val engine: BrowserEngine = when (networkPlan.engine) {
-            EngineType.CEFRIUM -> CefriumBrowserEngine(this, route)
-            EngineType.GECKO -> GeckoBrowserEngine(this)
-        }
+        val created = BrowserEngineFactory(this).create(tab, browserSettings.oneVpnEnabled)
+        val route = created.route
+        val engine = created.engine
         engine.onInternalNavigation = { requestedUrl ->
             if (requestedUrl == NOVA_QUICK_SETTINGS_URL && tabManager.activeTabId == tab.id && currentUrl == NOVA_HOME_URL) {
                 runOnUiThread {
