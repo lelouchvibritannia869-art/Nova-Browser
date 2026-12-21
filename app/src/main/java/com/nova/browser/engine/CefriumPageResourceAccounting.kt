@@ -170,7 +170,8 @@ internal class CefriumPageResourceAccounting {
         ambiguousResourceUrls.clear()
         seenDocumentUrls.clear()
         ambiguousPageUrls.clear()
-        trackingDisabled = false
+        // clear() is called during engine shutdown; stale URL-only callbacks must never reuse this instance.
+        trackingDisabled = true
         currentPageUrl = ""
         currentGeneration += 1L
         currentPageBytes.set(0L)
