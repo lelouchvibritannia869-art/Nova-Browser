@@ -29,7 +29,7 @@ internal class CefriumPageResourceAccounting {
         val normalizedUrl = url.substringBefore('#')
         val documentChanged = generation != currentGeneration || normalizedUrl != currentPageUrl
         if (normalizedUrl in seenDocumentUrls && documentChanged) {
-            ambiguousPageUrls.add(normalizedUrl)
+            markPageAmbiguous(normalizedUrl)
         }
         if (normalizedUrl !in seenDocumentUrls) {
             if (seenDocumentUrls.size >= MAX_SEEN_DOCUMENT_URLS) {
@@ -57,7 +57,7 @@ internal class CefriumPageResourceAccounting {
     fun markPageUrlAmbiguous(url: String): Boolean = synchronized(lock) {
         val normalizedUrl = url.substringBefore('#')
         if (normalizedUrl.isBlank()) return@synchronized false
-        ambiguousPageUrls.add(normalizedUrl)
+        markPageAmbiguous(normalizedUrl)
         if (normalizedUrl == currentPageUrl) {
             currentPageBytes.set(0L)
             currentPageBlockedRequests.set(0)
@@ -110,9 +110,11 @@ internal class CefriumPageResourceAccounting {
         }
         val entry = resourceOwners.remove(old)
         if (entry == null) {
+            markAmbiguous(old)
             markAmbiguous(new)
             return@synchronized
         }
+        markAmbiguous(old)
         if (new in ambiguousResourceUrls) {
             resourceOwners.remove(new)
             return@synchronized
@@ -166,6 +168,18 @@ internal class CefriumPageResourceAccounting {
         currentPageBlockedRequests.set(0)
     }
 
+    private fun markPageAmbiguous(url: String) {
+        if (url.isBlank() || trackingDisabled || url in ambiguousPageUrls) return
+        if (ambiguousPageUrls.size >= MAX_AMBIGUOUS_PAGE_URLS) {
+            trackingDisabled = true
+            resourceOwners.clear()
+            ambiguousResourceUrls.clear()
+            ambiguousPageUrls.clear()
+        } else {
+            ambiguousPageUrls.add(url)
+        }
+    }
+
     private fun markAmbiguous(url: String) {
         if (url.isBlank()) return
         resourceOwners.remove(url)
@@ -174,6 +188,7 @@ internal class CefriumPageResourceAccounting {
             trackingDisabled = true
             resourceOwners.clear()
             ambiguousResourceUrls.clear()
+            ambiguousPageUrls.clear()
         } else {
             ambiguousResourceUrls.add(url)
         }
@@ -182,6 +197,7 @@ internal class CefriumPageResourceAccounting {
     private companion object {
         const val MAX_PENDING_RESOURCE_OWNERS = 2_048
         const val MAX_AMBIGUOUS_RESOURCE_URLS = 4_096
+        const val MAX_AMBIGUOUS_PAGE_URLS = 512
         const val MAX_SEEN_DOCUMENT_URLS = 512
     }
 }
