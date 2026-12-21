@@ -111,6 +111,51 @@ class CefriumPageResourceAccountingTest {
         assertEquals(0L, accounting.currentPageBytes.get())
     }
 
+    @Test fun pendingOwnerOverflowFailsClosedAcrossPageReuse() {
+        val accounting = CefriumPageResourceAccounting()
+        val firstPage = "https://first.example/page"
+        val nextPage = "https://next.example/page"
+        val overflowUrl = "https://cdn.example/overflow.js"
+        accounting.beginNavigation(firstPage, 1L)
+        repeat(2_048) { index ->
+            assertTrue(accounting.registerResource("https://cdn.example/resource/$index.js", firstPage, 1L))
+        }
+
+        assertFalse(accounting.registerResource(overflowUrl, firstPage, 1L))
+        accounting.beginNavigation(nextPage, 2L)
+
+        assertFalse(accounting.registerResource(overflowUrl, nextPage, 2L))
+        assertFalse(accounting.completeResource(overflowUrl, 8192L))
+        assertEquals(0L, accounting.currentPageBytes.get())
+    }
+
+    @Test fun subresourceRedirectPreservesItsOriginalPageOwner() {
+        val accounting = CefriumPageResourceAccounting()
+        val pageUrl = "https://example.com/page"
+        val finalUrl = "https://cdn.example/redirected.js"
+        accounting.beginNavigation(pageUrl, 1L)
+        assertTrue(accounting.registerResource(pageUrl, pageUrl, 1L, isMainFrame = false))
+
+        accounting.redirectResource(pageUrl, finalUrl)
+
+        assertTrue(accounting.completeResource(finalUrl, 1024L))
+        assertEquals(1024L, accounting.currentPageBytes.get())
+    }
+
+    @Test fun mainFrameRedirectUpdatesTheDocumentOwner() {
+        val accounting = CefriumPageResourceAccounting()
+        val originalUrl = "https://first.example/page"
+        val finalUrl = "https://final.example/page"
+        accounting.beginNavigation(originalUrl, 1L)
+        assertTrue(accounting.registerResource(originalUrl, originalUrl, 1L, isMainFrame = true))
+
+        accounting.redirectResource(originalUrl, finalUrl)
+        accounting.beginNavigation(finalUrl, 1L)
+
+        assertTrue(accounting.completeResource(finalUrl, 2048L))
+        assertEquals(2048L, accounting.currentPageBytes.get())
+    }
+
     @Test fun blockedRequestsFromPreviousDocumentCannotIncrementCurrentPage() {
         val accounting = CefriumPageResourceAccounting()
         accounting.beginNavigation("https://first.example", 1L)
