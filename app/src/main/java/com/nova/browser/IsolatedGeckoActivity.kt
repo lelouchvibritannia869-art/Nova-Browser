@@ -1,5 +1,7 @@
 package com.nova.browser
 
+import com.nova.browser.ai.BrowserAgentDownloadUrlPolicy
+
 import android.app.AlertDialog
 import android.content.*
 import android.content.res.Configuration
@@ -9,14 +11,10 @@ import android.os.Process
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.*
 import androidx.activity.ComponentActivity
-import com.nova.browser.data.BrowserSettingsRepository
-import com.nova.browser.data.FirewallRuleRepository
-import com.nova.browser.ai.BrowserAgentRuntime
-import com.nova.browser.ai.BrowserAgentRuntimeFactory
+import com.nova.browser.ai.AgentDownloadPayload
 import com.nova.browser.ai.AiCredentialStore
 import com.nova.browser.ai.AiProvider
 import com.nova.browser.ai.AiProviderSettings
@@ -24,36 +22,34 @@ import com.nova.browser.ai.AiRequestCancellation
 import com.nova.browser.ai.BrowserAgentActionResult
 import com.nova.browser.ai.BrowserAgentCancellationSignal
 import com.nova.browser.ai.BrowserAgentGateStatus
+import com.nova.browser.ai.BrowserAgentRuntime
+import com.nova.browser.ai.BrowserAgentRuntimeFactory
 import com.nova.browser.ai.BrowserAgentStepGate
-import com.nova.browser.ai.BrowserAgentDownloadUrlPolicy
+import com.nova.browser.ai.IsolatedAgentDownloadClient
+import com.nova.browser.ai.PendingAgentDownload
+import com.nova.browser.data.BrowserSettingsRepository
+import com.nova.browser.data.FirewallRuleRepository
 import com.nova.browser.engine.*
-import org.mozilla.geckoview.*
 import java.io.File
 import java.io.FileOutputStream
-import java.net.Proxy
-import java.net.InetAddress
-import java.net.UnknownHostException
 import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.URI
-import java.util.concurrent.CountDownLatch
-import okhttp3.Dns
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.util.concurrent.atomic.AtomicReference
-import java.util.concurrent.atomic.AtomicBoolean
 import java.net.URLEncoder
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import org.mozilla.geckoview.*
 
 class IsolatedGeckoActivity : ComponentActivity() {
     companion object {
         const val EXTRA_MODE = "com.nova.browser.extra.ISOLATED_GECKO_MODE"
         const val EXTRA_INITIAL_URL = "com.nova.browser.extra.ISOLATED_GECKO_URL"
         private const val REQUEST_SAVE_ISOLATED_DOWNLOAD = 8417
-        private const val MAX_ISOLATED_DOWNLOAD_BYTES = 250L * 1024L * 1024L
-        private const val MAX_AGENT_DOWNLOAD_REDIRECTS = 5
+        private const val MAX_ISOLATED_DOWNLOAD_BYTES = IsolatedGeckoDownloadPolicy.MAX_DOWNLOAD_BYTES
     }
     private lateinit var mode: TabMode
     private lateinit var settings: BrowserSettingsRepository
@@ -75,6 +71,15 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private var torConfigFile: File? = null
     @Volatile private var closing = false
     private var torController: GuestTorServiceController? = null
+    private val isolatedDownloadClient by lazy {
+        IsolatedAgentDownloadClient(
+            isGuest = { guest },
+            torSocksPort = { torService?.socksPort },
+            isTorReady = { torReady },
+            isTorBound = { torBound },
+            storageDirectory = { isolatedProfileDir ?: cacheDir }
+        )
+    }
     private val torService get() = torController?.service
     private val torBound get() = torController?.isBound == true
     private val torReady get() = torController?.isReady == true
@@ -91,27 +96,6 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private var pendingAgentDownload: PendingAgentDownload? = null
     private var pendingExport: PendingExport? = null
 
-    private data class PendingAgentDownload(
-        val url: String, val title: String, val cancellation: BrowserAgentCancellationSignal,
-        val latch: CountDownLatch = CountDownLatch(1),
-        val result: AtomicReference<BrowserAgentActionResult?> = AtomicReference(null),
-        val tempFile: AtomicReference<File?> = AtomicReference(null),
-        val copyTask: AtomicReference<java.util.concurrent.Future<*>?> = AtomicReference(null),
-        val networkCall: AtomicReference<okhttp3.Call?> = AtomicReference(null),
-        val exportTask: AtomicReference<java.util.concurrent.Future<*>?> = AtomicReference(null),
-        val exportOutput: AtomicReference<java.io.OutputStream?> = AtomicReference(null),
-        val active: AtomicBoolean = AtomicBoolean(true)
-    ) {
-        fun abandon() {
-            active.set(false)
-            networkCall.getAndSet(null)?.cancel()
-            copyTask.getAndSet(null)?.cancel(true)
-            exportTask.getAndSet(null)?.cancel(true)
-            runCatching { exportOutput.getAndSet(null)?.close() }
-            runCatching { tempFile.getAndSet(null)?.delete() }
-        }
-    }
-    private data class AgentDownloadPayload(val file: File, val mimeType: String, val displayName: String)
     private data class PendingExport(
         val file: File, val mimeType: String, val displayName: String,
         val waiter: PendingAgentDownload?, val onComplete: (Boolean) -> Unit
@@ -1048,114 +1032,10 @@ class IsolatedGeckoActivity : ComponentActivity() {
         return waiter.result.get() ?: BrowserAgentActionResult(false, "Nova received no isolated download result.", mapOf("outcome" to "unknown"))
     }
 
-    private fun fetchAgentDownload(waiter: PendingAgentDownload): AgentDownloadPayload {
-        val proxy = if (guest) {
-            val port = torService?.socksPort ?: 0
-            check(torReady && torBound && port in 1..65_535 && TorProxyAvailability.hasSocksHandshake(port, 1_000)) {
-                "Guest Tor is unavailable. The download was not sent directly."
-            }
-            Proxy(Proxy.Type.SOCKS, InetSocketAddress(TorProxyAvailability.SOCKS_HOST, port))
-        } else Proxy.NO_PROXY
-        val clientBuilder = OkHttpClient.Builder()
-            .proxy(proxy)
-            .retryOnConnectionFailure(false)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-        if (!guest) {
-            clientBuilder.dns(object : Dns {
-                override fun lookup(hostname: String): List<InetAddress> {
-                    val addresses = Dns.SYSTEM.lookup(hostname)
-                    if (addresses.isEmpty() || addresses.any { BrowserAgentDownloadUrlPolicy.isNonPublicAddress(it) }) {
-                        throw UnknownHostException("The download host resolved to a local or non-public address.")
-                    }
-                    return addresses
-                }
-            })
-        }
-        val client = clientBuilder.build()
-        try {
-            var currentUrl = waiter.url
-            var redirects = 0
-            while (true) {
-                check(waiter.active.get() && !waiter.cancellation.isCancelled() && !Thread.currentThread().isInterrupted) {
-                    "The isolated download was cancelled."
-                }
-                validateAgentDownloadUrl(currentUrl)?.let { throw java.io.IOException(it) }
-                val call = client.newCall(Request.Builder().url(currentUrl).get().build())
-                waiter.networkCall.set(call)
-                if (!waiter.active.get() || waiter.cancellation.isCancelled()) {
-                    call.cancel()
-                    throw java.io.IOException("The isolated download was cancelled.")
-                }
-                val response = call.execute()
-                var redirectUrl: String? = null
-                var payload: AgentDownloadPayload? = null
-                try {
-                    response.use { received ->
-                    if (received.code in setOf(300, 301, 302, 303, 307, 308)) {
-                        if (redirects >= MAX_AGENT_DOWNLOAD_REDIRECTS) throw java.io.IOException("The download exceeded the redirect limit.")
-                        val location = received.header("Location")?.takeIf { it.isNotBlank() }
-                            ?: throw java.io.IOException("The download redirect did not include a destination.")
-                        val resolved = received.request.url.resolve(location)?.toString()
-                            ?: throw java.io.IOException("The download redirect destination is invalid.")
-                        validateAgentDownloadUrl(resolved)?.let { throw java.io.IOException("Redirect blocked: $it") }
-                        val oldScheme = received.request.url.scheme
-                        val newScheme = runCatching { URI(resolved).scheme?.lowercase() }.getOrNull()
-                        if (oldScheme == "https" && newScheme != "https") throw java.io.IOException("Nova blocked an HTTPS-to-HTTP download downgrade.")
-                        redirects += 1
-                        redirectUrl = resolved
-                    } else {
-                        if (received.code == 206) throw java.io.IOException("Partial download responses are not supported.")
-                        if (!received.isSuccessful) throw java.io.IOException("The download server returned HTTP ${received.code}.")
-                        val body = received.body ?: throw java.io.IOException("The download response did not contain a file body.")
-                        val length = body.contentLength()
-                        if (length > MAX_ISOLATED_DOWNLOAD_BYTES) throw java.io.IOException("The file exceeds the isolated download limit (250 MB).")
-                        val fallbackName = received.request.url.encodedPath.substringAfterLast('/').takeIf { it.isNotBlank() } ?: "download"
-                        val dispositionName = received.header("Content-Disposition")?.substringAfter("filename=", "")
-                            ?.trim()?.trim('"')?.takeIf { it.isNotBlank() }
-                        val displayName = (waiter.title.takeIf { it.isNotBlank() && it != "Nova download" } ?: dispositionName ?: fallbackName)
-                            .replace(Regex("[^A-Za-z0-9._-]"), "_").take(120).ifBlank { "download" }
-                        val mimeType = body.contentType()?.toString()?.substringBefore(';')?.takeIf { it.contains('/') } ?: "application/octet-stream"
-                        val folder = File(isolatedProfileDir ?: cacheDir, "downloads").apply { mkdirs() }
-                        val temp = File(folder, "${UUID.randomUUID()}-$displayName")
-                        waiter.tempFile.set(temp)
-                        body.byteStream().use { input -> FileOutputStream(temp).use { output ->
-                            val buffer = ByteArray(8 * 1024)
-                            var total = 0L
-                            while (true) {
-                                check(waiter.active.get() && !waiter.cancellation.isCancelled() && !Thread.currentThread().isInterrupted) {
-                                    "The isolated download was cancelled."
-                                }
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                total += count
-                                require(total <= MAX_ISOLATED_DOWNLOAD_BYTES) { "The file exceeds the isolated download limit (250 MB)." }
-                                output.write(buffer, 0, count)
-                            }
-                            output.fd.sync()
-                        } }
-                        payload = AgentDownloadPayload(temp, mimeType, displayName)
-                    }
-                }
-                } finally {
-                    waiter.networkCall.compareAndSet(call, null)
-                }
-                if (redirectUrl != null) {
-                    currentUrl = redirectUrl!!
-                    continue
-                }
-                return payload ?: throw java.io.IOException("The download response was empty.")
-            }
-        } finally {
-            waiter.networkCall.getAndSet(null)?.cancel()
-            client.connectionPool.evictAll()
-            client.dispatcher.executorService.shutdown()
-        }
-    }
+    private fun fetchAgentDownload(waiter: PendingAgentDownload): AgentDownloadPayload =
+        isolatedDownloadClient.fetch(waiter)
 
-    private fun validateAgentDownloadUrl(value: String): String? = BrowserAgentDownloadUrlPolicy.rejectionReason(value)
+    private fun validateAgentDownloadUrl(value: String): String? = isolatedDownloadClient.validateUrl(value)
 
     private fun handleExternalResponse(response: WebResponse) {
         val body = response.body ?: return
@@ -1172,7 +1052,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         val mimeType = response.headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value
             ?.substringBefore(';')?.trim()?.takeIf { it.contains('/') } ?: "application/octet-stream"
         val fallbackName = runCatching { URI(responseUrl).path.substringAfterLast('/').takeIf { it.isNotBlank() } }.getOrNull() ?: "download"
-        val displayName = fallbackName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120).ifBlank { "download" }
+        val displayName = IsolatedGeckoDownloadPolicy.sanitizeDisplayName(fallbackName)
         val folder = File(isolatedProfileDir ?: cacheDir, "downloads").apply { mkdirs() }
         val temp = File(folder, "${UUID.randomUUID()}-$displayName")
         downloadExecutor.execute {

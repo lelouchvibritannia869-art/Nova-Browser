@@ -9,31 +9,30 @@ import android.view.View
 import android.webkit.ValueCallback
 import com.cefrium.Cefrium
 import com.cefrium.CefriumBrowser
-import com.cefrium.CefriumDownloadClient
-import com.cefrium.CefriumResourceInterceptor
 import com.cefrium.CefriumContentRequest
 import com.cefrium.CefriumContentResponse
+import com.cefrium.CefriumDownloadClient
 import com.cefrium.CefriumNavigationClient
+import com.cefrium.CefriumResourceInterceptor
 import com.cefrium.CefriumSecureDnsMode
-import com.nova.browser.engine.BrowserNetworkRoute
 import com.nova.browser.data.BrowserSettingsRepository
 import com.nova.browser.data.FirewallRuleRepository
 import com.nova.browser.data.OfflineCapturedResource
-import com.nova.browser.data.OfflineSnapshotRecord
 import com.nova.browser.data.OfflineSnapshotPolicy
+import com.nova.browser.data.OfflineSnapshotRecord
 import com.nova.browser.data.OfflineSnapshotRepository
-import java.io.File
+import com.nova.browser.engine.BrowserNetworkRoute
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.net.URLConnection
+import java.io.File
+import java.net.URI
 import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 import org.json.JSONTokener
-import java.net.URI
-import java.util.concurrent.ConcurrentHashMap
 
 @Suppress("DEPRECATION")
 private const val MAX_AI_PAGE_OBSERVATION_CHARS = 12_000
@@ -70,22 +69,10 @@ class CefriumBrowserEngine(
     private val currentPageBlockedRequests = AtomicInteger(0)
     private val dataSaverStats = DataSaverStatsRepository(browserContext)
     private val resourceOwners = ConcurrentHashMap<String, String>()
-    @Volatile private var captureState: CaptureState? = null
+    @Volatile private var captureState: CefriumOfflineCaptureState? = null
     var onPageDataUsageChanged: ((Long, Int) -> Unit)? = null
     var onOfflineCaptureFinished: ((OfflineSnapshotRecord?, String?) -> Unit)? = null
 
-    private class CaptureState(initialUrl: String, val title: String) {
-        @Volatile var targetUrl: String = initialUrl
-        @Volatile var mainFrameSucceeded: Boolean = false
-        @Volatile var overflow: Boolean = false
-        val owners = ConcurrentHashMap<String, String>()
-        val buffers = ConcurrentHashMap<String, ByteArrayOutputStream>()
-        val resources = ConcurrentHashMap<String, OfflineCapturedResource>()
-        val failedResources = AtomicInteger(0)
-        val blockedResources = AtomicInteger(0)
-        val bufferedBytes = AtomicLong(0L)
-        @Volatile var lazyResourcesTriggered = false
-    }
     private var active = false
     private var inPictureInPicture = false
     @Volatile private var closing = false
@@ -123,7 +110,7 @@ class CefriumBrowserEngine(
             settings.secureDnsStrict -> CefriumSecureDnsMode.SECURE
             else -> CefriumSecureDnsMode.AUTOMATIC
         }
-        val dnsTemplate = if (settings.secureDnsEnabled) toDnsTemplate(settings.secureDnsUrl) else null
+        val dnsTemplate = if (settings.secureDnsEnabled) CefriumBrowserEnginePolicies.toDnsTemplate(settings.secureDnsUrl) else null
         if (!Cefrium.setSecureDns(dnsMode, dnsTemplate)) {
             android.util.Log.w(TAG, "Cefrium rejected the selected secure-DNS mode")
         }
@@ -170,7 +157,7 @@ class CefriumBrowserEngine(
                     dataSaverStats.recordBlocked()
                     return true
                 }
-                if (isHttpUrl(request.url)) {
+                if (CefriumBrowserEnginePolicies.isHttpUrl(request.url)) {
                     val requestUrl = request.url.substringBefore('#')
                     val owner = if (request.isMainFrame) requestUrl else request.topLevelUrl.orEmpty().substringBefore('#')
                     resourceOwners[requestUrl] = owner
@@ -235,7 +222,7 @@ class CefriumBrowserEngine(
                 }
                 val output = state.buffers.remove(normalizedUrl)
                 val body = output?.let { synchronized(it) { it.toByteArray() } } ?: ByteArray(0)
-                val mime = mimeTypeForUrl(normalizedUrl, normalizedUrl == state.targetUrl)
+                val mime = CefriumBrowserEnginePolicies.mimeTypeForUrl(normalizedUrl, normalizedUrl == state.targetUrl)
                 if (!state.resources.containsKey(normalizedUrl) && state.resources.size >= MAX_CAPTURE_RESOURCES) {
                     state.overflow = true
                     state.buffers.clear()
@@ -253,7 +240,7 @@ class CefriumBrowserEngine(
             override fun shouldInterceptRequest(request: CefriumContentRequest): CefriumContentResponse? {
                 if (isShuttingDown) return null
                 val snapshotId = offlineSnapshotId ?: return null
-                if (!isHttpUrl(request.url)) return null
+                if (!CefriumBrowserEnginePolicies.isHttpUrl(request.url)) return null
                 if (!request.method.equals("GET", true) && !request.method.equals("HEAD", true)) {
                     return CefriumContentResponse("text/plain", ByteArrayInputStream("Offline pages only support GET and HEAD requests".toByteArray()))
                         .setStatus(405, "Method Not Allowed")
@@ -345,7 +332,7 @@ class CefriumBrowserEngine(
                     resourceOwners.clear()
                     currentPageBytes.set(0L)
                     currentPageBlockedRequests.set(0)
-                    captureState?.let { if (isHttpUrl(url)) it.targetUrl = url.substringBefore('#') }
+                    captureState?.let { if (CefriumBrowserEnginePolicies.isHttpUrl(url)) it.targetUrl = url.substringBefore('#') }
                     onPageStarted?.invoke(url)
                 }
             }
@@ -456,7 +443,7 @@ class CefriumBrowserEngine(
             return
         }
         val url = browser.url.orEmpty()
-        if (!isHttpUrl(url)) {
+        if (!CefriumBrowserEnginePolicies.isHttpUrl(url)) {
             onOfflineCaptureFinished?.invoke(null, "Only HTTP(S) pages can be saved offline")
             return
         }
@@ -468,7 +455,7 @@ class CefriumBrowserEngine(
             onOfflineCaptureFinished?.invoke(null, "An offline save is already running")
             return
         }
-        captureState = CaptureState(url.substringBefore('#'), title.ifBlank { url })
+        captureState = CefriumOfflineCaptureState(url.substringBefore('#'), title.ifBlank { url })
         browser.reload()
     }
 
@@ -766,38 +753,6 @@ class CefriumBrowserEngine(
             closing = nativeBrowserClosed
             if (!nativeBrowserClosed) networkRouteController.onBrowserCloseFailed()
             throw error
-        }
-    }
-
-    private fun mimeTypeForUrl(url: String, isMainFrame: Boolean): String {
-        if (isMainFrame) return "text/html"
-        val path = url.substringBefore('?').substringBefore('#')
-        val extension = path.substringAfterLast('.', "").lowercase()
-        return when (extension) {
-            "css" -> "text/css"
-            "js", "mjs" -> "application/javascript"
-            "json", "map" -> "application/json"
-            "svg" -> "image/svg+xml"
-            "woff" -> "font/woff"
-            "woff2" -> "font/woff2"
-            "ttf" -> "font/ttf"
-            "otf" -> "font/otf"
-            "wasm" -> "application/wasm"
-            "html", "htm" -> "text/html"
-            else -> URLConnection.guessContentTypeFromName(path) ?: "application/octet-stream"
-        }
-    }
-
-    private fun isHttpUrl(value: String): Boolean = runCatching {
-        URI(value).let { it.scheme?.lowercase(java.util.Locale.ROOT) in setOf("http", "https") && !it.host.isNullOrBlank() }
-    }.getOrDefault(false)
-
-    private fun toDnsTemplate(endpoint: String): String {
-        val value = endpoint.trim()
-        return when {
-            value.contains("{?dns}") || value.contains("{dns}") -> value
-            value.contains("?") -> "$value&dns={dns}"
-            else -> "$value{?dns}"
         }
     }
 
