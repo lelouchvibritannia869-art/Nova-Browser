@@ -23,6 +23,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import com.nova.browser.MainActivity
+import com.nova.browser.showAiKeyManager
 import com.nova.browser.NOVA_HOME_URL
 import com.nova.browser.data.FirewallRuleAction
 import com.nova.browser.data.FirewallRuleRepository

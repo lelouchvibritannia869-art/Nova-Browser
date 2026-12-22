@@ -24,6 +24,8 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import com.nova.browser.MainActivity
+import com.nova.browser.showAiKeyManager
+import com.nova.browser.showAiKeyPrompt
 import com.nova.browser.MainActivity.PageSummaryRequest
 import com.nova.browser.NOVA_HOME_URL
 import com.nova.browser.data.SearchProvider
