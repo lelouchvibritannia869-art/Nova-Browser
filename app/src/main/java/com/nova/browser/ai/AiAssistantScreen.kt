@@ -113,6 +113,10 @@ internal fun MainActivity.showAiAssistantScreen() {
     var historyExpanded = false
     var historyList: LinearLayout? = null
     val taskState = AiAssistantTaskState()
+    val taskControls = AiAssistantTaskControls(host, taskState) {
+        activeAiRequests[tab.id]?.cancel()
+        AiConversationGenerationRegistry.invalidate(tab.id)
+    }
     var retryAction: Button? = null
     var usageStatusView: TextView? = null
 
@@ -195,57 +199,9 @@ internal fun MainActivity.showAiAssistantScreen() {
     fun addDivider(parent: LinearLayout) {
         parent.addView(View(this).apply { setBackgroundColor(colors()[5]) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply { topMargin = dp(7); bottomMargin = dp(7) })
     }
+    lateinit var conversationRenderer: AiConversationRenderer
     fun renderConversation() {
-        transcript.removeAllViews()
-        val messages = conversations.messages(tab.id, persistentHistory)
-        if (messages.isEmpty()) {
-            val welcome = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(dp(8), dp(30), dp(8), dp(24))
-            }
-            val spark = label("✦", 36f, colors()[6], true).apply { gravity = Gravity.CENTER }
-            welcome.addView(spark)
-            welcome.addView(label("What can I help with?", 23f, colors()[3], true).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(4)) })
-            welcome.addView(label("Ask anything, explore ideas, or build something.", 13f, colors()[4]).apply { gravity = Gravity.CENTER })
-            transcript.addView(welcome)
-            val suggestions = listOf("Brainstorm ideas" to "Explore possibilities", "Write something" to "Draft and improve text", "Write code" to "Build and debug projects", "Learn something" to "Understand new topics")
-            suggestions.chunked(2).forEach { pair ->
-                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                pair.forEach { (title, subtitle) ->
-                    val card = LinearLayout(this).apply {
-                        orientation = LinearLayout.VERTICAL
-                        setPadding(dp(12), dp(12), dp(12), dp(12))
-                        background = rounded(colors()[1], 14, colors()[5])
-                        addView(label("✧  $title", 13f, colors()[3], true))
-                        addView(label(subtitle, 11f, colors()[4]).apply { setPadding(0, dp(5), 0, 0) })
-                        setOnClickListener { messageInput.setText(title); messageInput.setSelection(messageInput.text.length); messageInput.requestFocus() }
-                    }
-                    row.addView(card, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) })
-                }
-                transcript.addView(row)
-            }
-        } else {
-            messages.forEach { message ->
-                val userMessage = message.role == "user"
-                val bubble = TextView(this).apply {
-                    text = message.content
-                    textSize = 14f
-                    setTextColor(colors()[3])
-                    setPadding(dp(13), dp(10), dp(13), dp(10))
-                    background = rounded(if (userMessage) if (darkMode) Color.rgb(59, 44, 89) else Color.rgb(233, 221, 251) else colors()[1], 16, if (userMessage) 0 else colors()[5])
-                }
-                val line = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = if (userMessage) Gravity.END else Gravity.START
-                    setPadding(0, dp(5), 0, dp(5))
-                }
-                if (!userMessage) line.addView(label("Nova · ${providerSelection.selectedProvider.label} · ${providerSettings.model(providerSelection.selectedProvider)}", 11f, colors()[4], true).apply { setPadding(dp(3), 0, 0, dp(4)) })
-                line.addView(bubble, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { width = (resources.displayMetrics.widthPixels * 0.78f).toInt() })
-                transcript.addView(line)
-            }
-        }
-        transcriptScroll.post { transcriptScroll.fullScroll(View.FOCUS_DOWN) }
+        conversationRenderer.render()
     }
 
     providerSelection = AiProviderModelSelectionController(
@@ -261,6 +217,19 @@ internal fun MainActivity.showAiAssistantScreen() {
         usageStatus = { usageStatusView },
         onKeyRequired = { showAiKeyPrompt(it) },
         onSelectionChanged = { renderConversation() }
+    )
+    conversationRenderer = AiConversationRenderer(
+        host = host,
+        transcript = transcript,
+        transcriptScroll = transcriptScroll,
+        messageInput = messageInput,
+        messages = { conversations.messages(tab.id, persistentHistory) },
+        providerLabel = { providerSelection.selectedProvider.label },
+        providerModel = { providerSettings.model(providerSelection.selectedProvider) },
+        darkMode = { darkMode },
+        colors = { colors() },
+        createLabel = { value, size, color, bold -> label(value, size, color, bold) },
+        rounded = { color, radius, stroke -> rounded(color, radius, stroke) }
     )
     fun showProviderPicker() = providerSelection.showPicker(modelButton)
     fun currentProvider(): AiProvider = providerSelection.currentProvider()
@@ -1062,20 +1031,17 @@ internal fun MainActivity.showAiAssistantScreen() {
         override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
             val provider = providers.getOrElse(position) { AiProvider.PERPLEXITY }
             modelInput.setText(providerSettings.model(provider))
-            if (provider != lastCatalogProvider) { lastCatalogProvider = provider; credentials.getKey(provider)?.let { it.fill('\u0000'); discoverProviderModels() } }
+            if (provider != lastCatalogProvider) {
+                lastCatalogProvider = provider
+                providerSelection.select(provider)
+                modelButton?.text = provider.label
+                renderConversation()
+                credentials.getKey(provider)?.let { it.fill('\u0000'); discoverProviderModels() }
+            }
         }
     }
     messageInput.setOnEditorActionListener { _, actionId, _ ->
         if (actionId == EditorInfo.IME_ACTION_SEND) { submitComposer(); true } else false
-    }
-    cancelButton.setOnClickListener {
-        if (taskState.activeAgentRuntime != null) {
-            cancelActiveBrowserAgent()
-        } else {
-            activeAiRequests[tab.id]?.cancel()
-            AiConversationGenerationRegistry.invalidate(tab.id)
-        }
-        Toast.makeText(this, "Cancelling the AI request…", Toast.LENGTH_SHORT).show()
     }
     val summaryRoute = BrowserNetworkRoutingPolicy.select(tab.mode, settings.read().oneVpnEnabled, if (tab.engineOverride) tab.engine else null).route
     val summaryAction = quickActions.getChildAt(0) as? Button
@@ -1125,15 +1091,7 @@ internal fun MainActivity.showAiAssistantScreen() {
     summaryAction?.isEnabled = tab.mode != TabMode.GUEST && summaryRoute == BrowserNetworkRoute.DIRECT
     cancelButton.setTextColor(colors()[3])
     cancelButton.background = rounded(colors()[2], 12)
-    cancelButton.setOnClickListener {
-        if (taskState.activeAgentRuntime != null) {
-            cancelActiveBrowserAgent()
-        } else {
-            activeAiRequests[tab.id]?.cancel()
-            AiConversationGenerationRegistry.invalidate(tab.id)
-        }
-        Toast.makeText(this, "Cancelling the AI request…", Toast.LENGTH_SHORT).show()
-    }
+    taskControls.bindCancelButton(cancelButton)
     mainPanel.addView(cancelButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)).apply { topMargin = dp(6) })
     cancelButton.visibility = View.GONE
     renderConversation()
