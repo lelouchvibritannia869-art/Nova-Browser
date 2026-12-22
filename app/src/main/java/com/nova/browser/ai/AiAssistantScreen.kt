@@ -43,6 +43,7 @@ internal fun MainActivity.showAiAssistantScreen() {
     val providerSettings = AiProviderSettings(this)
     val credentials = AiCredentialStore(this)
     val providers = AiProvider.values().toList()
+    lateinit var providerSelection: AiProviderModelSelectionController
     val savedSettings = settings.read()
     var darkMode = savedSettings.darkMode
     var incognito = tab.mode != TabMode.NORMAL || aiTemporaryChatTabs.contains(tab.id)
@@ -108,7 +109,6 @@ internal fun MainActivity.showAiAssistantScreen() {
         isEnabled = false
         visibility = View.GONE
     }
-    lateinit var providerSelection: AiProviderModelSelectionController
     var modelButton: TextView? = null
     var historyExpanded = false
     var historyList: LinearLayout? = null
