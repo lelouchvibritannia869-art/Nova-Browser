@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.view.ViewGroup
@@ -17,7 +18,7 @@ import com.nova.browser.data.PasswordGenerator
 import com.nova.browser.data.VaultCredential
 
 internal fun MainActivity.openPasswordVault() {
-    val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+    val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
     if (!keyguard.isDeviceSecure) {
         AlertDialog.Builder(this)
             .setTitle("Secure your password vault")
@@ -138,7 +139,7 @@ internal fun MainActivity.showVaultCredentialActions(credential: VaultCredential
 }
 
 internal fun MainActivity.copyVaultValue(label: String, value: String) {
-    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
     Toast.makeText(this, "$label copied. Clear your clipboard when finished.", Toast.LENGTH_LONG).show()
 }

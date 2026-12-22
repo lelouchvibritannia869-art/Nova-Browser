@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
     internal val aiExecutor = Executors.newSingleThreadExecutor()
     internal val aiImageExecutor = Executors.newSingleThreadExecutor()
     internal val newsExecutor = Executors.newSingleThreadExecutor()
-    @Volatile private var activeAiImageRequest: AiRequestCancellation? = null
+    @Volatile internal var activeAiImageRequest: AiRequestCancellation? = null
     internal var ephemeralMemoryWarningShown = false
     internal fun aiGeneration(tabId: String): Long = AiConversationGenerationRegistry.generation(tabId)
     internal var memoryPressure = false

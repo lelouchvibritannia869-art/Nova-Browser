@@ -80,7 +80,7 @@ internal fun MainActivity.createEngine(tab: BrowserTab, load: Boolean): BrowserE
                 }
                 result
             } else {
-                pendingFilePrompt = PendingGeckoFilePrompt(tab.id, engine, prompt, result)
+                pendingFilePrompt = MainActivity.PendingGeckoFilePrompt(tab.id, engine, prompt, result)
                 runCatching {
                     if (prompt.type == FilePrompt.Type.FOLDER) folderPicker.launch(null)
                     else filePicker.launch(prompt.mimeTypes?.takeIf { it.isNotEmpty() } ?: arrayOf("*/*"))
