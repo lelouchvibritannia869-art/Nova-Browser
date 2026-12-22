@@ -46,3 +46,41 @@ GeckoView provides native tracking/fingerprinting controls and DoH-first or stri
 ## Platform limits
 
 Desktop currently uses a Qt WebEngine starter; iOS uses a WKWebView starter; Android uses Cefrium for Normal tabs and GeckoView for Private/Guest tabs. Their APIs and capabilities differ. Shared policy does not imply identical rendering, DRM, privacy, PiP or media capabilities. The current arm64 debug APK is approximately 294 MB, above the earlier 100 MB goal; dynamic engine delivery or a packaging change is needed rather than assuming minification alone will solve it.
+
+
+## Feature ownership and build boundaries
+
+The Android application currently remains a single `:app` module. The code is being separated by feature ownership first; splitting Gradle modules is deliberately deferred until dependency direction and Android lifecycle seams are stable. Do not create empty modules or move Android SDK-bound classes merely to make the module count larger.
+
+| Responsibility | Current owner / boundary | Rule |
+| --- | --- | --- |
+| Activity composition and browser chrome | `MainActivity` plus `ui/` feature helpers | Activity wires lifecycle and dependencies; dialogs and feature presentation belong to feature UI classes. |
+| Engine construction | `BrowserEngineFactory` | Only Normal tabs are created here. Private and Guest use the isolated Gecko activity. |
+| Tab state and restoration | `BrowserTabManager`, `BrowserTabRestorePolicy`, `TabRepository` | Ephemeral tabs are never persisted or restored from cloud snapshots. |
+| AI conversation and provider UI | `ai/AiAssistantScreen`, provider-selection controller and conversation repository | Provider selection, conversation presentation, and task execution are separate seams. |
+| AI task safety | `BrowserAgentTaskCoordinator`, task-start policy, permission policy, checkpoint store and control API | Coordinator binds a task to the exact tab/engine; permissions and checkpoints fail closed. |
+| Cefrium | `engine/Cefrium*` | Navigation tracking, page-resource accounting, proxy failures and route selection remain independent policy components. |
+| Gecko and Tor | `engine/Gecko*`, `IsolatedGeckoActivity`, `GuestTor*` | Runtime/session ownership is separate from browser chrome; Private and Guest profiles stay isolated. |
+| Network and privacy | `BrowserNetworkRoutingPolicy`, route controllers, firewall repositories and engine bridges | Browser proxy routes are not Android-wide VPN services; Guest Tor must fail closed. |
+| Data and sync | `data/*Repository`, sync codec and credential store | Repositories own persistence/network operations; UI does not serialize storage formats. |
+| Vault and autofill | `PasswordVaultRepository`, `PasswordVaultUi`, `NovaAutofillService` | Device authentication stays in the Activity; encrypted storage, UI and autofill service have separate ownership. |
+| Build configuration | `gradle/libs.versions.toml` and root/app Gradle scripts | Plugin and dependency versions are declared once; app-specific Android configuration remains in `:app`. |
+| Tests | `app/src/test` and `app/src/androidTest` | Pure policies use JVM tests; Android storage and lifecycle integration use instrumentation tests. |
+
+### Refactoring acceptance rules
+
+- Preserve the existing public behavior and persisted formats unless a migration is explicitly designed and tested.
+- Keep Private and Guest state out of normal-tab persistence, sync, and shared engine profiles.
+- Do not introduce placeholder implementations, duplicate policy objects, or a second owner for an engine/session.
+- Every extracted policy must be used by production code and have focused tests for its boundary conditions.
+- A Gradle module split requires a dependency graph, an agreed public API, and a separate build-validation change; it is not bundled with mechanical file moves.
+
+
+## Validation commands
+
+- `./gradlew :app:testDebugUnitTest` runs the JVM policy and repository tests.
+- `./gradlew :app:assembleDebug` validates Android compilation and packaging.
+- `./gradlew :app:connectedDebugAndroidTest` runs device/emulator integration tests when a compatible Android target is available.
+- `./gradlew :app:ktlintCheck :app:detekt` reports Kotlin style and static-analysis findings; current report-only configuration must not be mistaken for a clean or blocking lint baseline.
+
+Physical-device acceptance remains a separate release gate. A green JVM suite does not prove Gecko/Cefrium runtime behavior, Tor isolation, autofill integration, or memory behavior on a 4 GB device.

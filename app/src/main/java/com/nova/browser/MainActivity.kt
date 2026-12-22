@@ -3,8 +3,6 @@ package com.nova.browser
 import android.app.AlertDialog
 import android.app.KeyguardManager
 import android.app.PictureInPictureParams
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
 import android.content.ContentValues
 import android.content.Intent
@@ -59,7 +57,6 @@ import com.nova.browser.data.DownloadRepository
 import com.nova.browser.data.NavigationHistoryPolicy
 import com.nova.browser.data.NavigationHistoryRepository
 import com.nova.browser.data.NewsFeedRepository
-import com.nova.browser.data.PasswordGenerator
 import com.nova.browser.data.PasswordVaultRepository
 import com.nova.browser.data.ReadingListRepository
 import com.nova.browser.data.RecoverableSyncCrypto
@@ -67,7 +64,6 @@ import com.nova.browser.data.SupabaseAuthRepository
 import com.nova.browser.data.SupabaseSyncRepository
 import com.nova.browser.data.SyncCredentialStore
 import com.nova.browser.data.TabRepository
-import com.nova.browser.data.VaultCredential
 import com.nova.browser.engine.BrowserEngine
 import com.nova.browser.engine.BrowserEngineEvictionPolicy
 import com.nova.browser.engine.BrowserEngineBudgetController
@@ -383,9 +379,14 @@ class MainActivity : ComponentActivity() {
         if (!::tabManager.isInitialized || !::tabRepository.isInitialized || !::browserContainer.isInitialized) return
         val oldTabs = tabManager.all()
         val oldActive = tabManager.active()
-        val ephemeralTabs = oldTabs.filter { it.mode != TabMode.NORMAL }
         val restored = tabRepository.restore()
-        val nextTabs = (restored + ephemeralTabs).distinctBy { it.id }
+        val restoredState = BrowserTabRestorePolicy.afterSync(
+            restoredTabs = restored,
+            existingTabs = oldTabs,
+            existingActiveId = oldActive?.id,
+            persistedActiveId = tabRepository.restoreActiveId()
+        )
+        val nextTabs = restoredState.tabs
         val normalEngineIds = oldTabs.filter { it.mode == TabMode.NORMAL }.map { it.id }
         var closeFailed = false
         normalEngineIds.forEach { id ->
@@ -404,8 +405,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         pendingBrowserSyncRefresh = false
-        val activeId = oldActive?.takeIf { it.mode != TabMode.NORMAL }?.id ?: tabRepository.restoreActiveId()
-        tabManager = BrowserTabManager(nextTabs, activeId)
+        tabManager = BrowserTabManager(nextTabs, restoredState.activeTabId)
         if (nextTabs.isEmpty()) tabManager.create(TabMode.NORMAL, settings.read().homePage)
         val selected = tabManager.activeTabId ?: tabManager.all().first().id
         selectTab(selected)
@@ -413,8 +413,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun restoreOrCreateTabs() {
-        val restored = tabRepository.restore()
-        tabManager = BrowserTabManager(restored, tabRepository.restoreActiveId())
+        val restoredState = BrowserTabRestorePolicy.initial(
+            tabRepository.restore(), tabRepository.restoreActiveId()
+        )
+        tabManager = BrowserTabManager(restoredState.tabs, restoredState.activeTabId)
         if (tabManager.count() == 0) tabManager.create(TabMode.NORMAL, settings.read().homePage)
         val active = tabManager.activeTabId ?: tabManager.all().first().id
         selectTab(active)
