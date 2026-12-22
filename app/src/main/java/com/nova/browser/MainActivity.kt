@@ -19,6 +19,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import com.nova.browser.ai.AiAttachment
@@ -28,10 +29,10 @@ import com.nova.browser.ai.AiConversationRepository
 import com.nova.browser.ai.AiRequestCancellation
 import com.nova.browser.ai.showAiAssistantScreen
 import com.nova.browser.data.BookmarkRepository
+import com.nova.browser.data.BrowserDataRepositories
 import com.nova.browser.data.BrowserSettingsRepository
 import com.nova.browser.data.BrowserSyncScheduler
 import com.nova.browser.data.BrowserSyncSnapshotCodec
-import com.nova.browser.data.BrowserDataRepositories
 import com.nova.browser.data.DownloadRepository
 import com.nova.browser.data.NavigationHistoryRepository
 import com.nova.browser.data.PasswordVaultRepository
@@ -53,11 +54,11 @@ import com.nova.browser.ui.library.BrowserLibraryUi
 import com.nova.browser.ui.library.DownloadPresentationFormatter
 import com.nova.browser.ui.navigation.FindInPageInvalidationRegistry
 import com.nova.browser.ui.settings.BrowserDesktopModeAction
-import java.util.concurrent.Executors
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.FilePrompt
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
 import org.mozilla.geckoview.WebResponse
+import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
 
@@ -442,6 +443,15 @@ class MainActivity : ComponentActivity() {
     internal fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
 
+    internal val isAddressBarReady get() = ::addressBar.isInitialized
+    internal val isBookmarksReady get() = ::bookmarks.isInitialized
+    internal val isBrowserContainerReady get() = ::browserContainer.isInitialized
+    internal val isCompactTabStripReady get() = ::compactTabStrip.isInitialized
+    internal val isCompactTabStripContentReady get() = ::compactTabStripContent.isInitialized
+    internal val isHistoryReady get() = ::history.isInitialized
+    internal val isSettingsReady get() = ::settings.isInitialized
+    internal val isTabButtonReady get() = ::tabButton.isInitialized
+    internal val isTabRepositoryReady get() = ::tabRepository.isInitialized
     internal val isBrowserReady get() = ::browser.isInitialized
     internal val isTabManagerReady get() = ::tabManager.isInitialized
 }

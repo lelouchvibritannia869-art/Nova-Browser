@@ -144,11 +144,11 @@ internal fun MainActivity.buildBrowserUi() {
 }
 
 internal fun MainActivity.updateAddressBarVisibility(isHome: Boolean) {
-    if (::addressBar.isInitialized) addressBar.visibility = if (isHome) View.GONE else View.VISIBLE
+    if (isAddressBarReady) addressBar.visibility = if (isHome) View.GONE else View.VISIBLE
 }
 
 internal fun MainActivity.updateAddressSuggestions(query: String) {
-    if (!::history.isInitialized || !::bookmarks.isInitialized) return
+    if (!isHistoryReady || !isBookmarksReady) return
     currentAddressSuggestions = com.nova.browser.NavigationSuggestions.suggest(
         query, history.recent(80).map { it.url } + bookmarks.all().map { it.url }, 8)
     suggestionsAdapter.clear(); suggestionsAdapter.addAll(currentAddressSuggestions); suggestionsAdapter.notifyDataSetChanged()

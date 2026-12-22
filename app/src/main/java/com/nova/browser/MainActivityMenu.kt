@@ -19,7 +19,7 @@ import com.nova.browser.ui.settings.showSettings
 import com.nova.browser.ui.settings.showSitePrivacySettings
 
 internal fun MainActivity.showQuickSettings() {
-    if (!isBrowserReady || !::settings.isInitialized || !::browserContainer.isInitialized) return
+    if (!isBrowserReady || !isSettingsReady || !isBrowserContainerReady) return
     BrowserQuickSettingsUi(
         context = this,
         settings = settings,

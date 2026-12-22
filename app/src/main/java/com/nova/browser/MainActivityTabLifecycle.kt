@@ -184,7 +184,7 @@ internal fun MainActivity.closeTab(id: String): Boolean {
 internal fun MainActivity.persistTabs(removedIds: Set<String> = emptySet()) {
     // The cloud snapshot is already authoritative; never merge-save stale in-memory
     // tabs while a native engine is preventing the UI from applying that snapshot.
-    if (pendingBrowserSyncRefresh || !::tabRepository.isInitialized || !isTabManagerReady) return
+    if (pendingBrowserSyncRefresh || !isTabRepositoryReady || !isTabManagerReady) return
     runCatching { tabRepository.save(tabManager.all(), tabManager.activeTabId, removedIds) }
         .onFailure { error ->
             android.util.Log.e("NovaBrowser", "Could not persist the current tab snapshot", error)

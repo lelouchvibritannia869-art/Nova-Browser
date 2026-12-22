@@ -13,12 +13,12 @@ import com.nova.browser.engine.TabMode
 import com.nova.browser.ui.tabs.BrowserTabSwitcherUi
 
 internal fun MainActivity.updateTabCount() {
-    if (::tabButton.isInitialized && isTabManagerReady) tabButton.text = "${tabManager.count()} tabs"
+    if (isTabButtonReady && isTabManagerReady) tabButton.text = "${tabManager.count()} tabs"
     updateCompactTabStrip()
 }
 
 internal fun MainActivity.updateCompactTabStrip() {
-    if (!::compactTabStrip.isInitialized || !::compactTabStripContent.isInitialized || !isTabManagerReady || !::settings.isInitialized) return
+    if (!isCompactTabStripReady || !isCompactTabStripContentReady || !isTabManagerReady || !isSettingsReady) return
     val enabled = settings.read().compactTabSelectorEnabled
     compactTabStrip.visibility = if (enabled) View.VISIBLE else View.GONE
     if (!enabled) return

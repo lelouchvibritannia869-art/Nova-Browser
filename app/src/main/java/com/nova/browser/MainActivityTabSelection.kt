@@ -10,7 +10,7 @@ import com.nova.browser.engine.TabMode
 
 internal fun MainActivity.refreshTabsAfterBrowserSync() {
     pendingPageSummaryRequest = null
-    if (!isTabManagerReady || !::tabRepository.isInitialized || !::browserContainer.isInitialized) return
+    if (!isTabManagerReady || !isTabRepositoryReady || !isBrowserContainerReady) return
     val oldTabs = tabManager.all()
     val oldActive = tabManager.active()
     val ephemeralTabs = oldTabs.filter { it.mode != TabMode.NORMAL }
