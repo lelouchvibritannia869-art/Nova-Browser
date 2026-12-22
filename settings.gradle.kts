@@ -17,4 +17,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "Nova"
-include(":app")
+include(":app", ":core:browser-policy")
