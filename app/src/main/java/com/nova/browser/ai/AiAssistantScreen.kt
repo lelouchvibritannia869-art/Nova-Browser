@@ -112,21 +112,12 @@ internal fun MainActivity.showAiAssistantScreen() {
     var modelButton: TextView? = null
     var historyExpanded = false
     var historyList: LinearLayout? = null
-    var lastFailedPrompt: String? = null
-    var lastFailedProvider: AiProvider? = null
-    var lastFailedModel: String? = null
-    var lastFailedHistory: List<AiMessage>? = null
+    val taskState = AiAssistantTaskState()
     var retryAction: Button? = null
     var usageStatusView: TextView? = null
-    var activeAgentRuntime: BrowserAgentRuntime? = null
-    var activeAgentTaskId: String? = null
-    var activeAgentCancelled: AtomicBoolean? = null
-    var activeAgentPlanningCancellation: AiRequestCancellation? = null
 
     fun cancelActiveBrowserAgent() {
-        activeAgentCancelled?.set(true)
-        activeAgentPlanningCancellation?.cancel()
-        activeAgentTaskId?.let { taskId -> activeAgentRuntime?.cancelTask(taskId) }
+        taskState.cancelActiveAgent()
     }
 
     fun colors(): IntArray = if (darkMode) intArrayOf(
@@ -278,10 +269,7 @@ internal fun MainActivity.showAiAssistantScreen() {
     fun runBrowserAgentPrompt(cleanPrompt: String) {
         // A new agent exchange supersedes any failed ordinary-chat turn. Keeping
         // its retry available could append an older answer after this exchange.
-        lastFailedPrompt = null
-        lastFailedProvider = null
-        lastFailedModel = null
-        lastFailedHistory = null
+        taskState.clearFailedTurn()
         retryAction?.visibility = View.GONE
         val currentTab = tabManager.find(tab.id)
         val agentEngine = engines[tab.id]
@@ -496,10 +484,7 @@ internal fun MainActivity.showAiAssistantScreen() {
         )
         val cancelled = AtomicBoolean(false)
         val planningCancellation = AiRequestCancellation()
-        activeAgentRuntime = runtime
-        activeAgentTaskId = null
-        activeAgentCancelled = cancelled
-        activeAgentPlanningCancellation = planningCancellation
+        taskState.bindAgent(runtime, cancelled, planningCancellation)
         activeBrowserAgentCancellations[tab.id] = { cancelActiveBrowserAgent() }
         cancelButton.isEnabled = true
         cancelButton.visibility = View.VISIBLE
@@ -525,11 +510,7 @@ internal fun MainActivity.showAiAssistantScreen() {
                 conversations.append(tab.id, AiMessage("assistant", message), persistentHistory)
                 renderConversation()
             }
-            if (activeAgentRuntime === runtime) {
-                activeAgentRuntime = null
-                activeAgentTaskId = null
-                activeAgentCancelled = null
-                activeAgentPlanningCancellation = null
+            if (taskState.clearAgentIfCurrent(runtime)) {
                 activeBrowserAgentCancellations.remove(tab.id)
             }
             cancelButton.isEnabled = false
@@ -630,7 +611,7 @@ internal fun MainActivity.showAiAssistantScreen() {
                             taskInstruction, extractedPageResults.toList()
                         )
                         val synthesisCancellation = AiRequestCancellation()
-                        activeAgentPlanningCancellation = synthesisCancellation
+                        taskState.activeAgentPlanningCancellation = synthesisCancellation
                         status.text = "Nova · Comparing sources and preparing results…"
                         aiExecutor.execute {
                             val key = credentials.getKey(provider)
@@ -699,7 +680,7 @@ internal fun MainActivity.showAiAssistantScreen() {
             try {
                 if (cancelled.get() || planningCancellation.isCancelled) { runOnUiThread { finishAgent("Browser task cancelled during planning.") }; return@execute }
                 val task = runtime.startUserTask(taskInstruction, cancellation = planningCancellation)
-                taskId.set(task.id); activeAgentTaskId = task.id
+                taskId.set(task.id); taskState.activeAgentTaskId = task.id
                 if (cancelled.get()) { runtime.cancelTask(task.id); runOnUiThread { finishAgent("Browser task cancelled before the first action.") } }
                 else { val first = runtime.prepareNextStep(task.id, NormalBrowserAgentPermission.BALANCED); runOnUiThread { showAgentGate(first) } }
             } catch (error: Exception) { runOnUiThread { finishAgent("Could not plan browser task: ${error.message ?: "Planning failed."}") } }
@@ -716,7 +697,7 @@ internal fun MainActivity.showAiAssistantScreen() {
                     val builder = AlertDialog.Builder(host).setTitle(if (uncertain) "Saved task needs a fresh start" else "Resume saved task?").setMessage(message)
                     if (!uncertain) builder.setPositiveButton("Resume") { _, _ ->
                         if (cancelled.get()) { finishAgent("Task cancelled before resume."); return@setPositiveButton }
-                        taskId.set(restored.id); activeAgentTaskId = restored.id
+                        taskId.set(restored.id); taskState.activeAgentTaskId = restored.id
                         taskInstruction = restored.userInstruction
                         extractedPageResults.clear()
                         extractedPageResults.addAll(restored.researchSources)
@@ -791,10 +772,7 @@ internal fun MainActivity.showAiAssistantScreen() {
             return
         }
         // A retry remains available until the request has passed reservation and credential checks.
-        lastFailedPrompt = null
-        lastFailedProvider = null
-        lastFailedModel = null
-        lastFailedHistory = null
+        taskState.clearFailedTurn()
         retryAction?.visibility = View.GONE
         if (appendUserMessage) {
             val attachmentLabel = if (attachments.isEmpty()) "" else attachments.joinToString(prefix = "\n[Attachments: ", postfix = "]") { it.displayName.take(80) }
@@ -833,7 +811,7 @@ internal fun MainActivity.showAiAssistantScreen() {
                             val usage = completion.usage?.summary()
                             usageStatusView?.text = usage?.let { "Usage · $it" }.orEmpty()
                             usageStatusView?.visibility = if (usage == null) View.GONE else View.VISIBLE
-                            lastFailedPrompt = null
+                            taskState.clearFailedTurn()
                             retryAction?.visibility = View.GONE
                         }
                     }
@@ -843,10 +821,7 @@ internal fun MainActivity.showAiAssistantScreen() {
                     if (!cancellation.isCancelled) result.exceptionOrNull()?.let { error ->
                         val providerError = error as? AiProviderException
                         if ((providerError?.retryable == true || providerError?.kind == AiFailureKind.AUTHENTICATION) && pageContext == null) {
-                            lastFailedPrompt = cleanPrompt
-                            lastFailedProvider = provider
-                            lastFailedModel = model
-                            lastFailedHistory = historySnapshot
+                            taskState.rememberFailedTurn(cleanPrompt, provider, model, historySnapshot)
                             retryAction?.visibility = View.VISIBLE
                         }
                         Toast.makeText(this, error.message ?: "AI request failed", Toast.LENGTH_LONG).show()
@@ -862,10 +837,7 @@ internal fun MainActivity.showAiAssistantScreen() {
             AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
             if (pendingPageSummaryRequest === pageRequest) pendingPageSummaryRequest = null
             if (!appendUserMessage && pageContext == null) {
-                lastFailedPrompt = cleanPrompt
-                lastFailedProvider = provider
-                lastFailedModel = model
-                lastFailedHistory = historySnapshot
+                taskState.rememberFailedTurn(cleanPrompt, provider, model, historySnapshot)
                 retryAction?.visibility = View.VISIBLE
             }
             Toast.makeText(this, error.message ?: "Could not start AI request", Toast.LENGTH_LONG).show()
@@ -907,10 +879,11 @@ internal fun MainActivity.showAiAssistantScreen() {
     actionButton("Summarize page") { /* wired below after runPrompt is defined */ }
     actionButton("API key") { showAiKeyPrompt(currentProvider()) }
     retryAction = actionButton("Retry last") {
-        val retryPrompt = lastFailedPrompt
-        val retryProvider = lastFailedProvider
-        val retryModel = lastFailedModel
-        val retryHistory = lastFailedHistory
+        val retry = taskState.failedTurn
+        val retryPrompt = retry?.prompt
+        val retryProvider = retry?.provider
+        val retryModel = retry?.model
+        val retryHistory = retry?.history
         if (retryPrompt != null && retryProvider != null && retryModel != null && retryHistory != null) {
             if (currentProvider() != retryProvider) {
                 Toast.makeText(this, "Retrying with " + retryProvider.label + ", the provider used for the failed request", Toast.LENGTH_LONG).show()
@@ -929,10 +902,7 @@ internal fun MainActivity.showAiAssistantScreen() {
         activeAiRequests[tab.id]?.cancel()
         AiConversationGenerationRegistry.invalidate(tab.id)
         if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
-        lastFailedPrompt = null
-        lastFailedProvider = null
-        lastFailedModel = null
-        lastFailedHistory = null
+        taskState.clearFailedTurn()
         retryAction?.visibility = View.GONE
         usageStatusView?.visibility = View.GONE
         conversations.clear(tab.id, persistentHistory)
@@ -951,10 +921,7 @@ internal fun MainActivity.showAiAssistantScreen() {
         cancelActiveBrowserAgent()
         activeAiRequests[tab.id]?.cancel()
         AiConversationGenerationRegistry.invalidate(tab.id)
-        lastFailedPrompt = null
-        lastFailedProvider = null
-        lastFailedModel = null
-        lastFailedHistory = null
+        taskState.clearFailedTurn()
         retryAction?.visibility = View.GONE
         usageStatusView?.visibility = View.GONE
         conversations.clear(tab.id, persistentHistory)
@@ -1102,7 +1069,7 @@ internal fun MainActivity.showAiAssistantScreen() {
         if (actionId == EditorInfo.IME_ACTION_SEND) { submitComposer(); true } else false
     }
     cancelButton.setOnClickListener {
-        if (activeAgentRuntime != null) {
+        if (taskState.activeAgentRuntime != null) {
             cancelActiveBrowserAgent()
         } else {
             activeAiRequests[tab.id]?.cancel()
@@ -1159,7 +1126,7 @@ internal fun MainActivity.showAiAssistantScreen() {
     cancelButton.setTextColor(colors()[3])
     cancelButton.background = rounded(colors()[2], 12)
     cancelButton.setOnClickListener {
-        if (activeAgentRuntime != null) {
+        if (taskState.activeAgentRuntime != null) {
             cancelActiveBrowserAgent()
         } else {
             activeAiRequests[tab.id]?.cancel()
