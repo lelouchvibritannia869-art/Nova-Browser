@@ -1,8 +1,5 @@
 package com.nova.browser.ui.settings
 
-import com.nova.browser.BuildConfig
-import com.nova.browser.NovaSettingsHub
-
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.Configuration
@@ -22,14 +19,25 @@ import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import com.nova.browser.BuildConfig
 import com.nova.browser.MainActivity
 import com.nova.browser.NOVA_HOME_URL
+import com.nova.browser.NovaSettingsHub
 import com.nova.browser.data.FirewallRuleAction
 import com.nova.browser.data.FirewallRuleRepository
 import com.nova.browser.data.SearchProvider
+import com.nova.browser.discardEngineAfterFailedActivation
 import com.nova.browser.engine.BrowserFirewallRuntimeState
 import com.nova.browser.engine.CefriumBrowserEngine
 import com.nova.browser.engine.TabMode
+import com.nova.browser.navigate
+import com.nova.browser.openPasswordVault
+import com.nova.browser.selectTab
+import com.nova.browser.showAiKeyManager
+import com.nova.browser.showNovaAccount
+import com.nova.browser.showOfflinePages
+import com.nova.browser.showTabs
+import com.nova.browser.updateCompactTabStrip
 import java.net.URI
 
     internal fun MainActivity.showFirewallSettings() {
