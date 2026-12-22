@@ -249,7 +249,7 @@ internal fun MainActivity.showAiAssistantScreen() {
                     gravity = if (userMessage) Gravity.END else Gravity.START
                     setPadding(0, dp(5), 0, dp(5))
                 }
-                if (!userMessage) line.addView(label("Nova · ${providerSelection.providerSelection.selectedProvider.label} · ${providerSettings.model(providerSelection.selectedProvider)}", 11f, colors()[4], true).apply { setPadding(dp(3), 0, 0, dp(4)) })
+                if (!userMessage) line.addView(label("Nova · ${providerSelection.selectedProvider.label} · ${providerSettings.model(providerSelection.selectedProvider)}", 11f, colors()[4], true).apply { setPadding(dp(3), 0, 0, dp(4)) })
                 line.addView(bubble, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { width = (resources.displayMetrics.widthPixels * 0.78f).toInt() })
                 transcript.addView(line)
             }
