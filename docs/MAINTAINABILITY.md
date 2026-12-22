@@ -128,7 +128,7 @@ For each extraction:
 
 1. Move or add unit tests beside the corresponding package under `app/src/test`.
 2. Keep Android framework/lifecycle tests under `app/src/androidTest`.
-3. Run the narrow test first, then `gradle :app:testDebugUnitTest`.
+3. Run the narrow test first, then `gradle :app:testDebugUnitTest :core:browser-policy:testDebugUnitTest`.
 4. Run `gradle :app:assembleDebug` and relevant instrumentation for lifecycle, engine, storage or network changes.
 5. Run `python tools/validate_repo.py` and inspect `git diff --check`.
 6. Keep a refactor behavior-preserving. Feature changes belong in a separate, clearly described change.
