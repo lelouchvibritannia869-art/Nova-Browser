@@ -31,6 +31,11 @@ internal class AiProviderModelSelectionController(
     fun currentProvider(): AiProvider =
         providers.getOrElse(providerSpinner.selectedItemPosition) { state.selectedProvider }
 
+    fun selectProvider(provider: AiProvider) {
+        state.select(provider)
+        onSelectionChanged()
+    }
+
     fun showPicker(modelButton: TextView?) {
         val choices = arrayOf("Auto · ${providerSettings.provider().label}") +
             providers.map { "${it.label} · ${it.defaultModel}" }

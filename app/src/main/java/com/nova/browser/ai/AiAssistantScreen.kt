@@ -1033,9 +1033,8 @@ internal fun MainActivity.showAiAssistantScreen() {
             modelInput.setText(providerSettings.model(provider))
             if (provider != lastCatalogProvider) {
                 lastCatalogProvider = provider
-                providerSelection.select(provider)
+                providerSelection.selectProvider(provider)
                 modelButton?.text = provider.label
-                renderConversation()
                 credentials.getKey(provider)?.let { it.fill('\u0000'); discoverProviderModels() }
             }
         }
