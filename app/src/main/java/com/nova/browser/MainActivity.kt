@@ -444,7 +444,7 @@ class MainActivity : ComponentActivity() {
                 }
             } }
             engine.onExternalDownloadCompleted = { url, title, path -> saveCefriumDownload(url, title, path) }
-            engine.onPageDataUsageChanged = { bytes, blocked -> runOnUiThread {
+            engine.onPageDataUsageChanged = { usage -> runOnUiThread {
                 if (tab.id == tabManager.activeTabId && engines[tab.id] === engine) {
                     val mode = when {
                         engine.isOfflineMode() -> "Offline copy"
@@ -452,7 +452,12 @@ class MainActivity : ComponentActivity() {
                         route == BrowserNetworkRoute.TOR -> "Tor"
                         else -> "Cefrium"
                     }
-                    status.text = "Nova · $mode · ${formatBytes(bytes)} received · $blocked requests blocked"
+                    val usageSummary = if (usage.isAvailable) {
+                        "${formatBytes(usage.bytesReceived)} received · ${usage.blockedRequests} requests blocked"
+                    } else {
+                        "page data unavailable"
+                    }
+                    status.text = "Nova · $mode · $usageSummary"
                 }
             } }
             engine.onOfflineCaptureFinished = { record, error -> runOnUiThread {
@@ -1235,7 +1240,7 @@ class MainActivity : ComponentActivity() {
         ).show()
     }
 
-    private fun restartLiveSessionsForPrivacyChange(rollbackSettings: () -> Unit): Boolean {
+    internal fun restartLiveSessionsForPrivacyChange(rollbackSettings: () -> Unit): Boolean {
         val activeId = tabManager.activeTabId ?: return true
         val failed = mutableListOf<String>()
         engines.entries.toList().forEach { (id, engine) ->
@@ -1466,9 +1471,14 @@ class MainActivity : ComponentActivity() {
 
     private fun showPageDataUsage() {
         val engine = browser as? CefriumBrowserEngine ?: return
-        val (bytes, blocked) = engine.pageDataUsage()
+        val usage = engine.pageDataUsage()
+        val measuredTotals = if (usage.isAvailable) {
+            "Bytes received from the network for this page: ${formatBytes(usage.bytesReceived)}\nData Saver-blocked requests: ${usage.blockedRequests}"
+        } else {
+            "Page data totals are unavailable. Cefrium cannot safely attribute URL-only callbacks after this page has been revisited or tracking became ambiguous. Unavailable does not mean zero."
+        }
         AlertDialog.Builder(this).setTitle("Page data usage")
-            .setMessage("Bytes received from the network for this page: ${formatBytes(bytes)}\nData Saver-blocked requests: $blocked\n\nThe byte count comes from Cefrium's completed-resource network callbacks. Blocked request counts are not converted into estimated bytes saved. Data Saver currently blocks images, media and prefetches on Cefrium normal tabs.")
+            .setMessage("$measuredTotals\n\nThe byte count comes from Cefrium's completed-resource network callbacks. Blocked request counts are not converted into estimated bytes saved. Data Saver currently blocks images, media and prefetches on Cefrium normal tabs.")
             .setPositiveButton("Done", null).show()
     }
 
