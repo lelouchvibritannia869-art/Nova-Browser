@@ -4,6 +4,8 @@ This is the working guide to Nova's source boundaries and the safe path toward s
 
 ## Current repository map
 
+
+
 | Area | Responsibility | Rules |
 | --- | --- | --- |
 | `app/` | Android application, manifest, resources, JNI and Android tests | Android lifecycle and framework integration live here. |
@@ -17,6 +19,12 @@ This is the working guide to Nova's source boundaries and the safe path toward s
 | `platforms/desktop/`, `platforms/ios/` | Desktop and iOS shells | Platform code respects shared engine-neutral contracts. |
 | `supabase/` | Database migrations and backend setup | Never commit credentials or environment secrets. |
 | `docs/`, `tools/`, `.github/` | Architecture, operational docs, repository tooling and CI | Keep instructions reproducible and aligned with actual workflows. |
+
+### Isolated Gecko UI ownership
+
+- `IsolatedGeckoActivity` owns the isolated runtime/session lifecycle, Tor fail-closed transitions, and navigation authorization.
+- `IsolatedGeckoFindInPageUi` owns the Find in Page dialog, query debounce, and stale-result rejection. It receives the active session and generation/session predicates from the Activity; it must not own or retain Gecko runtime/session lifecycle.
+- Keep future isolated-mode UI extractions callback-driven. Android service binding, Tor verification, and Gecko resource cleanup must remain in their lifecycle owners.
 
 ## Target Android package layout
 
