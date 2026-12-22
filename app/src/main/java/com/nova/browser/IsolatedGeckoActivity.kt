@@ -143,42 +143,32 @@ class IsolatedGeckoActivity : ComponentActivity() {
     }
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK) }
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        fun button(text: String, click: () -> Unit) = Button(this).apply {
-            this.text = text; isAllCaps = false; setOnClickListener { click() }
-        }
-        bar.addView(button("‹") { session?.goBack() })
-        bar.addView(button("↻") { session?.reload() })
-        bar.addView(button("Find") { showFindInPage() })
-        address = EditText(this).apply {
-            hint = "Search or enter address"; setSingleLine(true)
-            setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-            setOnEditorActionListener { _, action, _ ->
-                if (action == EditorInfo.IME_ACTION_GO) { navigate(text.toString()); true } else false
-            }
-        }
-        bar.addView(address, LinearLayout.LayoutParams(0, 48, 1f))
-        bar.addView(button("Go") { navigate(address.text.toString()) })
-        bar.addView(button("AI") { openAgentPrompt() })
-        status = TextView(this).apply { setTextColor(Color.LTGRAY); textSize = 12f; text = if (guest) "Guest · Starting Tor" else "Private · Direct" }
-        web = GeckoView(this)
-        root.addView(bar); root.addView(status); root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
+        val layout = IsolatedGeckoToolbarUi(
+            host = this,
+            guest = guest,
+            onBack = { session?.goBack() },
+            onReload = { session?.reload() },
+            onFind = ::showFindInPage,
+            onNavigate = ::navigate,
+            onOpenAgent = ::openAgentPrompt
+        ).build()
+        address = layout.address
+        status = layout.status
+        web = layout.web
+        setContentView(layout.root)
     }
 
     private fun showFindInPage() {
         val activeSession = session ?: return
         IsolatedGeckoFindInPageUi(
-            activity = this,
-            activeSession = activeSession,
+            host = this,
             currentPageGeneration = { loadedPageGeneration },
-            isSessionCurrent = { session === activeSession },
-            getPageInvalidation = { findDialogPageInvalidation },
-            setPageInvalidation = { findDialogPageInvalidation = it }
-        ).show()
+            isCurrentSession = { session === it },
+            registerPageInvalidation = { findDialogPageInvalidation = it },
+            clearPageInvalidation = { invalidation ->
+                if (findDialogPageInvalidation === invalidation) findDialogPageInvalidation = null
+            }
+        ).show(activeSession)
     }
 
     private fun startTor() {
