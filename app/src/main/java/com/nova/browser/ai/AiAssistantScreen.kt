@@ -47,7 +47,6 @@ internal fun MainActivity.showAiAssistantScreen() {
     var darkMode = savedSettings.darkMode
     var incognito = tab.mode != TabMode.NORMAL || aiTemporaryChatTabs.contains(tab.id)
     var persistentHistory = tab.mode == TabMode.NORMAL && !incognito
-    var autoModel = true
     val dialog = android.app.Dialog(this)
     val root = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -109,7 +108,7 @@ internal fun MainActivity.showAiAssistantScreen() {
         isEnabled = false
         visibility = View.GONE
     }
-    var selectedProvider = providerSettings.provider()
+    lateinit var providerSelection: AiProviderModelSelectionController
     var modelButton: TextView? = null
     var historyExpanded = false
     var historyList: LinearLayout? = null
@@ -250,7 +249,7 @@ internal fun MainActivity.showAiAssistantScreen() {
                     gravity = if (userMessage) Gravity.END else Gravity.START
                     setPadding(0, dp(5), 0, dp(5))
                 }
-                if (!userMessage) line.addView(label("Nova · ${selectedProvider.label} · ${providerSettings.model(selectedProvider)}", 11f, colors()[4], true).apply { setPadding(dp(3), 0, 0, dp(4)) })
+                if (!userMessage) line.addView(label("Nova · ${providerSelection.providerSelection.selectedProvider.label} · ${providerSettings.model(providerSelection.selectedProvider)}", 11f, colors()[4], true).apply { setPadding(dp(3), 0, 0, dp(4)) })
                 line.addView(bubble, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { width = (resources.displayMetrics.widthPixels * 0.78f).toInt() })
                 transcript.addView(line)
             }
@@ -258,58 +257,23 @@ internal fun MainActivity.showAiAssistantScreen() {
         transcriptScroll.post { transcriptScroll.fullScroll(View.FOCUS_DOWN) }
     }
 
-    fun showProviderPicker() {
-        val choices = arrayOf("Auto · ${providerSettings.provider().label}") + providers.map { "${it.label} · ${it.defaultModel}" }
-        AlertDialog.Builder(this).setTitle("Choose a model")
-            .setItems(choices) { _, index ->
-                if (index == 0) {
-                    autoModel = true
-                    selectedProvider = providerSettings.provider()
-                } else {
-                    autoModel = false
-                    selectedProvider = providers[index - 1]
-                    providerSettings.save(selectedProvider, providerSettings.model(selectedProvider))
-                }
-                providerSpinner.setSelection(providers.indexOf(selectedProvider).coerceAtLeast(0))
-                modelInput.setText(providerSettings.model(selectedProvider))
-                modelButton?.text = if (autoModel) "Auto" else selectedProvider.label
-                renderConversation()
-            }
-            .setNegativeButton("Edit model ID") { _, _ ->
-                val edit = EditText(this).apply {
-                    setText(providerSettings.model(selectedProvider))
-                    hint = "Provider model ID"
-                    isSingleLine = true
-                }
-                AlertDialog.Builder(this).setTitle("${selectedProvider.label} model")
-                    .setView(edit)
-                    .setPositiveButton("Save") { _, _ ->
-                        providerSettings.save(selectedProvider, edit.text.toString())
-                        modelInput.setText(providerSettings.model(selectedProvider))
-                        renderConversation()
-                    }.setNegativeButton("Cancel", null).show()
-            }.show()
-    }
-    fun currentProvider(): AiProvider = providers.getOrElse(providerSpinner.selectedItemPosition) { selectedProvider }
-    fun discoverProviderModels() {
-        if (tab.mode == TabMode.GUEST) { Toast.makeText(this, "Model discovery is blocked in Guest until provider requests use its verified Tor route.", Toast.LENGTH_LONG).show(); return }
-        val provider = currentProvider(); val key = credentials.getKey(provider)
-        if (key == null) { showAiKeyPrompt(provider); return }
-        usageStatusView?.text = "Discovering ${provider.label} models…"; usageStatusView?.visibility = View.VISIBLE
-        aiExecutor.execute {
-            val result = runCatching { AiProviderModelDiscovery.discover(provider, key) }
-            runOnUiThread {
-                if (!dialog.isShowing) return@runOnUiThread
-                result.onSuccess { models ->
-                    usageStatusView?.visibility = View.GONE
-                    AlertDialog.Builder(host).setTitle("${provider.label} models").setItems(models.toTypedArray()) { _, index ->
-                        val model = models[index]; providerSettings.save(provider, model); selectedProvider = provider
-                        providerSpinner.setSelection(providers.indexOf(provider).coerceAtLeast(0)); modelInput.setText(model); autoModel = false
-                    }.setNegativeButton("Close", null).show()
-                }.onFailure { usageStatusView?.text = it.message ?: "Model discovery failed."; usageStatusView?.visibility = View.VISIBLE }
-            }
-        }
-    }
+    providerSelection = AiProviderModelSelectionController(
+        host = host,
+        tabMode = tab.mode,
+        providerSettings = providerSettings,
+        credentials = credentials,
+        providers = providers,
+        providerSpinner = providerSpinner,
+        modelInput = modelInput,
+        aiExecutor = aiExecutor,
+        isDialogShowing = { dialog.isShowing },
+        usageStatus = { usageStatusView },
+        onKeyRequired = { showAiKeyPrompt(it) },
+        onSelectionChanged = { renderConversation() }
+    )
+    fun showProviderPicker() = providerSelection.showPicker(modelButton)
+    fun currentProvider(): AiProvider = providerSelection.currentProvider()
+    fun discoverProviderModels() = providerSelection.discoverModels()
 
     fun runBrowserAgentPrompt(cleanPrompt: String) {
         // A new agent exchange supersedes any failed ordinary-chat turn. Keeping
@@ -1007,7 +971,7 @@ internal fun MainActivity.showAiAssistantScreen() {
         visibility = View.GONE
         val recent = conversations.messages(tab.id, persistentHistory).takeLast(6)
         if (recent.isEmpty()) addView(label("No messages in this chat yet.", 12f, colors()[4]))
-        else recent.forEach { addView(label("${if (it.role == "user") "You" else selectedProvider.label}: ${it.content.take(100)}", 12f, colors()[3]).apply { setPadding(dp(5), dp(5), dp(5), dp(5)) }) }
+        else recent.forEach { addView(label("${if (it.role == "user") "You" else providerSelection.selectedProvider.label}: ${it.content.take(100)}", 12f, colors()[3]).apply { setPadding(dp(5), dp(5), dp(5), dp(5)) }) }
     }
     settingsPanel.addView(historyList!!)
     addDivider(settingsPanel)
@@ -1096,7 +1060,7 @@ internal fun MainActivity.showAiAssistantScreen() {
         }.show()
     }
     composerControls.addView(plusButton, LinearLayout.LayoutParams(dp(38), dp(38)))
-    modelButton = chip(if (autoModel) "Auto" else selectedProvider.label) { showProviderPicker() }
+    modelButton = chip(if (providerSelection.autoModel) "Auto" else providerSelection.selectedProvider.label) { showProviderPicker() }
     composerControls.addView(modelButton!!, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)).apply { leftMargin = dp(6) })
     composerControls.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
     val attachmentStatus = label("No attachments", 10f, colors()[4])
@@ -1125,7 +1089,7 @@ internal fun MainActivity.showAiAssistantScreen() {
     composer.addView(label("Attachments apply to one message only; reattach them for follow-ups. AI can make mistakes.", 10f, colors()[4]).apply { gravity = Gravity.CENTER; setPadding(0, dp(5), 0, 0) })
     root.addView(composer)
 
-    var lastCatalogProvider = selectedProvider
+    var lastCatalogProvider = providerSelection.selectedProvider
     providerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
         override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
