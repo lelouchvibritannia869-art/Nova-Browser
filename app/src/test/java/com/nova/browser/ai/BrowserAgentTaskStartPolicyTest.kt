@@ -1,55 +1,59 @@
-package com.nova.browser.engine
+package com.nova.browser.ai
 
+import com.nova.browser.engine.TabMode
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class BrowserTabRestorePolicyTest {
-    @Test fun startupRestoresOnlyNormalTabsAndValidActiveId() {
-        val normal = BrowserTab(id = "normal")
-        val ephemeral = BrowserTab(id = "private", mode = TabMode.PRIVATE)
+class BrowserAgentTaskStartPolicyTest {
+    private fun context(active: Boolean = true, sameEngine: Boolean = true) = BrowserAgentContext(
+        mode = TabMode.NORMAL,
+        isActiveTab = active,
+        isSameEngine = sameEngine,
+        tabId = "tab-1",
+        engineIdentity = Any()
+    )
 
-        val snapshot = BrowserTabRestorePolicy.initial(listOf(normal, ephemeral), "private")
-
-        assertEquals(listOf(normal), snapshot.tabs)
-        assertEquals("normal", snapshot.activeTabId)
+    @Test fun trimsInstructionAndPreservesOptionalPageContext() {
+        val request = BrowserAgentTaskStartPolicy.validate("  Find this page  ", context(), "page text")
+        assertEquals("Find this page", request.instruction)
+        assertEquals("page text", request.pageContext)
     }
 
-    @Test fun syncRefreshKeepsExistingPrivateAndGuestTabsOutOfPersistedSnapshot() {
-        val restored = BrowserTab(id = "synced")
-        val privateTab = BrowserTab(id = "private", mode = TabMode.PRIVATE)
-        val guestTab = BrowserTab(id = "guest", mode = TabMode.GUEST)
-
-        val snapshot = BrowserTabRestorePolicy.afterSync(
-            restoredTabs = listOf(restored),
-            existingTabs = listOf(privateTab, guestTab),
-            existingActiveId = "guest",
-            persistedActiveId = "synced"
-        )
-
-        assertEquals(listOf("synced", "private", "guest"), snapshot.tabs.map { it.id })
-        assertEquals("guest", snapshot.activeTabId)
-        assertTrue(snapshot.tabs.filter { it.mode != TabMode.NORMAL }.all { it.id in setOf("private", "guest") })
+    @Test fun rejectsBlankAndOversizedInstructions() {
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserAgentTaskStartPolicy.validate("  ", context(), null)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserAgentTaskStartPolicy.validate("x".repeat(BrowserAgentTaskStartPolicy.MAX_INSTRUCTION_LENGTH + 1), context(), null)
+        }
     }
 
-    @Test fun syncRefreshUsesPersistedNormalActiveIdWhenNoEphemeralTabWasActive() {
-        val first = BrowserTab(id = "first")
-        val selected = BrowserTab(id = "selected")
-        val snapshot = BrowserTabRestorePolicy.afterSync(
-            restoredTabs = listOf(first, selected), existingTabs = emptyList(),
-            existingActiveId = null, persistedActiveId = "selected"
-        )
-        assertEquals("selected", snapshot.activeTabId)
+    @Test fun rejectsInactiveOrMismatchedEngineContexts() {
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserAgentTaskStartPolicy.validate("Search", context(active = false), null)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserAgentTaskStartPolicy.validate("Search", context(sameEngine = false), null)
+        }
     }
 
-    @Test fun syncRefreshFallsBackToFirstAvailableTabWhenSavedIdIsMissing() {
-        val first = BrowserTab(id = "first")
-        val snapshot = BrowserTabRestorePolicy.afterSync(
-            restoredTabs = listOf(first), existingTabs = emptyList(),
-            existingActiveId = "missing", persistedActiveId = "also-missing"
-        )
-        assertEquals("first", snapshot.activeTabId)
-        assertFalse(snapshot.tabs.isEmpty())
+    @Test fun rejectsOversizedPageContext() {
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserAgentTaskStartPolicy.validate("Search", context(), "x".repeat(BrowserAgentTaskStartPolicy.MAX_PAGE_CONTEXT_LENGTH + 1))
+        }
+    }
+
+    @Test fun freezesPlanListAndActionArguments() {
+        val args = linkedMapOf("query" to "nova")
+        val steps = mutableListOf(BrowserAgentAction(type = BrowserAgentActionType.SEARCH_WEB, description = "Search", arguments = args))
+        val frozen = BrowserAgentTaskStartPolicy.freezeSteps(steps)
+        args["query"] = "changed"
+        steps.clear()
+        assertEquals("nova", frozen.single().arguments["query"])
+        assertThrows(UnsupportedOperationException::class.java) { (frozen as MutableList).clear() }
+        assertThrows(UnsupportedOperationException::class.java) { (frozen.single().arguments as MutableMap).put("x", "y") }
+        assertTrue(frozen.isNotEmpty())
     }
 }

@@ -1,41 +1,40 @@
-package com.nova.browser.engine
+package com.nova.browser.ai
 
-/** A validated tab snapshot and the active ID selected for that snapshot. */
-internal data class BrowserTabRestoreSnapshot(
-    val tabs: List<BrowserTab>,
-    val activeTabId: String?
+import java.util.Collections
+import java.util.LinkedHashMap
+
+/** Validated, normalized input passed from the task boundary into the planner. */
+internal data class BrowserAgentStartRequest(
+    val instruction: String,
+    val pageContext: String?
 )
 
-/** Owns restoration rules shared by startup and cloud-sync refresh. */
-internal object BrowserTabRestorePolicy {
-    fun initial(restoredTabs: List<BrowserTab>, persistedActiveId: String?): BrowserTabRestoreSnapshot {
-        val normalTabs = restoredTabs.filter { it.mode == TabMode.NORMAL }.distinctBy { it.id }
-            .take(BrowserTabManager.MAX_NORMAL_TABS)
-        val activeId = persistedActiveId?.takeIf { id -> normalTabs.any { it.id == id } }
-            ?: normalTabs.firstOrNull()?.id
-        return BrowserTabRestoreSnapshot(normalTabs, activeId)
+/** Keeps task-start validation and immutable plan snapshots outside the coordinator. */
+internal object BrowserAgentTaskStartPolicy {
+    const val MAX_INSTRUCTION_LENGTH = 4_000
+    const val MAX_PAGE_CONTEXT_LENGTH = 12_000
+
+    fun validate(
+        userInstruction: String,
+        planningContext: BrowserAgentContext,
+        untrustedPageContext: String?
+    ): BrowserAgentStartRequest {
+        val instruction = userInstruction.trim()
+        require(instruction.isNotEmpty() && instruction.length <= MAX_INSTRUCTION_LENGTH) {
+            "Enter a task between 1 and $MAX_INSTRUCTION_LENGTH characters."
+        }
+        require(planningContext.isActiveTab && planningContext.isSameEngine &&
+            !planningContext.tabId.isNullOrBlank() && planningContext.engineIdentity != null) {
+            "AI tasks must be bound to the current active tab and its live engine."
+        }
+        require(untrustedPageContext == null || untrustedPageContext.length <= MAX_PAGE_CONTEXT_LENGTH) {
+            "Page context must not exceed $MAX_PAGE_CONTEXT_LENGTH characters."
+        }
+        return BrowserAgentStartRequest(instruction, untrustedPageContext)
     }
 
-    fun afterSync(
-        restoredTabs: List<BrowserTab>,
-        existingTabs: List<BrowserTab>,
-        existingActiveId: String?,
-        persistedActiveId: String?
-    ): BrowserTabRestoreSnapshot {
-        val normalTabs = restoredTabs.filter { it.mode == TabMode.NORMAL }
-        val ephemeralTabs = existingTabs.filter { it.mode != TabMode.NORMAL }
-        val tabs = (normalTabs + ephemeralTabs).distinctBy { it.id }
-            .let { combined ->
-                val normal = combined.filter { it.mode == TabMode.NORMAL }
-                    .take(BrowserTabManager.MAX_NORMAL_TABS)
-                normal + combined.filter { it.mode != TabMode.NORMAL }
-            }
-        val activeEphemeral = existingActiveId?.takeIf { id ->
-            tabs.any { it.id == id && it.mode != TabMode.NORMAL }
-        }
-        val activeNormal = persistedActiveId?.takeIf { id ->
-            tabs.any { it.id == id && it.mode == TabMode.NORMAL }
-        }
-        return BrowserTabRestoreSnapshot(tabs, activeEphemeral ?: activeNormal ?: tabs.firstOrNull()?.id)
-    }
+    fun freezeSteps(steps: List<BrowserAgentAction>): List<BrowserAgentAction> =
+        Collections.unmodifiableList(steps.map { action ->
+            action.copy(arguments = Collections.unmodifiableMap(LinkedHashMap(action.arguments)))
+        })
 }
