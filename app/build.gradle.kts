@@ -48,6 +48,7 @@ android {
     packaging { jniLibs { useLegacyPackaging = true } }
 }
 dependencies {
+    implementation(project(":core:browser-policy"))
     implementation(libs.core.ktx)
     implementation(libs.appcompat)
     implementation(libs.material)

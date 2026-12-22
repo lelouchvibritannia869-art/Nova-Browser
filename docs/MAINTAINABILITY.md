@@ -7,6 +7,7 @@ This is the working guide to Nova's source boundaries and the safe path toward s
 | Area | Responsibility | Rules |
 | --- | --- | --- |
 | `app/` | Android application, manifest, resources, JNI and Android tests | Android lifecycle and framework integration live here. |
+| `core/browser-policy/` | Platform-free navigation, Find in Page and isolated-download policies | Keep this module free of Android framework dependencies; policies expose small deterministic APIs. |
 | `app/src/main/java/com/nova/browser/ai/` | AI providers, conversations, browser-agent planning and execution | Keep provider/network code separate from Activity and view code. |
 | `app/src/main/java/com/nova/browser/data/` | Repositories, persistence, sync codecs and data policies | Keep storage and serialization out of Activities and engine adapters. |
 | `app/src/main/java/com/nova/browser/engine/` | Engine contract, Cefrium/Gecko adapters, routing, lifecycle and policies | Feature code depends on `BrowserEngine`, not a concrete engine unless an adapter boundary requires it. |
@@ -24,6 +25,16 @@ This is the working guide to Nova's source boundaries and the safe path toward s
 - `IsolatedGeckoFindInPageUi` owns the Find in Page dialog, query debounce, and stale-result rejection. It receives the active session and generation/session predicates from the Activity; it must not own or retain Gecko runtime/session lifecycle.
 - `IsolatedGeckoToolbarUi` builds the Private/Guest toolbar and GeckoView host. It receives navigation, Find, and AI callbacks and returns its view references; it does not decide routes or own the session.
 - Keep future isolated-mode UI extractions callback-driven. Android service binding, Tor verification, and Gecko resource cleanup must remain in their lifecycle owners.
+
+## Gradle module boundary
+
+The first extracted Gradle module is `:core:browser-policy`. It contains only deterministic, platform-free policies that were previously compiled as part of the app:
+
+- `BrowserNavigationInputPolicy`
+- `FindInPageQueryPolicy`
+- `IsolatedGeckoDownloadPolicy`
+
+Their unit tests move with the policies. The module uses the same Android Gradle Plugin toolchain as the app, but its production Kotlin sources must not import Android framework classes or depend on engine/UI implementations. New modules should be added only when a similarly stable boundary exists; do not split the whole app mechanically.
 
 ## Target Android package layout
 
