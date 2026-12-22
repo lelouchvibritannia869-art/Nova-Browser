@@ -82,9 +82,9 @@ internal class IsolatedGeckoFindInPageUi(
                             updateCount(when {
                                 result == null -> "Search unavailable"
                                 result.total < 0 -> if (result.current == 0) "No matches" else
-                                    "Match \${result.current} · total unavailable"
+                                    "Match ${result.current} · total unavailable"
                                 result.total == 0 -> "No matches"
-                                else -> "\${result.current.coerceAtLeast(1)} of \${result.total}"
+                                else -> "${result.current.coerceAtLeast(1)} of ${result.total}"
                             })
                         }
                     },
