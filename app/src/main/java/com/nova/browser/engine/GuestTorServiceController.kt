@@ -139,7 +139,8 @@ internal class GuestTorServiceController(
                             }
                         ) return@execute
 
-                        val verified = TorProxyAvailability.verifiesTorExit(port, 20_000)
+                        val socksIsolationAuthReady = TorProxyAvailability.supportsSocksUsernamePassword(port)
+                        val verified = socksIsolationAuthReady && TorProxyAvailability.verifiesTorExit(port, 20_000)
                         mainHandler.post {
                             if (isClosing() || !bindingGeneration.isCurrent(connectionGeneration) ||
                                 currentService !== connectedService || !IsolatedGeckoProcessState.torBootstrapped
@@ -155,8 +156,12 @@ internal class GuestTorServiceController(
                                     onVerifiedReady(exit)
                                 }
                             } else {
-                                fail("Tor could not establish a verified Tor exit.",
-                                    expectedGeneration = connectionGeneration)
+                                val reason = if (!socksIsolationAuthReady) {
+                                    "Tor SOCKS endpoint does not support authenticated per-site isolation."
+                                } else {
+                                    "Tor could not establish a verified Tor exit."
+                                }
+                                fail(reason, expectedGeneration = connectionGeneration)
                             }
                         }
                     }

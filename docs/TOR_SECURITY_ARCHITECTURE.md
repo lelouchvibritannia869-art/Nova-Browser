@@ -1,6 +1,6 @@
 # Nova Guest Mode Tor Security Architecture
 
-Status: source-level design. Device-level verification pending.
+Status: source-level implementation. Device-level verification pending.
 
 ## Verification level distinction
 
@@ -44,9 +44,15 @@ non-direct (TOR / ONE_VPN) routes. IP literals are classified via
 `InetAddress` (not string matching); hostnames are not DNS-resolved here to
 avoid leaks. Navigation and the agent navigation gate use this policy.
 
+## Per-site circuit isolation
+
+Guest GeckoView traffic is routed through `GuestTorIsolationRelay`, bound only to loopback. Before each top-level HTTP(S) navigation, the navigation delegate sets the active registrable domain (eTLD+1); `blob:` and inherited `about:blank` documents retain their creator/current site identity. The relay derives a pseudonymous Tor SOCKS username with HMAC-SHA256(site eTLD+1, per-Guest-session nonce) and uses the nonce as the password, so raw site names are not sent to the local Tor daemon. Tor SOCKS username/password isolation keeps unrelated first-party sites in separate circuit contexts while third-party resources requested under the active page share its context. The relay forwards hostname requests unchanged to Tor for remote DNS resolution. The mapping is session-global; GeckoView does not provide this relay with a per-request top-level-origin token, so background service-worker traffic overlapping a cross-site transition remains unverified.
+
+Handshake and tunnel-pump work use separate bounded executors (8 handshake workers; 48 pump workers with a 128-task queue), so active tunnels cannot starve new SOCKS handshakes. Stale queued pumps are discarded on site/identity changes. Site changes, identity rotation, Tor loss and activity teardown invalidate the relay generation and close active sockets. Old-generation connections cannot be forwarded after a switch. The controller now requires successful Tor SOCKS username/password negotiation before marking Guest ready. Guardian Project's bundled `TorService` generates `SOCKSPort auto` without `NoIsolateSOCKSAuth`; Tor's documented `IsolateSOCKSAuth` default is enabled and Nova does not override it. The effective daemon configuration still needs ControlPort introspection and physical-device verification.
+
 ## Limitations and remaining work
 
 - Protection applies to Guest GeckoView traffic only. App-level services, OS traffic, and engine updates are out of scope.
-- Tor Control Protocol/circuit introspection and per-site SOCKS-auth circuit isolation are not implemented by this phase.
+- Tor Control Protocol/circuit introspection is not implemented by this phase; the relay relies on Tor SOCKS authentication isolation and the daemon default.
 - Device-level DNS/WebRTC/anonymity verification is not yet completed.
 - Source-level checks confirm the intended fail-closed design; they do not substitute for physical-device testing.
