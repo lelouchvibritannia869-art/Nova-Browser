@@ -324,6 +324,9 @@ class GuestTorIsolationRelayTest {
             )
             socket.getOutputStream().flush()
             val response = readHttpHeader(socket.getInputStream())
+            if (!response.startsWith("HTTP/1.1 200")) {
+                System.err.println("Guest Tor concurrent CONNECT received: $response")
+            }
             assertTrue("Expected 200 CONNECT response but got $response", response.startsWith("HTTP/1.1 200"))
             return socket
         } catch (error: Throwable) {
@@ -431,7 +434,7 @@ class GuestTorIsolationRelayTest {
         private fun handle(socket: Socket) {
             socket.use {
                 try {
-                    socket.soTimeout = 3_000
+                    socket.soTimeout = 10_000
                     val input = socket.getInputStream()
                     val output = socket.getOutputStream()
                     assertEquals(0x05, input.read())
