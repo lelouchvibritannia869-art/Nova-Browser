@@ -189,7 +189,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
             .setNeutralButton("New Identity") { _, _ ->
                 val relayForRequest = guestTorRelay
                 val accepted = torController?.requestNewIdentity(
-                    onApplied = { relayForRequest?.rotateIdentity() },
+                    onApplied = { check(relayForRequest?.rotateIdentity() == true) { "Guest Tor relay is not active." } },
                     onComplete = { result ->
                         runOnUiThread {
                             val message = if (result.isSuccess) {

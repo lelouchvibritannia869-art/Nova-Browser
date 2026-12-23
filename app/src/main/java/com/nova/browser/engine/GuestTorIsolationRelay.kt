@@ -153,15 +153,16 @@ internal class GuestTorIsolationRelay(
     }
 
     /** Rotates all site credentials atomically and terminates streams on old circuits. */
-    fun rotateIdentity() {
+    fun rotateIdentity(): Boolean {
         val staleSockets = synchronized(lock) {
-            if (!running) return
+            if (!running) return false
             identityNonce = randomToken()
             generation += 1L
             tunnelWorkers.queue.clear()
             sockets.toList()
         }
         staleSockets.forEach(::closeTracked)
+        return true
     }
 
     internal fun activeSiteForTests(): String? = synchronized(lock) { activeSite }

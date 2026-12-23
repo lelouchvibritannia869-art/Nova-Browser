@@ -1,6 +1,7 @@
 package com.nova.browser.engine
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -102,7 +103,7 @@ class GuestTorIsolationRelayTest {
                 awaitRecords(tor, 1)
                 val before = tor.records[0]
 
-                relay.rotateIdentity()
+                assertTrue(relay.rotateIdentity())
                 socksConnect(localPort, "static.example.com")
                 awaitRecords(tor, 2)
                 val after = tor.records[1]
@@ -190,6 +191,16 @@ class GuestTorIsolationRelayTest {
                 assertEquals(1, tor.records.map { it.username }.distinct().size)
                 assertEquals(1, tor.records.map { it.password }.distinct().size)
             }
+        }
+    }
+
+    @Test
+    fun identityRotationReportsFailureAfterRelayClose() {
+        FakeTorSocksServer().use { tor ->
+            val relay = GuestTorIsolationRelay(tor.port) { true }
+            relay.start()
+            relay.close()
+            assertFalse(relay.rotateIdentity())
         }
     }
 
