@@ -1,8 +1,8 @@
 plugins {
-    id("com.android.application")
-    id("com.cefrium") version "0.22.0"
-    id("org.jlleitschuh.gradle.ktlint")
-    id("dev.detekt")
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.cefrium)
+    alias(libs.plugins.ktlint)
+    alias(libs.plugins.detekt)
 }
 android {
     namespace = "com.nova.browser"
@@ -48,22 +48,23 @@ android {
     packaging { jniLibs { useLegacyPackaging = true } }
 }
 dependencies {
-    implementation("androidx.core:core-ktx:1.17.0")
-    implementation("androidx.appcompat:appcompat:1.8.0")
-    implementation("com.google.android.material:material:1.14.0")
-    implementation("org.mozilla.geckoview:geckoview:149.0.20260330092855")
-    implementation("info.guardianproject:tor-android:0.4.9.17.1")
-    implementation("com.cefrium:cefrium-sdk:0.22.0")
-    implementation("androidx.mediarouter:mediarouter:1.9.0")
-    implementation("androidx.browser:browser:1.10.0")
-    implementation("androidx.work:work-runtime:2.10.1")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303")
-    testImplementation("org.mozilla:rhino:1.7.15")
-    androidTestImplementation("androidx.test:runner:1.6.2")
-    androidTestImplementation("androidx.test:core:1.6.1")
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    implementation(project(":core:browser-policy"))
+    implementation(libs.core.ktx)
+    implementation(libs.appcompat)
+    implementation(libs.material)
+    implementation(libs.geckoview)
+    implementation(libs.tor.android)
+    implementation(libs.cefrium.sdk)
+    implementation(libs.mediarouter)
+    implementation(libs.browser)
+    implementation(libs.work.runtime)
+    implementation(libs.okhttp)
+    testImplementation(libs.junit)
+    testImplementation(libs.json)
+    testImplementation(libs.rhino)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.junit)
 }
 
 // Initial adoption is report-only; make these checks blocking after the

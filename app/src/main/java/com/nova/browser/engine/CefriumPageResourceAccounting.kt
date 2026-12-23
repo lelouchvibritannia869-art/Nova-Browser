@@ -3,6 +3,13 @@ package com.nova.browser.engine
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
+/** Snapshot of Cefrium's measured per-page network accounting. */
+data class CefriumPageDataUsage(
+    val bytesReceived: Long,
+    val blockedRequests: Int,
+    val isAvailable: Boolean
+)
+
 /** Per-document resource accounting shared by asynchronous Cefrium callbacks. */
 internal class CefriumPageResourceAccounting {
     private data class ResourceOwner(val owner: String, val generation: Long, val isMainFrame: Boolean)
@@ -55,6 +62,15 @@ internal class CefriumPageResourceAccounting {
 
     fun hasSeenDocumentUrl(url: String): Boolean = synchronized(lock) {
         url.substringBefore('#') in seenDocumentUrls
+    }
+
+    /** Returns unavailable rather than a misleading zero when URL-only callbacks are ambiguous. */
+    fun snapshot(): CefriumPageDataUsage = synchronized(lock) {
+        CefriumPageDataUsage(
+            bytesReceived = currentPageBytes.get(),
+            blockedRequests = currentPageBlockedRequests.get(),
+            isAvailable = !trackingDisabled && currentPageUrl.isNotBlank() && currentPageUrl !in ambiguousPageUrls
+        )
     }
 
     fun markPageUrlAmbiguous(url: String): Boolean = synchronized(lock) {
