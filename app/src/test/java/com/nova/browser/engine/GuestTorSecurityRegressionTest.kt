@@ -137,7 +137,8 @@ class GuestTorSecurityRegressionTest {
         private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         private val recorded = CountDownLatch(1)
         private val hosts = ConcurrentLinkedQueue<String>()
-        @Volatile private var closed = false
+        @Volatile
+        private var closed = false
         val port: Int get() = server.localPort
 
         init {
@@ -149,11 +150,24 @@ class GuestTorSecurityRegressionTest {
                         if (closed) return@Thread
                     }
                 }
-            }, "guest-tor-test-socks").apply { isDaemon = true; start() }
+            }, "guest-tor-test-socks").apply {
+                isDaemon = true
+                start()
+            }
         }
 
-        fun awaitDestination(host: String): Boolean =
-            recorded.await(3, TimeUnit.SECONDS) && hosts.contains(host)
+        fun awaitDestination(host: String): Boolean = recorded.await(3, TimeUnit.SECONDS) && hosts.contains(host)
+
+        private fun readExact(input: java.io.InputStream, size: Int): ByteArray {
+            val result = ByteArray(size)
+            var offset = 0
+            while (offset < size) {
+                val count = input.read(result, offset, size - offset)
+                check(count >= 0) { "SOCKS peer closed during test handshake." }
+                offset += count
+            }
+            return result
+        }
 
         private fun serve(socket: Socket) {
             socket.soTimeout = 2_000
