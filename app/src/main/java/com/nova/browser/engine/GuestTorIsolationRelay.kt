@@ -1,15 +1,16 @@
 package com.nova.browser.engine
 
-import android.net.Uri
 import com.google.common.net.InternetDomainName
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.EOFException
 import java.net.InetAddress
+import java.net.IDN
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.Locale
@@ -113,17 +114,13 @@ internal class GuestTorIsolationRelay(
      */
     @Suppress("ReturnCount")
     fun activateSiteForUri(uri: String): Boolean {
-        val parsed = runCatching { Uri.parse(uri) }.getOrNull() ?: return false
-        val scheme = parsed.scheme?.lowercase(Locale.ROOT)
-        if (scheme == "about" && parsed.schemeSpecificPart?.substringBefore('#').equals("blank", ignoreCase = true)) {
+        val scheme = uri.substringBefore(':', "").lowercase(Locale.ROOT)
+        val aboutPage = uri.substringAfter(':', "").substringBefore('#').substringBefore('?')
+        if (scheme == "about" && aboutPage.equals("blank", ignoreCase = true)) {
             // about:blank inherits the creator's origin; retain the current site key.
             return isRunningAndReady()
         }
-        if (scheme == "blob") {
-            val site = GuestTorSiteKey.fromUri(uri) ?: return false
-            return activateSite(site)
-        }
-        if (scheme != "http" && scheme != "https") {
+        if (scheme != "http" && scheme != "https" && scheme != "blob") {
             clearActiveSite()
             return isRunningAndReady()
         }
@@ -555,26 +552,33 @@ internal object GuestTorSiteKey {
     private const val IPV4_MAX_VALUE = 255
 
     fun fromUri(rawUri: String): String? {
-        val uri = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return null
-        val scheme = uri.scheme?.lowercase(Locale.ROOT)
+        val trimmedUri = rawUri.trim()
+        val scheme = trimmedUri.substringBefore(':', "").lowercase(Locale.ROOT)
         if (scheme == "blob") {
-            val innerUri = uri.schemeSpecificPart?.substringBefore('#').orEmpty()
+            val innerUri = trimmedUri.substringAfter(':', "").substringBefore('#')
             return fromUri(innerUri)
         }
-        if (scheme !in setOf("http", "https")) return null
-        val rawHost = uri.host?.removeSurrounding("[", "]")?.trimEnd('.')?.trim().orEmpty()
-        if (rawHost.isEmpty()) return null
-        val host = if (rawHost.contains(':')) {
-            rawHost.lowercase(Locale.ROOT)
+        if (scheme != "http" && scheme != "https") return null
+
+        val parsed = runCatching { URL(trimmedUri) }.getOrNull() ?: return null
+        val host = parsed.host.removePrefix("[").removeSuffix("]").trimEnd('.').lowercase(Locale.ROOT)
+        if (host.isEmpty()) return null
+        val asciiHost = if (host.contains(':')) {
+            host
         } else {
-            runCatching { java.net.IDN.toASCII(rawHost, java.net.IDN.USE_STD3_ASCII_RULES).lowercase(Locale.ROOT) }
-                .getOrElse { rawHost.lowercase(Locale.ROOT) }
+            runCatching { IDN.toASCII(host) }.getOrNull() ?: return null
         }
-        if (host.contains(':') || isIpv4Literal(host) || host.endsWith(".onion")) return host
-        val domain = runCatching { InternetDomainName.from(host) }.getOrNull() ?: return host
-        return runCatching {
-            if (domain.isUnderPublicSuffix) domain.topPrivateDomain().toString() else host
-        }.getOrDefault(host)
+        if (asciiHost.isEmpty()) return null
+
+        return when {
+            asciiHost.contains(':') -> asciiHost
+            isIpv4Literal(asciiHost) -> asciiHost
+            asciiHost == "onion" || asciiHost.endsWith(".onion") -> asciiHost
+            else -> runCatching {
+                val domain = InternetDomainName.from(asciiHost)
+                if (domain.isUnderPublicSuffix) domain.topPrivateDomain().toString() else asciiHost
+            }.getOrDefault(asciiHost)
+        }
     }
 
     private fun isIpv4Literal(host: String): Boolean {
