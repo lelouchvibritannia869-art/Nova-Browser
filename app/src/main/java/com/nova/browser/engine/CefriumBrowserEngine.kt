@@ -2,7 +2,6 @@ package com.nova.browser.engine
 
 import android.app.Activity
 import android.content.Intent
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -11,7 +10,6 @@ import com.cefrium.Cefrium
 import com.cefrium.CefriumBrowser
 import com.cefrium.CefriumContentRequest
 import com.cefrium.CefriumContentResponse
-import com.cefrium.CefriumDownloadClient
 import com.cefrium.CefriumNavigationClient
 import com.cefrium.CefriumResourceInterceptor
 import com.cefrium.CefriumSecureDnsMode
@@ -24,10 +22,8 @@ import com.nova.browser.data.OfflineSnapshotRepository
 import com.nova.browser.engine.BrowserNetworkRoute
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.net.URI
 import java.nio.ByteBuffer
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import org.json.JSONObject
@@ -80,7 +76,6 @@ class CefriumBrowserEngine(
     private val isShuttingDown: Boolean get() = closing || closed
     @Volatile private var mediaPlaying = false
     @Volatile private var safeGetNavigation = true
-    private val completedDownloadIds = ConcurrentHashMap.newKeySet<Int>()
     @Volatile private var findResultCallback: ((FindInPageResult?) -> Unit)? = null
 
     private val mediaPoll = object : Runnable {
@@ -388,31 +383,13 @@ class CefriumBrowserEngine(
             }
         })
 
-        browser.setDownloadClient(object : CefriumDownloadClient {
-            override fun onBeforeDownload(
-                browser: CefriumBrowser,
-                item: CefriumBrowser.DownloadItem,
-                callback: CefriumBrowser.BeforeDownloadCallback
-            ) {
-                if (isShuttingDown || networkRoute == BrowserNetworkRoute.TOR) {
-                    callback.cancel()
-                    return
-                }
-                val base = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: activity.filesDir
-                val directory = File(base, "Nova").apply { mkdirs() }
-                val suggested = item.suggestedName.orEmpty().ifBlank { "nova-download" }
-                val safeName = suggested.replace(Regex("[^A-Za-z0-9._-]"), "_").take(110).ifBlank { "nova-download" }
-                callback.allow(File(directory, "${System.currentTimeMillis()}_$safeName").absolutePath)
-            }
-            override fun onDownloadUpdated(browser: CefriumBrowser, item: CefriumBrowser.DownloadItem) {
-                if (isShuttingDown) return
-                if (item.isComplete && completedDownloadIds.add(item.id)) {
-                    val path = item.fullPath
-                    if (!path.isNullOrBlank()) onExternalDownloadCompleted?.invoke(item.url.orEmpty(), item.suggestedName.orEmpty(), path)
-                    else onDownloadFailed?.invoke(item.url.orEmpty())
-                } else if (item.isInterrupted || item.isCanceled) onDownloadFailed?.invoke(item.url.orEmpty())
-            }
-        })
+        CefriumDownloadCoordinator(
+            activity = activity,
+            networkRoute = networkRoute,
+            isShuttingDown = { isShuttingDown },
+            onCompleted = { url, name, path -> onExternalDownloadCompleted?.invoke(url, name, path) },
+            onFailed = { url -> onDownloadFailed?.invoke(url) }
+        ).attach(browser)
     }
 
     private fun installPrivacySignals(gpc: Boolean, fingerprinting: Boolean) {
