@@ -7,6 +7,9 @@ import java.io.Closeable
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
+import java.util.Base64
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -20,7 +23,7 @@ class GuestTorSecurityRegressionTest {
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 val localPort = relay.start()
                 assertTrue(relay.activateSiteForUri("http://$onionHost/"))
-                connectThroughRelay(localPort, onionHost)
+                connectThroughRelay(relay, "$onionHost:443")
                 assertTrue(tor.awaitDestination(onionHost))
             }
         }
@@ -38,7 +41,7 @@ class GuestTorSecurityRegressionTest {
                 assertLocalConnectionClosed(localPort)
 
                 ready.set(true)
-                connectThroughRelay(localPort, destination)
+                connectThroughRelay(relay, "$destination:443")
                 assertTrue(tor.awaitDestination(destination))
             }
         }
@@ -64,7 +67,10 @@ class GuestTorSecurityRegressionTest {
     fun guestTorProfileDisablesDirectFallbackAndLeakProneTransports() {
         val config = GeckoTorRuntimeConfig.yaml(9157)
         listOf(
-            "network.proxy.socks_remote_dns: true",
+            "network.proxy.http: \"127.0.0.1\"",
+            "network.proxy.http_port: 9157",
+            "network.proxy.ssl: \"127.0.0.1\"",
+            "network.proxy.ssl_port: 9157",
             "network.proxy.failover_direct: false",
             "network.proxy.no_proxies_on: \"\"",
             "network.dns.disableIPv6: true",
@@ -92,24 +98,20 @@ class GuestTorSecurityRegressionTest {
         assertEquals(GuestTorRuntimePhase.READY, state.phase)
     }
 
-    private fun connectThroughRelay(port: Int, destination: String) {
+    private fun connectThroughRelay(relay: GuestTorIsolationRelay, authority: String) {
+        val credentials = requireNotNull(relay.clientCredentialsOrNull())
         Socket().use { socket ->
-            socket.connect(java.net.InetSocketAddress("127.0.0.1", port), 2_000)
-            socket.soTimeout = 3_000
-            val input = socket.getInputStream()
-            val output = socket.getOutputStream()
-            output.write(byteArrayOf(0x05, 0x01, 0x00))
-            output.flush()
-            assertEquals(0x05, input.read())
-            assertEquals(0x00, input.read())
-            val host = destination.toByteArray(Charsets.US_ASCII)
-            output.write(byteArrayOf(0x05, 0x01, 0x00, 0x03, host.size.toByte()))
-            output.write(host)
-            output.write(byteArrayOf(0x01, 0xbb.toByte()))
-            output.flush()
-            val reply = readExact(input, 10)
-            assertEquals(0x05, reply[0].toInt() and 0xff)
-            assertEquals(0x00, reply[1].toInt() and 0xff)
+            socket.connect(java.net.InetSocketAddress("127.0.0.1", relay.localPort), 2_000)
+            socket.soTimeout = 5_000
+            val token = Base64.getEncoder().encodeToString(
+                "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+            )
+            socket.getOutputStream().write(
+                ("CONNECT $authority HTTP/1.1\r\nHost: $authority\r\n" +
+                    "Proxy-Authorization: Basic $token\r\n\r\n").toByteArray(StandardCharsets.US_ASCII),
+            )
+            socket.getOutputStream().flush()
+            assertTrue(readHttpHeader(socket.getInputStream()).startsWith("HTTP/1.1 200"))
         }
     }
 
@@ -117,25 +119,26 @@ class GuestTorSecurityRegressionTest {
         Socket().use { socket ->
             socket.connect(java.net.InetSocketAddress("127.0.0.1", port), 2_000)
             socket.soTimeout = 2_000
-            val closedByPeer = try {
-                socket.getOutputStream().write(byteArrayOf(0x05, 0x01, 0x00))
-                socket.getInputStream().read() == -1
-            } catch (_: java.net.SocketException) {
-                true
-            }
-            assertTrue("Relay must close the rejected connection", closedByPeer)
+            assertEquals(-1, socket.getInputStream().read())
         }
     }
 
-    private fun readExact(input: java.io.InputStream, size: Int): ByteArray {
-        val result = ByteArray(size)
-        var offset = 0
-        while (offset < size) {
-            val count = input.read(result, offset, size - offset)
-            check(count >= 0) { "SOCKS peer closed during test handshake." }
-            offset += count
+    private fun readHttpHeader(input: java.io.InputStream): String {
+        val bytes = ByteArrayOutputStream()
+        var state = 0
+        while (bytes.size() < 16 * 1024) {
+            val next = input.read()
+            if (next < 0) throw java.io.EOFException("HTTP proxy closed before response headers.")
+            bytes.write(next)
+            state = when (state) {
+                0 -> if (next == 13) 1 else 0
+                1 -> if (next == 10) 2 else if (next == 13) 1 else 0
+                2 -> if (next == 13) 3 else 0
+                else -> if (next == 10) 4 else if (next == 13) 1 else 0
+            }
+            if (state == 4) return String(bytes.toByteArray(), StandardCharsets.ISO_8859_1)
         }
-        return result
+        throw IllegalStateException("HTTP response headers exceeded test limit.")
     }
 
     private class RecordingTorSocksServer : Closeable {

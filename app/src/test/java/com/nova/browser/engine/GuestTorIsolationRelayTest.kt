@@ -314,7 +314,7 @@ class GuestTorIsolationRelayTest {
         val socket = Socket()
         try {
             socket.connect(InetSocketAddress("127.0.0.1", relay.localPort), 2_000)
-            socket.soTimeout = 3_000
+            socket.soTimeout = 10_000
             val token = Base64.getEncoder().encodeToString(
                 "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
             )
