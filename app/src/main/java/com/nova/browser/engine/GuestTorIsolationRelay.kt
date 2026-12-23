@@ -29,15 +29,10 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Per-first-party-site SOCKS isolation for the single Guest GeckoSession owned by
- * IsolatedGeckoActivity. Gecko connects to this loopback SOCKS5 endpoint without
- * auth; the relay authenticates to Tor with (eTLD+1, identity nonce). All TCP
- * connections made while a top-level site is active inherit that site's Tor
- * isolation identity, including third-party resources.
- *
- * A top-level site change increments the connection generation and closes every
- * old stream before new requests can be forwarded. No DNS lookup is performed
- * by this relay: SOCKS domain address bytes are forwarded unchanged to Tor.
+ * Authenticated HTTP proxy front-end for Guest GeckoView. The browser uses
+ * per-session Basic proxy credentials; the relay authenticates to Tor's SOCKS5
+ * endpoint with HMAC-derived per-site credentials. HTTP hostnames are sent to
+ * Tor as SOCKS domain addresses so DNS resolution remains remote.
  */
 @Suppress("TooManyFunctions", "MagicNumber")
 internal class GuestTorIsolationRelay(
@@ -601,11 +596,6 @@ internal class GuestTorIsolationRelay(
             offset += count
         }
         return bytes
-    }
-
-    private fun writeFailureReply(output: java.io.OutputStream, reply: Int) {
-        output.write(byteArrayOf(SOCKS_VERSION.toByte(), reply.toByte(), 0, IPV4_ADDRESS.toByte(), 0, 0, 0, 0, 0, 0))
-        output.flush()
     }
 
     private fun closeTracked(socket: Socket) {
