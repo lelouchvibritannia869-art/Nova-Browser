@@ -13,13 +13,15 @@ import java.net.SocketException
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.Locale
-import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * Per-first-party-site SOCKS isolation for the single Guest GeckoSession owned by
@@ -47,7 +49,7 @@ internal class GuestTorIsolationRelay(
         MAX_WORKER_THREADS,
         30L,
         TimeUnit.SECONDS,
-        ArrayBlockingQueue(MAX_QUEUED_TASKS),
+        SynchronousQueue(),
         ThreadFactory { task ->
             Thread(task, "Nova-Guest-Tor-Relay-${threadIds.incrementAndGet()}").apply { isDaemon = true }
         },
@@ -207,7 +209,9 @@ internal class GuestTorIsolationRelay(
 
             val torInput = upstream.getInputStream()
             val torOutput = upstream.getOutputStream()
-            val username = context.site.toByteArray(StandardCharsets.UTF_8)
+            // Keep the site name out of the local Tor daemon's SOCKS logs. The
+            // HMAC is stable for one site/session and differs across sites/sessions.
+            val username = isolationUsername(context)
             val password = context.nonce.toByteArray(StandardCharsets.US_ASCII)
             require(username.isNotEmpty() && username.size <= 255 && password.isNotEmpty() && password.size <= 255)
 
@@ -275,6 +279,15 @@ internal class GuestTorIsolationRelay(
             if (!handedOff) closeTracked(client)
             tor?.let(::closeTracked)
         }
+    }
+
+    private fun isolationUsername(context: SiteContext): ByteArray {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(context.nonce.toByteArray(StandardCharsets.US_ASCII), "HmacSHA256"))
+        val digest = mac.doFinal(context.site.toByteArray(StandardCharsets.UTF_8))
+        return digest.joinToString("") { value ->
+            "%02x".format(Locale.ROOT, value.toInt() and 0xff)
+        }.toByteArray(StandardCharsets.US_ASCII)
     }
 
     private fun isCurrent(context: SiteContext): Boolean = synchronized(lock) {
@@ -370,7 +383,6 @@ internal class GuestTorIsolationRelay(
         const val IPV6_ADDRESS = 4
         const val ACCEPT_BACKLOG = 32
         const val MAX_WORKER_THREADS = 48
-        const val MAX_QUEUED_TASKS = 96
         const val HANDSHAKE_TIMEOUT_MS = 10_000
         const val UPSTREAM_CONNECT_TIMEOUT_MS = 5_000
         const val COPY_BUFFER_BYTES = 16 * 1024

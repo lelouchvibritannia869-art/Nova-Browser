@@ -32,12 +32,11 @@ class GuestTorIsolationRelayTest {
                 val first = tor.records[0]
                 val second = tor.records[1]
                 val third = tor.records[2]
-                assertEquals("example.co.uk", first.username)
+                assertNotEquals("example.co.uk", first.username)
                 assertEquals(first.username, second.username)
                 assertEquals(first.password, second.password)
                 assertEquals("cdn.unrelated-assets.net", first.destinationHost)
                 assertEquals("images.another-cdn.org", second.destinationHost)
-                assertEquals("other.com", third.username)
                 assertNotEquals(first.username, third.username)
                 assertEquals(first.password, third.password)
             }
@@ -89,7 +88,7 @@ class GuestTorIsolationRelayTest {
                 socksConnect(localPort, "static.example.com")
                 awaitRecords(tor, 2)
                 val after = tor.records[1]
-                assertEquals(before.username, after.username)
+                assertNotEquals(before.username, after.username)
                 assertNotEquals(before.password, after.password)
             }
         }
@@ -132,7 +131,7 @@ class GuestTorIsolationRelayTest {
                     pool.shutdownNow()
                 }
                 awaitRecords(tor, 8)
-                assertTrue(tor.records.all { it.username == "example.co.uk" })
+                assertEquals(1, tor.records.map { it.username }.distinct().size)
                 assertEquals(1, tor.records.map { it.password }.distinct().size)
             }
         }
