@@ -141,17 +141,17 @@ class GuestTorIsolationRelayTest {
                 assertTrue(relay.activateSiteForUri("https://example.com"))
                 val tunnels = mutableListOf<Socket>()
                 try {
-                    repeat(25) { index ->
+                    repeat(24) { index ->
                         tunnels += openSocksTunnel(localPort, "asset$index.example.net")
                     }
-                    awaitRecords(tor, 25)
-                    tunnels += openSocksTunnel(localPort, "late.example.net")
-                    awaitRecords(tor, 26)
-                    val lateTunnel = tunnels.last()
+                    awaitRecords(tor, 24)
+                    val admittedTunnel = tunnels.last()
                     val probe = "payload-after-late-handshake".toByteArray(StandardCharsets.US_ASCII)
-                    lateTunnel.getOutputStream().write(probe)
-                    lateTunnel.getOutputStream().flush()
-                    assertEquals(probe.toList(), readExact(lateTunnel.getInputStream(), probe.size).toList())
+                    admittedTunnel.getOutputStream().write(probe)
+                    admittedTunnel.getOutputStream().flush()
+                    assertEquals(probe.toList(), readExact(admittedTunnel.getInputStream(), probe.size).toList())
+                    assertSocksConnectionRejected(localPort, "overflow.example.net")
+                    assertEquals(24, tor.records.size)
                 } finally {
                     tunnels.forEach { runCatching { it.close() } }
                 }
@@ -285,6 +285,27 @@ class GuestTorIsolationRelayTest {
         } catch (error: Throwable) {
             runCatching { socket.close() }
             throw error
+        }
+    }
+
+    private fun assertSocksConnectionRejected(relayPort: Int, destinationHost: String) {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", relayPort), 2_000)
+            socket.soTimeout = 3_000
+            val input = socket.getInputStream()
+            val output = socket.getOutputStream()
+            output.write(byteArrayOf(0x05, 0x01, 0x00))
+            output.flush()
+            assertEquals(0x05, input.read())
+            assertEquals(0x00, input.read())
+            val host = destinationHost.toByteArray(StandardCharsets.US_ASCII)
+            output.write(byteArrayOf(0x05, 0x01, 0x00, 0x03, host.size.toByte()))
+            output.write(host)
+            output.write(byteArrayOf(0x01, 0xbb.toByte()))
+            output.flush()
+            val reply = readExact(input, 4)
+            assertEquals(0x05, reply[0].toInt() and 0xff)
+            assertEquals(0x01, reply[1].toInt() and 0xff)
         }
     }
 

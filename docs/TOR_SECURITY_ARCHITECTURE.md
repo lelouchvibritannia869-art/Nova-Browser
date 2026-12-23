@@ -50,6 +50,12 @@ Guest GeckoView traffic is routed through `GuestTorIsolationRelay`, bound only t
 
 Handshake and tunnel-pump work use separate bounded executors. A semaphore reserves capacity for both directions before a successful SOCKS CONNECT reply is returned, limiting concurrent tunnels to 24; saturation rejects new tunnels rather than acknowledging a connection that cannot be forwarded. Stale queued pumps are discarded on site/identity changes. Site changes, identity rotation, Tor loss and activity teardown invalidate the relay generation and close active sockets. Old-generation connections cannot be forwarded after a switch. The controller now requires successful Tor SOCKS username/password negotiation before marking Guest ready. Guardian Project's bundled `TorService` generates `SOCKSPort auto` without `NoIsolateSOCKSAuth`; Tor's documented `IsolateSOCKSAuth` default is enabled and Nova does not override it. The effective daemon configuration still needs ControlPort introspection and physical-device verification.
 
+## Merge-blocking local relay exposure
+
+The Guest Gecko SOCKS relay currently binds to loopback and negotiates SOCKS5 no-authentication. Loopback binding is **not** an Android per-UID access control boundary: another application may be able to connect to the listener while a Guest site is active and submit CONNECT requests that inherit the active site's Tor credentials, bypassing Gecko navigation and firewall policy. The private Activity/Service declarations do not authenticate TCP clients. This exposure is not mitigated by a random port or by closing the listener on Tor loss.
+
+A supported, verified client-authentication or OS-enforced same-UID transport boundary is required before this relay can be enabled for release. Do not treat the current per-site isolation implementation as security-accepted, and do not merge the Guest Tor PR until this issue has an architecture-level fix plus a regression test. Do not claim that SOCKS username/password support exists in GeckoView unless verified against the pinned GeckoView build and tested end-to-end.
+
 ## Limitations and remaining work
 
 - Protection applies to Guest GeckoView traffic only. App-level services, OS traffic, and engine updates are out of scope.

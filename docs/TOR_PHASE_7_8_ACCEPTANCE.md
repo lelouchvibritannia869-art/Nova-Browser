@@ -27,4 +27,8 @@ The tests deliberately use loopback fake SOCKS endpoints and pure JVM state/poli
 
 ## Current result
 
-Phase 7 tests are added; their execution result is pending the PR CI run. Phase 8 integration is in progress until automated reviews and all required CI checks complete and PR #215 is merged. Do not describe these phases as verified or released before those gates pass.
+Phase 7 test coverage is present. The long-lived-tunnel regression now checks the documented 24-tunnel admission limit, verifies payload forwarding on an admitted tunnel, and verifies prompt rejection of an overflow connection. The full Android unit suite and build matrix still must pass on the latest PR head.
+
+Phase 8 remains **blocked**. The local Guest SOCKS relay currently accepts unauthenticated loopback clients; Android loopback binding is not a per-UID access-control boundary. A second app may be able to reuse the active Guest site's Tor credentials outside Gecko's navigation/firewall path. This requires an architecture-level mitigation and regression coverage before merge. Fresh CodeRabbit/Qodo/Greptile reviews and all required CI checks must also complete. Do not merge PR #215 while this blocker remains, and do not describe phases 7–8 as verified or released.
+
+Physical-device acceptance remains separately pending as listed above.
