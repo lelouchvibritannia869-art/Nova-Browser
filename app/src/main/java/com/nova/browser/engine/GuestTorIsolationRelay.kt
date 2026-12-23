@@ -13,7 +13,6 @@ import java.net.SocketException
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.Locale
-import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.RejectedExecutionException
@@ -58,17 +57,21 @@ internal class GuestTorIsolationRelay(
         },
         ThreadPoolExecutor.AbortPolicy()
     )
+    // Only long-lived socket pumps run here. The bounded queue absorbs bursts;
+    // if it fills, that tunnel fails closed while handshakeWorkers keep accepting.
     private val tunnelWorkers = ThreadPoolExecutor(
-        0,
+        MAX_TUNNEL_WORKER_THREADS,
         MAX_TUNNEL_WORKER_THREADS,
         30L,
         TimeUnit.SECONDS,
-        SynchronousQueue(),
+        ArrayBlockingQueue(MAX_QUEUED_TUNNEL_PUMPS),
         ThreadFactory { task ->
             Thread(task, "Nova-Guest-Tor-Tunnel-${threadIds.incrementAndGet()}").apply { isDaemon = true }
         },
         ThreadPoolExecutor.AbortPolicy()
-    )
+    ).apply {
+        allowCoreThreadTimeOut(true)
+    }
     private var listener: ServerSocket? = null
     private var activeSite: String? = null
     private var identityNonce: String = randomToken()
@@ -126,6 +129,7 @@ internal class GuestTorIsolationRelay(
             if (activeSite == normalized) return isRunningAndReady()
             activeSite = normalized
             generation += 1L
+            tunnelWorkers.queue.clear()
             sockets.toList()
         }
         staleSockets.forEach(::closeTracked)
@@ -138,6 +142,7 @@ internal class GuestTorIsolationRelay(
             if (!running) return
             identityNonce = randomToken()
             generation += 1L
+            tunnelWorkers.queue.clear()
             sockets.toList()
         }
         staleSockets.forEach(::closeTracked)
@@ -150,6 +155,7 @@ internal class GuestTorIsolationRelay(
             if (!running || activeSite == null) return
             activeSite = null
             generation += 1L
+            tunnelWorkers.queue.clear()
             sockets.toList()
         }
         staleSockets.forEach(::closeTracked)
@@ -293,8 +299,18 @@ internal class GuestTorIsolationRelay(
                     if (remainingDirections.decrementAndGet() == 0) closePair()
                 }
             }
-            tunnelWorkers.execute { pump(client, upstream) }
-            tunnelWorkers.execute { pump(upstream, client) }
+            val pumpsSubmitted = synchronized(lock) {
+                if (!isCurrentLocked(context) || !safeTorReady()) {
+                    false
+                } else {
+                    // Only pump tasks run on tunnelWorkers; handlers always use
+                    // handshakeWorkers. Queue saturation cannot block new accepts.
+                    tunnelWorkers.execute { pump(client, upstream) }
+                    tunnelWorkers.execute { pump(upstream, client) }
+                    true
+                }
+            }
+            if (!pumpsSubmitted) return
             handedOff = true
             tor = null
         } catch (_: Exception) {
@@ -380,6 +396,7 @@ internal class GuestTorIsolationRelay(
             generation += 1L
             staleSockets = sockets.toList()
             sockets.clear()
+            tunnelWorkers.queue.clear()
             server = listener
             listener = null
             localPort = 0
@@ -412,7 +429,8 @@ internal class GuestTorIsolationRelay(
         const val HANDSHAKE_CORE_THREADS = 2
         const val MAX_HANDSHAKE_THREADS = 8
         const val MAX_QUEUED_HANDSHAKES = 64
-        const val MAX_TUNNEL_WORKER_THREADS = 64
+        const val MAX_TUNNEL_WORKER_THREADS = 48
+        const val MAX_QUEUED_TUNNEL_PUMPS = 128
         const val HANDSHAKE_TIMEOUT_MS = 10_000
         const val UPSTREAM_CONNECT_TIMEOUT_MS = 5_000
         const val COPY_BUFFER_BYTES = 16 * 1024
