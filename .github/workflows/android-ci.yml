@@ -51,6 +51,17 @@ jobs:
         run: ./gradlew --no-daemon :app:ktlintCheck :app:detekt :core:browser-policy:ktlintCheck :core:browser-policy:detekt
       - name: Run Android unit tests
         run: ./gradlew --no-daemon :app:testDebugUnitTest :core:browser-policy:testDebugUnitTest
+      - name: Upload Android unit test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nova-android-unit-test-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest
+            app/build/test-results/testDebugUnitTest
+            core/browser-policy/build/reports/tests/testDebugUnitTest
+            core/browser-policy/build/test-results/testDebugUnitTest
+          if-no-files-found: warn
       - name: Build ABI-split debug APKs
         run: ./gradlew --no-daemon :app:assembleDebug
       - name: Build optimized release APKs
