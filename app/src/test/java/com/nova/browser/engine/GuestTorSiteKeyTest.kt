@@ -15,6 +15,10 @@ class GuestTorSiteKeyTest {
         assertEquals("xn--bcher-kva.de", GuestTorSiteKey.fromUri("https://bücher.de"))
     }
 
+    @Test fun blobUrlsRetainTheirCreatorOriginSiteKey() {
+        assertEquals("example.com", GuestTorSiteKey.fromUri("blob:https://www.example.com/3f2a-blob-id"))
+    }
+
     @Test fun ipAndOnionHostsRemainDistinctSiteKeys() {
         assertEquals("192.0.2.10", GuestTorSiteKey.fromUri("https://192.0.2.10"))
         assertEquals("abcdefghijklmnop.onion", GuestTorSiteKey.fromUri("http://abcdefghijklmnop.onion"))

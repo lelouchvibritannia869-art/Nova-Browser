@@ -138,6 +138,18 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
+    fun aboutBlankKeepsItsInheritedTopLevelSiteIdentity() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("https://www.example.com"))
+                assertTrue(relay.activateSiteForUri("about:blank"))
+                assertEquals("example.com", relay.activeSiteForTests())
+            }
+        }
+    }
+
+    @Test
     fun relayRejectsRequestsUntilAWebSiteIsActiveAndTorIsReady() {
         FakeTorSocksServer().use { tor ->
             var ready = true
@@ -305,7 +317,9 @@ class GuestTorIsolationRelayTest {
                         0x04 -> {
                             val bytes = readExact(input, 16)
                             (0 until 16 step 2).joinToString(":") { index ->
-                                (((bytes[index].toInt() and 0xff) shl 8) or (bytes[index + 1].toInt() and 0xff)).toString(16)
+                                val high = bytes[index].toInt() and 0xff
+                                val low = bytes[index + 1].toInt() and 0xff
+                                ((high shl 8) or low).toString(16)
                             }
                         }
                         else -> throw IllegalStateException("Invalid request address type")

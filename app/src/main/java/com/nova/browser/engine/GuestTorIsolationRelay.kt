@@ -88,6 +88,14 @@ internal class GuestTorIsolationRelay(
     fun activateSiteForUri(uri: String): Boolean {
         val parsed = runCatching { Uri.parse(uri) }.getOrNull() ?: return false
         val scheme = parsed.scheme?.lowercase(Locale.ROOT)
+        if (scheme == "about" && parsed.schemeSpecificPart?.substringBefore('#').equals("blank", ignoreCase = true)) {
+            // about:blank inherits the creator's origin; retain the current site key.
+            return isRunningAndReady()
+        }
+        if (scheme == "blob") {
+            val site = GuestTorSiteKey.fromUri(uri) ?: return false
+            return activateSite(site)
+        }
         if (scheme != "http" && scheme != "https") {
             clearActiveSite()
             return isRunningAndReady()
@@ -120,6 +128,8 @@ internal class GuestTorIsolationRelay(
         }
         staleSockets.forEach(::closeTracked)
     }
+
+    internal fun activeSiteForTests(): String? = synchronized(lock) { activeSite }
 
     private fun clearActiveSite() {
         val staleSockets = synchronized(lock) {
@@ -318,7 +328,9 @@ internal class GuestTorIsolationRelay(
             else -> throw IllegalStateException("Unsupported SOCKS5 address type.")
         }
         val port = readExact(input, 2)
-        if (port[0].toInt() == 0 && port[1].toInt() == 0) throw IllegalStateException("Invalid SOCKS5 destination port.")
+        if (port[0].toInt() == 0 && port[1].toInt() == 0) {
+            throw IllegalStateException("Invalid SOCKS5 destination port.")
+        }
         return SocksMessage(header[1].toInt() and 0xff, header + address + port)
     }
 
@@ -395,7 +407,12 @@ internal class GuestTorIsolationRelay(
 internal object GuestTorSiteKey {
     fun fromUri(rawUri: String): String? {
         val uri = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return null
-        if (uri.scheme?.lowercase(Locale.ROOT) !in setOf("http", "https")) return null
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
+        if (scheme == "blob") {
+            val innerUri = uri.schemeSpecificPart?.substringBefore('#').orEmpty()
+            return fromUri(innerUri)
+        }
+        if (scheme !in setOf("http", "https")) return null
         val rawHost = uri.host?.removeSurrounding("[", "]")?.trimEnd('.')?.trim().orEmpty()
         if (rawHost.isEmpty()) return null
         val host = if (rawHost.contains(':')) {
