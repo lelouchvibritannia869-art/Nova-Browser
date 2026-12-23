@@ -40,8 +40,12 @@ class TabRepositoryMergePolicyTest {
     @Test
     fun explicitUserCloseRemovesOnlyTheClosedTab() {
         val merged = TabRepository.mergeTabSnapshots(
-            current = listOf(tab("remaining-tab")),
-            persisted = listOf(tab("remaining-tab"), tab("closed-tab"), tab("sync-imported-tab")),
+            current = listOf(tab("remaining-tab").copy(lastAccessedAt = 300L)),
+            persisted = listOf(
+                tab("remaining-tab").copy(lastAccessedAt = 100L),
+                tab("closed-tab").copy(lastAccessedAt = 50L),
+                tab("sync-imported-tab").copy(lastAccessedAt = 200L)
+            ),
             removedIds = setOf("closed-tab")
         )
         assertEquals(listOf("remaining-tab", "sync-imported-tab"), merged.map { it.id })
