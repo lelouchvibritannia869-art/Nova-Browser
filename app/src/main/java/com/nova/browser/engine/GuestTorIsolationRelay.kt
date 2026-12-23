@@ -415,17 +415,22 @@ internal class GuestTorIsolationRelay(
     private fun rewriteHttpRequest(request: HttpRequest, target: HttpTarget): ByteArray {
         val output = StringBuilder()
         output.append(request.method).append(' ').append(target.originForm).append(' ').append(request.version).append("\r\n")
+        val websocketUpgrade = request.headers.any { (name, value) ->
+            name.equals("Connection", ignoreCase = true) &&
+                value.split(',').any { it.trim().equals("Upgrade", ignoreCase = true) }
+        } && request.headers.any { it.first.equals("Upgrade", ignoreCase = true) }
         var hasHost = false
         request.headers.forEach { (name, value) ->
             if (name.equals("Proxy-Authorization", ignoreCase = true) ||
                 name.equals("Proxy-Connection", ignoreCase = true) ||
-                name.equals("Connection", ignoreCase = true)
+                (name.equals("Connection", ignoreCase = true) && !websocketUpgrade)
             ) return@forEach
             if (name.equals("Host", ignoreCase = true)) hasHost = true
             output.append(name).append(": ").append(value).append("\r\n")
         }
         if (!hasHost) output.append("Host: ").append(target.host).append(':').append(target.port).append("\r\n")
-        output.append("Connection: close\r\n\r\n")
+        if (!websocketUpgrade) output.append("Connection: close\r\n")
+        output.append("\r\n")
         return output.toString().toByteArray(StandardCharsets.ISO_8859_1)
     }
 
