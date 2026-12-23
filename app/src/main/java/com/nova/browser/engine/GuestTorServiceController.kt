@@ -14,7 +14,13 @@ import org.torproject.jni.TorService
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 
-/** Owns Guest Tor service binding and verified bootstrap; it never owns Gecko navigation. */
+/**
+ * Owns the Guest Tor service lifecycle and verifies a Tor exit before publishing
+ * readiness. It never owns Gecko navigation or profile state.
+ *
+ * Service bootstrap (STATUS_ON) and verified network readiness are deliberately
+ * separate: a status broadcast alone must never make Guest browsing available.
+ */
 internal class GuestTorServiceController(
     private val context: Context,
     private val worker: Executor,
@@ -25,8 +31,10 @@ internal class GuestTorServiceController(
     private val onFailure: (String) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val runtimeState = GuestTorRuntimeState()
 
     @Volatile private var currentService: TorService? = null
+    @Volatile private var verifiedExit: VerifiedGuestTorExit? = null
     @Volatile private var bindingGeneration = 0L
     @Volatile private var bound = false
     private var started = false
@@ -36,27 +44,46 @@ internal class GuestTorServiceController(
 
     val service: TorService? get() = currentService
     val isBound: Boolean get() = bound
-    val isReady: Boolean get() = IsolatedGeckoProcessState.torReady
+
+    /** True only after the active SOCKS port has passed the Tor exit check. */
+    val isReady: Boolean
+        get() = runtimeState.phase == GuestTorRuntimePhase.READY && verifiedExit != null
 
     @Synchronized
     fun start() {
-        if (started || isClosing()) return
+        if (started || isClosing() || !runtimeState.beginStart()) return
         started = true
         val generation = ++bindingGeneration
+        verifiedExit = null
+
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (!started || generation != bindingGeneration || isClosing()) return
                 val status = intent.getStringExtra(TorService.EXTRA_STATUS)
-                val wasReady = IsolatedGeckoProcessState.torReady
-                val nowReady = status == TorService.STATUS_ON
-                IsolatedGeckoProcessState.torReady = nowReady
-                if (wasReady && !nowReady) onTorLost("Tor service status changed to $status")
+                val wasBootstrapped = IsolatedGeckoProcessState.torBootstrapped
+                val wasVerified = isReady
+                val nowBootstrapped = status == TorService.STATUS_ON
+                IsolatedGeckoProcessState.torBootstrapped = nowBootstrapped
+
+                if (!nowBootstrapped && wasVerified) {
+                    verifiedExit = null
+                    if (runtimeState.markFailed()) {
+                        onTorLost("Tor service status changed to $status")
+                    }
+                } else if (!nowBootstrapped && wasBootstrapped) {
+                    if (runtimeState.markFailed()) {
+                        onFailure("Tor stopped before a verified exit was available.")
+                    }
+                }
             }
         }
         statusReceiver = receiver
         try {
             ContextCompat.registerReceiver(
-                context, receiver, IntentFilter(TorService.ACTION_STATUS), ContextCompat.RECEIVER_NOT_EXPORTED
+                context,
+                receiver,
+                IntentFilter(TorService.ACTION_STATUS),
+                ContextCompat.RECEIVER_NOT_EXPORTED
             )
             receiverRegistered = true
         } catch (error: RuntimeException) {
@@ -72,31 +99,64 @@ internal class GuestTorServiceController(
                     fail("Could not bind Guardian Project TorService.", expectedGeneration = bindingGeneration)
                     return
                 }
+                if (!runtimeState.markBootstrapping()) {
+                    fail("Tor service connected in an unexpected lifecycle state.", expectedGeneration = bindingGeneration)
+                    return
+                }
+
                 currentService = connectedService
                 val connectionGeneration = bindingGeneration
-                worker.execute {
-                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(150)
-                    var port = 0
-                    while (!isClosing() && connectionGeneration == bindingGeneration && System.nanoTime() < deadline) {
-                        if (isReady) {
-                            port = connectedService.socksPort
-                            if (port in 1..65_535) break
+                try {
+                    worker.execute {
+                        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(150)
+                        var port = 0
+                        while (!isClosing() &&
+                            connectionGeneration == bindingGeneration &&
+                            System.nanoTime() < deadline
+                        ) {
+                            if (IsolatedGeckoProcessState.torBootstrapped) {
+                                port = connectedService.socksPort
+                                if (port in 1..65_535) break
+                            }
+                            try {
+                                Thread.sleep(500)
+                            } catch (_: InterruptedException) {
+                                Thread.currentThread().interrupt()
+                                return@execute
+                            }
                         }
-                        try {
-                            Thread.sleep(500)
-                        } catch (_: InterruptedException) {
-                            Thread.currentThread().interrupt()
+
+                        if (isClosing() || connectionGeneration != bindingGeneration) return@execute
+                        if (port !in 1..65_535) {
+                            fail("Tor did not finish bootstrapping with a valid SOCKS port.",
+                                expectedGeneration = connectionGeneration)
                             return@execute
                         }
+                        if (!runtimeState.beginVerification()) return@execute
+
+                        val verified = TorProxyAvailability.verifiesTorExit(port, 20_000)
+                        mainHandler.post {
+                            if (isClosing() || connectionGeneration != bindingGeneration ||
+                                currentService !== connectedService || !IsolatedGeckoProcessState.torBootstrapped
+                            ) return@post
+                            // A loss event may have moved the state to FAILED while
+                            // the exit probe was running. Its stale result is ignored.
+                            if (runtimeState.phase != GuestTorRuntimePhase.VERIFYING) return@post
+
+                            if (verified && connectedService.socksPort == port) {
+                                val exit = VerifiedGuestTorExit(port)
+                                if (runtimeState.markReady()) {
+                                    verifiedExit = exit
+                                    onVerifiedReady(exit)
+                                }
+                            } else {
+                                fail("Tor could not establish a verified Tor exit.",
+                                    expectedGeneration = connectionGeneration)
+                            }
+                        }
                     }
-                    val verified = port in 1..65_535 && !isClosing() &&
-                        connectionGeneration == bindingGeneration && TorProxyAvailability.verifiesTorExit(port, 20_000)
-                    mainHandler.post {
-                        if (isClosing() || connectionGeneration != bindingGeneration ||
-                            currentService !== connectedService || !isReady) return@post
-                        if (verified && connectedService.socksPort == port) onVerifiedReady(VerifiedGuestTorExit(port))
-                        else fail("Tor could not establish a verified Tor exit.", expectedGeneration = connectionGeneration)
-                    }
+                } catch (error: RuntimeException) {
+                    fail("Could not schedule Tor bootstrap verification.", error, connectionGeneration)
                 }
             }
 
@@ -114,29 +174,35 @@ internal class GuestTorServiceController(
 
             private fun handleDisconnect(reason: String) {
                 if (!started || connection !== this || isClosing()) return
+                val wasUsable = isReady || isRuntimeStarted()
                 bindingGeneration += 1L
                 currentService = null
-                IsolatedGeckoProcessState.torReady = false
+                verifiedExit = null
+                IsolatedGeckoProcessState.torBootstrapped = false
+                val shouldNotify = runtimeState.markFailed()
                 mainHandler.post {
-                    if (isClosing() || !started) return@post
-                    if (isRuntimeStarted()) onTorLost(reason)
+                    if (isClosing() || !started || !shouldNotify) return@post
+                    if (wasUsable) onTorLost(reason)
                     else onFailure("$reason during Guest startup.")
                 }
             }
         }
+
         connection = nextConnection
         bound = runCatching {
             context.bindService(Intent(context, TorService::class.java), nextConnection, Context.BIND_AUTO_CREATE)
         }.getOrDefault(false)
-        if (!bound) fail("Android could not start the embedded Tor daemon.", expectedGeneration = generation)
+        if (!bound) fail("Android could not bind the embedded Tor daemon.", expectedGeneration = generation)
     }
 
     @Synchronized
     fun stop() {
         val shouldStopService = started || bound || currentService != null
+        runtimeState.beginStop()
         started = false
         bindingGeneration += 1L
-        IsolatedGeckoProcessState.torReady = false
+        verifiedExit = null
+        IsolatedGeckoProcessState.torBootstrapped = false
         currentService = null
         connection?.let { serviceConnection ->
             if (bound) runCatching { context.unbindService(serviceConnection) }
@@ -149,6 +215,7 @@ internal class GuestTorServiceController(
         statusReceiver = null
         receiverRegistered = false
         if (shouldStopService) runCatching { context.stopService(Intent(context, TorService::class.java)) }
+        runtimeState.markStopped()
     }
 
     fun close() = stop()
@@ -157,7 +224,11 @@ internal class GuestTorServiceController(
         if (error != null) android.util.Log.e("NovaGuestTor", message, error)
         mainHandler.post {
             val isCurrent = expectedGeneration == null || (started && bindingGeneration == expectedGeneration)
-            if (!isClosing() && isCurrent) onFailure(message)
+            if (!isClosing() && isCurrent && runtimeState.markFailed()) {
+                verifiedExit = null
+                IsolatedGeckoProcessState.torBootstrapped = false
+                onFailure(message)
+            }
         }
     }
 }
