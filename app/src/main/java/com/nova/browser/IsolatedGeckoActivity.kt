@@ -275,10 +275,16 @@ class IsolatedGeckoActivity : ComponentActivity() {
                         prompt: GeckoSession.PromptDelegate.AuthPrompt,
                     ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
                         val proxyFlag = GeckoSession.PromptDelegate.AuthPrompt.AuthOptions.Flags.PROXY
-                        if ((prompt.authOptions.flags and proxyFlag) == 0) return null
-                        val credentials = guestTorRelay?.clientCredentialsOrNull()
-                            ?: return GeckoResult.fromValue(prompt.dismiss())
-                        return GeckoResult.fromValue(prompt.confirm(credentials.username, credentials.password))
+                        return if ((prompt.authOptions.flags and proxyFlag) == 0) {
+                            null
+                        } else {
+                            val credentials = guestTorRelay?.clientCredentialsOrNull()
+                            if (credentials == null) {
+                                GeckoResult.fromValue(prompt.dismiss())
+                            } else {
+                                GeckoResult.fromValue(prompt.confirm(credentials.username, credentials.password))
+                            }
+                        }
                     }
                 }
             }
