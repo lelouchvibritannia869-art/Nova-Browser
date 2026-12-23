@@ -13,6 +13,10 @@ Nova pins GeckoView `149.0.20260330092855`. The Guest GeckoView-to-relay hop now
 - Missing, duplicate, malformed and incorrect `Proxy-Authorization` values are rejected with HTTP 407 before a Tor connection is opened.
 - The expected credential bytes are compared using `MessageDigest.isEqual`.
 - Credentials are exposed only while the relay is running and their backing byte arrays are zeroed on close.
+
+## Transport boundary
+
+HTTP Basic uses Base64 encoding, **not encryption**. This design is strictly for the loopback listener bound to `127.0.0.1`; it must never be exposed on LAN/Wi-Fi or a non-loopback interface. The 256-bit random username and password protect against unauthenticated local clients guessing the proxy secret, but this is not a defense against a rooted device, a privileged packet-capture process, or compromise of Nova's own process memory. Phase 2 must test the cross-app boundary on physical Android builds and retain this limitation in the threat model.
 - GeckoView's `GeckoSession.PromptDelegate.onAuthPrompt` responds only when `AuthOptions.Flags.PROXY` is present; it supplies the per-session credentials without showing a user prompt. Other authentication prompts are left to GeckoView's normal handling.
 - The relay supports HTTP CONNECT and absolute-form HTTP requests. It strips proxy-auth headers before forwarding ordinary HTTP requests and converts their request target to origin-form.
 - The relay then opens the existing Tor SOCKS5 connection, forwards domain destinations without local DNS lookup and derives the Tor username from the active eTLD+1 and session nonce.
