@@ -5,12 +5,14 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.EOFException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
+import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -18,17 +20,15 @@ import java.util.concurrent.atomic.AtomicReference
 
 class GuestTorIsolationRelayTest {
     @Test
-    fun thirdPartyResourcesUseTopLevelSiteIdentityAndUnrelatedSitesDoNot() {
+    fun authenticatedProxyUsesTopLevelSiteIdentityForThirdPartyResources() {
         FakeTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
-                val localPort = relay.start()
+                relay.start()
                 assertTrue(relay.activateSiteForUri("https://www.example.co.uk"))
-                socksConnect(localPort, "cdn.unrelated-assets.net")
-                socksConnect(localPort, "images.another-cdn.org")
-
+                openConnect(relay, "cdn.unrelated-assets.net:443").use { }
+                openConnect(relay, "images.another-cdn.org:443").use { }
                 assertTrue(relay.activateSiteForUri("https://login.other.com/account"))
-                socksConnect(localPort, "tracker.shared-vendor.net")
-
+                openConnect(relay, "tracker.shared-vendor.net:443").use { }
                 awaitRecords(tor, 3)
                 val first = tor.records[0]
                 val second = tor.records[1]
@@ -45,34 +45,47 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
+    fun missingAndIncorrectProxyCredentialsAreRejectedBeforeTor() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                assertProxyRejected(port, null)
+                assertProxyRejected(port, GuestTorProxyCredentials("wrong-user", "wrong-password"))
+                assertEquals(0, tor.records.size)
+            }
+        }
+    }
+
+    @Test
+    fun proxyCredentialsAreUniquePerGuestSessionAndUnavailableAfterClose() {
+        FakeTorSocksServer().use { tor ->
+            val first = GuestTorIsolationRelay(tor.port) { true }
+            val second = GuestTorIsolationRelay(tor.port) { true }
+            try {
+                first.start()
+                second.start()
+                val firstCredentials = requireNotNull(first.clientCredentialsOrNull())
+                val secondCredentials = requireNotNull(second.clientCredentialsOrNull())
+                assertNotEquals(firstCredentials.username, secondCredentials.username)
+                assertNotEquals(firstCredentials.password, secondCredentials.password)
+                first.close()
+                assertEquals(null, first.clientCredentialsOrNull())
+            } finally {
+                first.close()
+                second.close()
+            }
+        }
+    }
+
+    @Test
     fun ipv4AndIpv6DestinationsAreForwardedToTorWithoutLocalDnsResolution() {
         FakeTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
-                val localPort = relay.start()
+                relay.start()
                 assertTrue(relay.activateSiteForUri("https://example.com"))
-                socksConnectAddress(localPort, 0x01, byteArrayOf(192.toByte(), 0, 2, 10))
-                socksConnectAddress(
-                    localPort,
-                    0x04,
-                    byteArrayOf(
-                        0x20,
-                        0x01,
-                        0x0d,
-                        0xb8.toByte(),
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                        1,
-                    ),
-                )
+                openConnect(relay, "192.0.2.10:443").use { }
+                openConnect(relay, "[2001:db8::1]:443").use { }
                 awaitRecords(tor, 2)
                 assertEquals("192.0.2.10", tor.records[0].destinationHost)
                 assertEquals("2001:db8:0:0:0:0:0:1", tor.records[1].destinationHost)
@@ -81,30 +94,48 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
-    fun udpAssociateAndBindAreRejectedWithoutOpeningTorConnections() {
-        FakeTorSocksServer().use { tor ->
+    fun ordinaryHttpProxyRequestsAreConvertedToOriginFormAndProxyAuthIsStripped() {
+        FakeTorSocksServer(holdOpen = true).use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
-                val localPort = relay.start()
-                assertTrue(relay.activateSiteForUri("https://example.com"))
-                assertUnsupportedCommand(localPort, 0x02)
-                assertUnsupportedCommand(localPort, 0x03)
-                assertEquals(0, tor.records.size)
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("http://example.com"))
+                val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                Socket().use { socket ->
+                    socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+                    socket.soTimeout = 3_000
+                    val token = Base64.getEncoder().encodeToString(
+                        "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+                    )
+                    socket.getOutputStream().write(
+                        ("GET http://example.com/path?q=1 HTTP/1.1\r\nHost: example.com\r\n" +
+                            "Proxy-Authorization: Basic $token\r\nProxy-Connection: keep-alive\r\n\r\n")
+                            .toByteArray(StandardCharsets.ISO_8859_1),
+                    )
+                    socket.getOutputStream().flush()
+                    val forwarded = readHttpHeader(socket.getInputStream())
+                    assertTrue(forwarded.startsWith("GET /path?q=1 HTTP/1.1\r\n"))
+                    assertTrue(forwarded.contains("Host: example.com"))
+                    assertFalse(forwarded.contains("Proxy-Authorization"))
+                    assertFalse(forwarded.contains("Proxy-Connection"))
+                    assertTrue(forwarded.contains("Connection: close"))
+                }
+                awaitRecords(tor, 1)
+                assertEquals("example.com", tor.records.single().destinationHost)
             }
         }
     }
 
     @Test
-    fun identityRotationChangesCredentialsForTheSameSite() {
+    fun identityRotationChangesTorCredentialsForTheSameSite() {
         FakeTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
-                val localPort = relay.start()
+                relay.start()
                 assertTrue(relay.activateSiteForUri("https://www.example.com"))
-                socksConnect(localPort, "example.com")
+                openConnect(relay, "example.com:443").use { }
                 awaitRecords(tor, 1)
                 val before = tor.records[0]
-
                 assertTrue(relay.rotateIdentity())
-                socksConnect(localPort, "static.example.com")
+                openConnect(relay, "static.example.com:443").use { }
                 awaitRecords(tor, 2)
                 val after = tor.records[1]
                 assertNotEquals(before.username, after.username)
@@ -117,17 +148,16 @@ class GuestTorIsolationRelayTest {
     fun siteSwitchAndIdentityRotationCloseExistingTunnels() {
         FakeTorSocksServer(holdOpen = true).use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
-                val localPort = relay.start()
+                relay.start()
                 assertTrue(relay.activateSiteForUri("https://first.example.com"))
-                val firstTunnel = openSocksTunnel(localPort, "cdn.first-party.net")
+                val firstTunnel = openConnect(relay, "cdn.first-party.net:443")
                 awaitRecords(tor, 1)
                 assertTrue(relay.activateSiteForUri("https://second.example.org"))
                 assertEquals(-1, firstTunnel.getInputStream().read())
                 firstTunnel.close()
-
-                val secondTunnel = openSocksTunnel(localPort, "assets.second-party.net")
+                val secondTunnel = openConnect(relay, "assets.second-party.net:443")
                 awaitRecords(tor, 2)
-                relay.rotateIdentity()
+                assertTrue(relay.rotateIdentity())
                 assertEquals(-1, secondTunnel.getInputStream().read())
                 secondTunnel.close()
             }
@@ -135,23 +165,16 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
-    fun longLivedTunnelsDoNotStarveNewHandshakeConnections() {
+    fun longLivedTunnelsDoNotStarveNewProxyHandshakes() {
         FakeTorSocksServer(holdOpen = true).use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
-                val localPort = relay.start()
+                val port = relay.start()
                 assertTrue(relay.activateSiteForUri("https://example.com"))
                 val tunnels = mutableListOf<Socket>()
                 try {
-                    repeat(24) { index ->
-                        tunnels += openSocksTunnel(localPort, "asset$index.example.net")
-                    }
+                    repeat(24) { index -> tunnels += openConnect(relay, "asset$index.example.net:443") }
                     awaitRecords(tor, 24)
-                    val admittedTunnel = tunnels.last()
-                    val probe = "payload-after-late-handshake".toByteArray(StandardCharsets.US_ASCII)
-                    admittedTunnel.getOutputStream().write(probe)
-                    admittedTunnel.getOutputStream().flush()
-                    assertEquals(probe.toList(), readExact(admittedTunnel.getInputStream(), probe.size).toList())
-                    assertSocksConnectionRejected(localPort, "overflow.example.net")
+                    assertProxyStatus(port, requireNotNull(relay.clientCredentialsOrNull()), 503)
                     assertEquals(24, tor.records.size)
                 } finally {
                     tunnels.forEach { runCatching { it.close() } }
@@ -161,12 +184,12 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
-    fun relayAcceptsSuccessfulTorReplyWithZeroBoundAddressAndPort() {
+    fun torReplyWithZeroBoundAddressAndPortIsAccepted() {
         FakeTorSocksServer(zeroBoundReply = true).use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
-                val localPort = relay.start()
+                relay.start()
                 assertTrue(relay.activateSiteForUri("https://example.com"))
-                socksConnect(localPort, "zero-bound.example")
+                openConnect(relay, "zero-bound.example:443").use { }
                 awaitRecords(tor, 1)
             }
         }
@@ -176,12 +199,12 @@ class GuestTorIsolationRelayTest {
     fun concurrentConnectionsKeepTheSameActiveSiteIdentity() {
         FakeTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
-                val localPort = relay.start()
+                relay.start()
                 assertTrue(relay.activateSiteForUri("https://shop.example.co.uk"))
                 val pool = Executors.newFixedThreadPool(8)
                 try {
                     val futures = (0 until 8).map { index ->
-                        pool.submit { socksConnect(localPort, "asset$index.cdn.test") }
+                        pool.submit { openConnect(relay, "asset$index.cdn.test").use { } }
                     }
                     futures.forEach { it.get(5, TimeUnit.SECONDS) }
                 } finally {
@@ -190,6 +213,19 @@ class GuestTorIsolationRelayTest {
                 awaitRecords(tor, 8)
                 assertEquals(1, tor.records.map { it.username }.distinct().size)
                 assertEquals(1, tor.records.map { it.password }.distinct().size)
+            }
+        }
+    }
+
+    @Test
+    fun unsupportedProxyTargetIsRejectedWithoutOpeningTor() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                assertProxyStatus(port, credentials, 400, method = "CONNECT", target = "example.com")
+                assertEquals(0, tor.records.size)
             }
         }
     }
@@ -211,11 +247,7 @@ class GuestTorIsolationRelayTest {
             relay.close()
             relay.close()
             var rejected = false
-            try {
-                relay.start()
-            } catch (_: IllegalStateException) {
-                rejected = true
-            }
+            try { relay.start() } catch (_: IllegalStateException) { rejected = true }
             assertTrue(rejected)
         }
     }
@@ -237,61 +269,31 @@ class GuestTorIsolationRelayTest {
         FakeTorSocksServer().use { tor ->
             var ready = true
             GuestTorIsolationRelay(tor.port) { ready }.use { relay ->
-                val localPort = relay.start()
-                assertSocketClosed(localPort)
-                ready = true
+                val port = relay.start()
+                assertSocketClosed(port)
                 assertTrue(relay.activateSiteForUri("https://example.com"))
                 ready = false
-                assertSocketClosed(localPort)
+                assertSocketClosed(port)
             }
         }
     }
 
-    private fun assertSocketClosed(port: Int) {
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress("127.0.0.1", port), 1_000)
-            socket.soTimeout = 1_000
-            val closedByPeer = try {
-                socket.getOutputStream().write(byteArrayOf(0x05, 0x01, 0x00))
-                socket.getInputStream().read() == -1
-            } catch (_: java.net.SocketException) {
-                true
-            }
-            assertTrue("Relay must close the rejected connection", closedByPeer)
-        }
-    }
-
-    private fun socksConnect(relayPort: Int, destinationHost: String) {
-        openSocksTunnel(relayPort, destinationHost).use { }
-    }
-
-    private fun openSocksTunnel(relayPort: Int, destinationHost: String): Socket {
+    private fun openConnect(relay: GuestTorIsolationRelay, authority: String): Socket {
+        val credentials = requireNotNull(relay.clientCredentialsOrNull())
         val socket = Socket()
         try {
-            socket.connect(InetSocketAddress("127.0.0.1", relayPort), 2_000)
+            socket.connect(InetSocketAddress("127.0.0.1", relay.localPort), 2_000)
             socket.soTimeout = 3_000
-            val input = socket.getInputStream()
-            val output = socket.getOutputStream()
-            output.write(byteArrayOf(0x05, 0x01, 0x00))
-            output.flush()
-            assertEquals(0x05, input.read())
-            assertEquals(0x00, input.read())
-            val host = destinationHost.toByteArray(StandardCharsets.US_ASCII)
-            require(host.size in 1..255)
-            output.write(byteArrayOf(0x05, 0x01, 0x00, 0x03, host.size.toByte()))
-            output.write(host)
-            output.write(byteArrayOf(0x01, 0xbb.toByte()))
-            output.flush()
-            val reply = readExact(input, 4)
-            assertEquals(0x05, reply[0].toInt() and 0xff)
-            assertEquals(0x00, reply[1].toInt() and 0xff)
-            when (reply[3].toInt() and 0xff) {
-                0x01 -> readExact(input, 4)
-                0x03 -> readExact(input, (input.read().also { assertTrue(it > 0) }))
-                0x04 -> readExact(input, 16)
-                else -> throw AssertionError("Invalid SOCKS reply address type")
-            }
-            readExact(input, 2)
+            val token = Base64.getEncoder().encodeToString(
+                "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+            )
+            socket.getOutputStream().write(
+                ("CONNECT $authority HTTP/1.1\r\nHost: $authority\r\nProxy-Authorization: Basic $token\r\n\r\n")
+                    .toByteArray(StandardCharsets.US_ASCII),
+            )
+            socket.getOutputStream().flush()
+            val response = readHttpHeader(socket.getInputStream())
+            assertTrue("Expected 200 CONNECT response but got $response", response.startsWith("HTTP/1.1 200"))
             return socket
         } catch (error: Throwable) {
             runCatching { socket.close() }
@@ -299,80 +301,72 @@ class GuestTorIsolationRelayTest {
         }
     }
 
-    private fun assertSocksConnectionRejected(relayPort: Int, destinationHost: String) {
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress("127.0.0.1", relayPort), 2_000)
-            socket.soTimeout = 3_000
-            val input = socket.getInputStream()
-            val output = socket.getOutputStream()
-            output.write(byteArrayOf(0x05, 0x01, 0x00))
-            output.flush()
-            assertEquals(0x05, input.read())
-            assertEquals(0x00, input.read())
-            val host = destinationHost.toByteArray(StandardCharsets.US_ASCII)
-            output.write(byteArrayOf(0x05, 0x01, 0x00, 0x03, host.size.toByte()))
-            output.write(host)
-            output.write(byteArrayOf(0x01, 0xbb.toByte()))
-            output.flush()
-            val reply = readExact(input, 4)
-            assertEquals(0x05, reply[0].toInt() and 0xff)
-            assertEquals(0x01, reply[1].toInt() and 0xff)
-        }
-    }
-
-    private fun socksConnectAddress(relayPort: Int, addressType: Int, address: ByteArray) {
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress("127.0.0.1", relayPort), 2_000)
-            socket.soTimeout = 3_000
-            val input = socket.getInputStream()
-            val output = socket.getOutputStream()
-            output.write(byteArrayOf(0x05, 0x01, 0x00))
-            output.flush()
-            assertEquals(0x05, input.read())
-            assertEquals(0x00, input.read())
-            output.write(byteArrayOf(0x05, 0x01, 0x00, addressType.toByte()))
-            output.write(address)
-            output.write(byteArrayOf(0x01, 0xbb.toByte()))
-            output.flush()
-            val reply = readExact(input, 4)
-            assertEquals(0x00, reply[1].toInt() and 0xff)
-            when (reply[3].toInt() and 0xff) {
-                0x01 -> readExact(input, 4)
-                0x03 -> readExact(input, input.read())
-                0x04 -> readExact(input, 16)
-                else -> throw AssertionError("Invalid SOCKS reply address type")
-            }
-            readExact(input, 2)
-        }
-    }
-
-    private fun assertUnsupportedCommand(relayPort: Int, command: Int) {
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress("127.0.0.1", relayPort), 2_000)
+    private fun assertProxyRejected(port: Int, credentials: GuestTorProxyCredentials?) {
+        val socket = Socket()
+        socket.use {
+            socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
             socket.soTimeout = 2_000
-            val input = socket.getInputStream()
-            val output = socket.getOutputStream()
-            output.write(byteArrayOf(0x05, 0x01, 0x00))
-            output.flush()
-            assertEquals(0x05, input.read())
-            assertEquals(0x00, input.read())
-            output.write(byteArrayOf(0x05, command.toByte(), 0x00, 0x01, 127, 0, 0, 1, 0x01, 0xbb.toByte()))
-            output.flush()
-            val reply = readExact(input, 2)
-            assertEquals(0x05, reply[0].toInt() and 0xff)
-            assertEquals(0x07, reply[1].toInt() and 0xff)
+            val authorization = credentials?.let {
+                val token = Base64.getEncoder().encodeToString(
+                    "${it.username}:${it.password}".toByteArray(StandardCharsets.US_ASCII),
+                )
+                "Proxy-Authorization: Basic $token\r\n"
+            }.orEmpty()
+            socket.getOutputStream().write(
+                ("CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n$authorization\r\n")
+                    .toByteArray(StandardCharsets.US_ASCII),
+            )
+            socket.getOutputStream().flush()
+            assertTrue(readHttpHeader(socket.getInputStream()).startsWith("HTTP/1.1 407"))
         }
     }
 
-    private fun readExact(input: java.io.InputStream, size: Int): ByteArray {
-        val result = ByteArray(size)
-        var offset = 0
-        while (offset < size) {
-            val count = input.read(result, offset, size - offset)
-            if (count < 0) throw EOFException("Unexpected EOF")
-            offset += count
+    private fun assertProxyStatus(
+        port: Int,
+        credentials: GuestTorProxyCredentials,
+        status: Int,
+        method: String = "CONNECT",
+        target: String = "overflow.example:443",
+    ) {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+            socket.soTimeout = 3_000
+            val token = Base64.getEncoder().encodeToString(
+                "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+            )
+            socket.getOutputStream().write(
+                ("$method $target HTTP/1.1\r\nHost: $target\r\nProxy-Authorization: Basic $token\r\n\r\n")
+                    .toByteArray(StandardCharsets.US_ASCII),
+            )
+            socket.getOutputStream().flush()
+            assertTrue(readHttpHeader(socket.getInputStream()).startsWith("HTTP/1.1 $status"))
         }
-        return result
+    }
+
+    private fun assertSocketClosed(port: Int) {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", port), 1_000)
+            socket.soTimeout = 1_000
+            assertEquals(-1, socket.getInputStream().read())
+        }
+    }
+
+    private fun readHttpHeader(input: java.io.InputStream): String {
+        val bytes = ByteArrayOutputStream()
+        var state = 0
+        while (bytes.size() < 16 * 1024) {
+            val next = input.read()
+            if (next < 0) throw EOFException("HTTP peer closed before response headers.")
+            bytes.write(next)
+            state = when (state) {
+                0 -> if (next == 13) 1 else 0
+                1 -> if (next == 10) 2 else if (next == 13) 1 else 0
+                2 -> if (next == 13) 3 else 0
+                else -> if (next == 10) 4 else if (next == 13) 1 else 0
+            }
+            if (state == 4) return String(bytes.toByteArray(), StandardCharsets.ISO_8859_1)
+        }
+        throw IllegalStateException("HTTP response headers exceed test limit.")
     }
 
     private fun awaitRecords(server: FakeTorSocksServer, expected: Int) {
@@ -387,7 +381,6 @@ class GuestTorIsolationRelayTest {
         private val zeroBoundReply: Boolean = false,
     ) : Closeable {
         data class Record(val username: String, val password: String, val destinationHost: String)
-
         private val server = ServerSocket(0)
         private val workers = Executors.newCachedThreadPool()
         val records = CopyOnWriteArrayList<Record>()
@@ -401,10 +394,7 @@ class GuestTorIsolationRelayTest {
                     if (!server.isClosed) failure.compareAndSet(null, IllegalStateException("Accept failed"))
                 }
             }
-        }.apply {
-            isDaemon = true
-            start()
-        }
+        }.apply { isDaemon = true; start() }
         val port: Int get() = server.localPort
 
         private fun handle(socket: Socket) {
@@ -443,7 +433,7 @@ class GuestTorIsolationRelayTest {
                     records.add(Record(username, password, host))
                     output.write(
                         if (zeroBoundReply) byteArrayOf(0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0)
-                        else byteArrayOf(0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0x01, 0xbb.toByte())
+                        else byteArrayOf(0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0x01, 0xbb.toByte()),
                     )
                     output.flush()
                     if (holdOpen) {
