@@ -19,12 +19,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: "25"
-      - uses: android-actions/setup-android@v4
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
         with:
           packages: ''
       - name: Accept Android SDK licenses
@@ -35,7 +35,7 @@ jobs:
           set -o pipefail
       - name: Install Android SDK, NDK and CMake
         run: sdkmanager --install "platforms;android-37.2" "build-tools;37.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - name: Install cargo-ndk
@@ -43,8 +43,8 @@ jobs:
       - name: Build shared Rust core for Android ABIs
         run: cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 build --release -p nova-core
       - name: Validate Gradle Wrapper
-        uses: gradle/actions/wrapper-validation@v4
-      - uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/wrapper-validation@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
         with:
           gradle-version: "9.7.1"
       - name: Run Kotlin style and static analysis
@@ -85,7 +85,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Run all Android instrumentation tests on API 34 emulator
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 34
           target: google_apis
@@ -100,7 +100,7 @@ jobs:
           script: ./gradlew --no-daemon :app:connectedDebugAndroidTest --stacktrace --info
       - name: Upload Android instrumentation test reports
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: nova-android-instrumentation-reports
           path: |
@@ -109,7 +109,7 @@ jobs:
           if-no-files-found: warn
       - name: Upload debug APK artifact
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: nova-debug-apk-arm64
           path: app/build/outputs/apk/debug/app-arm64-v8a-debug.apk

@@ -22,6 +22,8 @@ class NovaAutofillService : AutofillService() {
     override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
         if (cancellationSignal.isCanceled) { callback.onSuccess(null); return }
         val structure = request.fillContexts.lastOrNull()?.structure
+        // webDomain is set by the requesting app, so trust it only when that app is Nova itself.
+        if (structure?.activityComponent?.packageName != packageName) { callback.onSuccess(null); return }
         val domain = structure?.let { if (it.windowNodeCount > 0) it.getWindowNodeAt(0).rootViewNode.webDomain else null }
         // AssistStructure.webDomain contains a hostname, not a scheme; resolve it against the active browser origin.
         val origin = domain?.let { AutofillPageContext.resolve(this, it) }
@@ -55,6 +57,10 @@ class NovaAutofillService : AutofillService() {
         val structure = request.fillContexts.lastOrNull()?.structure
         if (structure == null || structure.windowNodeCount == 0) {
             callback.onFailure("Nova could not read the login form")
+            return
+        }
+        if (structure.activityComponent.packageName != packageName) {
+            callback.onFailure("Nova only saves credentials from its own tabs")
             return
         }
         val domain = structure.getWindowNodeAt(0).rootViewNode.webDomain
