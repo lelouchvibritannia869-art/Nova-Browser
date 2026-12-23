@@ -156,3 +156,11 @@ suite.
 - Existing unit tests: TorProxyAvailabilityTest, GeckoTorRuntimeConfigTest,
   BrowserNetworkRoutingPolicyTest, TorSocksRemoteDnsTest.
 - No build/test execution possible in current environment.
+
+
+## Phase 7–8 implementation update
+
+- Phase 7: added `GuestTorSecurityRegressionTest.kt` for onion SOCKS forwarding, Tor daemon readiness loss/recovery, Guest-only routing, and leak-sensitive Gecko preferences. Existing relay/runtime/config tests cover per-site isolation, identity rotation, remote DNS forwarding, IPv6 address forwarding, UDP/BIND rejection and fail-closed transitions.
+- Phase 8: consolidated changes remain on PR #215 against `main`; CI and automated review are required before merge.
+- Evidence matrix: `docs/TOR_PHASE_7_8_ACCEPTANCE.md`.
+- Still unverified: real Tor exit-IP/DNS observation, physical-device IPv6/WebRTC/UDP/background leak checks, abnormal process termination, storage isolation and real onion-service reachability. JVM/fake-SOCKS tests are not an anonymity audit.

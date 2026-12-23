@@ -1,0 +1,30 @@
+# Guest Tor phases 7–8: security regression and integration record
+
+## Phase 7 — automated security regression tests
+
+The JVM test suite now includes a focused `GuestTorSecurityRegressionTest` in addition to the existing Tor tests. Coverage is intentionally layered:
+
+| Security property | Automated coverage | Evidence boundary |
+|---|---|---|
+| Tor-only routing and Guest separation | `TorFailClosedTest`, `BrowserNetworkRoutingPolicyTest`, `GuestTorSecurityRegressionTest` | Verifies source routing decisions; not device packet capture. |
+| Remote DNS / no local hostname resolution | `GuestTorIsolationRelayTest` forwards SOCKS domain bytes unchanged to a fake Tor SOCKS endpoint; `TorFailClosedTest` checks Gecko remote-DNS preferences | Fake endpoint proves relay behavior only; real resolver path requires a device/network test. |
+| Proxy unavailable / daemon loss and recovery | `GuestTorRuntimeStateTest`, `TorProxyAvailabilityTest`, `GuestTorIsolationRelayTest`, `GuestTorSecurityRegressionTest` | Exercises state and socket gates; not an OS-level daemon kill. |
+| Per-site circuit isolation and concurrency | `GuestTorIsolationRelayTest`, `GuestTorBindingGenerationTest`, `GuestTorSiteKeyTest` | Checks distinct site credentials, same-site resource grouping and generation safety. |
+| New Identity / circuit rotation | `GuestTorIsolationRelayTest`, `GuestTorControlCoordinatorTest` | Verifies relay credential rotation and control request behavior; NEWNYM is not an immediate migration guarantee. |
+| IPv6 and UDP/WebRTC bypass | `GuestTorIsolationRelayTest`, `TorFailClosedTest`, `GeckoTorRuntimeConfigTest` | Checks IPv6 destination forwarding to Tor, rejects UDP ASSOCIATE/BIND and verifies WebRTC/IPv6 preferences. It does not prove device-wide leak absence. |
+| Onion-service routing | `GuestTorSiteKeyTest`, `GuestTorSecurityRegressionTest` | Confirms `.onion` is preserved as a SOCKS hostname and forwarded to a fake Tor SOCKS endpoint; real onion reachability remains device/network acceptance. |
+| Guest profile separation | `TorFailClosedTest`, `BrowserNetworkRoutingPolicyTest`, `GuestTorSecurityRegressionTest` | Verifies Guest-only Tor route selection; persistent-storage isolation still requires device validation. |
+
+The tests deliberately use loopback fake SOCKS endpoints and pure JVM state/policy checks. They do **not** establish a real Tor exit IP, validate the live DNS resolver, capture Android background traffic, or prove anonymity.
+
+## Phase 8 — integration, review and release gate
+
+- The work is consolidated in PR #215 against `main`; phases 1–8 are kept in one focused Guest Tor change set to avoid overlapping PRs.
+- Android CI must pass the Kotlin/static-analysis, unit-test, ABI debug/release build, APK budget and emulator instrumentation jobs before merge.
+- Review findings from available automated reviewers must be triaged and fixed; unresolved security-critical findings block merge.
+- Merge is allowed only when required branch-protection checks and reviews are satisfied. No bypass is intended.
+- Physical-device acceptance remains separate: observed exit IP, controlled DNS resolver, IPv6, WebRTC, UDP/QUIC, background requests, abnormal process termination, storage isolation and real onion-service reachability on supported Android devices.
+
+## Current result
+
+Phase 7 tests are added; their execution result is pending the PR CI run. Phase 8 integration is in progress until automated reviews and all required CI checks complete and PR #215 is merged. Do not describe these phases as verified or released before those gates pass.
