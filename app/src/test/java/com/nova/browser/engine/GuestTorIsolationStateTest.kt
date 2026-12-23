@@ -43,6 +43,19 @@ class GuestTorIsolationStateTest {
     }
 
     @Test
+    fun invalidRecoveryPortsCannotResumeGuestNavigation() {
+        val state = GuestTorIsolationState()
+        assertTrue(state.beginLoss(closing = false))
+
+        assertFalse(state.resetAfterVerifiedRecovery(VerifiedGuestTorExit(0)))
+        assertFalse(state.resetAfterVerifiedRecovery(VerifiedGuestTorExit(65_536)))
+
+        assertTrue(state.torLost)
+        assertTrue(state.torLossHandled)
+        assertTrue(state.guestNavigationSuspended)
+    }
+
+    @Test
     fun concurrentLossNotificationsOnlyApplyOneTransition() {
         val state = GuestTorIsolationState()
         val start = CountDownLatch(1)
