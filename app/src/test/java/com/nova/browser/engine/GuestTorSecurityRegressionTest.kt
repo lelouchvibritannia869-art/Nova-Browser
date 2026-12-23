@@ -3,11 +3,11 @@ package com.nova.browser.engine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -21,7 +21,7 @@ class GuestTorSecurityRegressionTest {
         val onionHost = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.onion"
         RecordingTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
-                val localPort = relay.start()
+                relay.start()
                 assertTrue(relay.activateSiteForUri("http://$onionHost/"))
                 connectThroughRelay(relay, "$onionHost:443")
                 assertTrue(tor.awaitDestination(onionHost))
