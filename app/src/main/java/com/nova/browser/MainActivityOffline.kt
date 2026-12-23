@@ -84,7 +84,7 @@ internal fun MainActivity.showPageDataUsage() {
         "Bytes received from the network for this page: ${formatBytes(usage.bytesReceived)}\n" +
             "Data Saver-blocked requests: ${usage.blockedRequests}"
     } else {
-        "Page data usage is unavailable for this document. Reload the page to collect fresh totals."
+        "Page data usage is unavailable for this document."
     }
     AlertDialog.Builder(this).setTitle("Page data usage")
         .setMessage("$usageSummary\n\nThe byte count comes from Cefrium's completed-resource network callbacks. Blocked request counts are not converted into estimated bytes saved. Data Saver currently blocks images, media and prefetches on Cefrium normal tabs.")
