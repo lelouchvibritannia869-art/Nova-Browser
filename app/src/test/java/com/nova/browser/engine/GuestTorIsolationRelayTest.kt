@@ -1,5 +1,9 @@
 package com.nova.browser.engine
 
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
 import java.io.Closeable
 import java.io.EOFException
 import java.net.InetSocketAddress
@@ -10,10 +14,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertTrue
-import org.junit.Test
 
 class GuestTorIsolationRelayTest {
     @Test

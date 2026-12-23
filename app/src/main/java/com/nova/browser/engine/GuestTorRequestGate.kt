@@ -6,13 +6,11 @@ package com.nova.browser.engine
  * verified Tor service with a valid SOCKS endpoint.
  */
 internal object GuestTorRequestGate {
-    fun shouldBlock(
-        guest: Boolean,
+    fun shouldBlock(guest: Boolean,
         torReady: Boolean,
         torBound: Boolean,
         socksPort: Int,
-        torLost: Boolean
-    ): Boolean {
+        torLost: Boolean): Boolean {
         if (!guest) return false
         return torLost || !torReady || !torBound || socksPort !in 1..65_535
     }

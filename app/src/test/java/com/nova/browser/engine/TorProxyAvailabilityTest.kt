@@ -1,10 +1,10 @@
 package com.nova.browser.engine
 
-import java.net.ServerSocket
-import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.ServerSocket
+import java.util.concurrent.atomic.AtomicReference
 
 class TorProxyAvailabilityTest {
     @Test

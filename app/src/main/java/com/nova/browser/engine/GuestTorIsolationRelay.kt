@@ -325,10 +325,9 @@ internal class GuestTorIsolationRelay(
         // is stable for one site/session and differs across sites/sessions.
         val username = isolationUsername(context)
         val password = context.nonce.toByteArray(StandardCharsets.US_ASCII)
-        require(
-            username.isNotEmpty() && username.size <= MAX_SOCKS_CREDENTIAL_BYTES &&
-                password.isNotEmpty() && password.size <= MAX_SOCKS_CREDENTIAL_BYTES,
-        )
+        val usernameValid = username.isNotEmpty() && username.size <= MAX_SOCKS_CREDENTIAL_BYTES
+        val passwordValid = password.isNotEmpty() && password.size <= MAX_SOCKS_CREDENTIAL_BYTES
+        require(usernameValid && passwordValid)
 
         // Offer only RFC 1929 auth so Tor cannot select no-auth for this stream.
         torOutput.write(
@@ -340,10 +339,9 @@ internal class GuestTorIsolationRelay(
         )
         torOutput.flush()
         val method = readExact(torInput, SOCKS_METHOD_SELECTION_BYTES)
-        check(
-            (method[0].toInt() and 0xff) == SOCKS_VERSION &&
-                (method[1].toInt() and 0xff) == USERNAME_PASSWORD_METHOD,
-        ) {
+        val methodVersionMatches = (method[0].toInt() and 0xff) == SOCKS_VERSION
+        val methodSelectionMatches = (method[1].toInt() and 0xff) == USERNAME_PASSWORD_METHOD
+        check(methodVersionMatches && methodSelectionMatches) {
             "Tor SOCKS endpoint does not support isolation authentication."
         }
 
@@ -356,9 +354,9 @@ internal class GuestTorIsolationRelay(
         torOutput.write(auth)
         torOutput.flush()
         val authReply = readExact(torInput, SOCKS_METHOD_SELECTION_BYTES)
-        check(
-            (authReply[0].toInt() and 0xff) == RFC1929_VERSION && authReply[1].toInt() == SOCKS_AUTH_SUCCESS,
-        ) {
+        val authVersionMatches = (authReply[0].toInt() and 0xff) == RFC1929_VERSION
+        val authSucceeded = authReply[1].toInt() == SOCKS_AUTH_SUCCESS
+        check(authVersionMatches && authSucceeded) {
             "Tor SOCKS isolation authentication failed."
         }
     }
@@ -387,12 +385,10 @@ internal class GuestTorIsolationRelay(
         return pumpsSubmitted
     }
 
-    private fun pump(
-        source: Socket,
+    private fun pump(source: Socket,
         destination: Socket,
         remainingDirections: AtomicInteger,
-        closePair: () -> Unit,
-    ) {
+        closePair: () -> Unit) {
         try {
             val input = source.getInputStream()
             val output = destination.getOutputStream()
@@ -527,9 +523,6 @@ internal class GuestTorIsolationRelay(
         const val SOCKS_AUTH_SUCCESS = 0
         const val SOCKET_NO_TIMEOUT = 0
         const val TUNNEL_DIRECTION_COUNT = 2
-        const val IPV4_PART_COUNT = 4
-        const val IPV4_MIN_VALUE = 0
-        const val IPV4_MAX_VALUE = 255
         const val RFC1929_VERSION = 1
         const val NO_AUTH_METHOD = 0
         const val USERNAME_PASSWORD_METHOD = 2
@@ -557,6 +550,10 @@ internal class GuestTorIsolationRelay(
 /** eTLD+1 resolver backed by Guava's Public Suffix List data, including private suffixes. */
 @Suppress("MagicNumber", "ReturnCount")
 internal object GuestTorSiteKey {
+    private const val IPV4_PART_COUNT = 4
+    private const val IPV4_MIN_VALUE = 0
+    private const val IPV4_MAX_VALUE = 255
+
     fun fromUri(rawUri: String): String? {
         val uri = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return null
         val scheme = uri.scheme?.lowercase(Locale.ROOT)
@@ -583,9 +580,13 @@ internal object GuestTorSiteKey {
     private fun isIpv4Literal(host: String): Boolean {
         val parts = host.split('.')
         if (parts.size != IPV4_PART_COUNT) return false
-        return parts.all { part ->
-            part.isNotEmpty() && part.all(Char::isDigit) &&
-                part.toIntOrNull()?.let { it in IPV4_MIN_VALUE..IPV4_MAX_VALUE } == true
-        }
+        return parts.all(::isIpv4Part)
+    }
+
+    private fun isIpv4Part(part: String): Boolean {
+        val value = part.toIntOrNull() ?: return false
+        val numeric = part.isNotEmpty() && part.all(Char::isDigit)
+        val inRange = value in IPV4_MIN_VALUE..IPV4_MAX_VALUE
+        return numeric && inRange
     }
 }
