@@ -8,6 +8,7 @@ import java.net.URLEncoder
 
 /** Creates and navigates the isolated Gecko session. Runtime/session ownership remains on the Activity. */
 internal fun IsolatedGeckoActivity.startGecko(port: Int?) {
+    val activity = this
     if (runtimeStarted || closing) return
     if (guest && (port !in 1..65535 || !torReady || torService?.socksPort != port)) {
         fail("Guest Tor connection is no longer ready. Direct fallback is disabled.", retry = { stopTor(); startTor() })
@@ -69,7 +70,7 @@ internal fun IsolatedGeckoActivity.startGecko(port: Int?) {
                 if (pageTitle.startsWith(NovaHomePage.BEST_SCORE_TITLE_PREFIX)) {
                     pageTitle.removePrefix(NovaHomePage.BEST_SCORE_TITLE_PREFIX).toIntOrNull()
                         ?.takeIf { it in 0..1_000_000_000 }
-                        ?.let { NovaHomePage.saveBestScore(this, it) }
+                        ?.let { NovaHomePage.saveBestScore(activity, it) }
                 }
             }
         }
@@ -78,13 +79,13 @@ internal fun IsolatedGeckoActivity.startGecko(port: Int?) {
                 session: GeckoSession,
                 request: GeckoSession.NavigationDelegate.LoadRequest
             ): GeckoResult<AllowOrDeny>? {
-                val blocked = if (!BrowserFirewallRuntimeState.isEnabled(this)) {
+                val blocked = if (!BrowserFirewallRuntimeState.isEnabled(activity)) {
                     false
                 } else {
                     val firewallPolicy = firewallRules.policySnapshot()
                     BrowserFirewallPolicy.shouldBlock(request.uri, firewallPolicy.rules, firewallPolicy.available)
                 }
-                if (blocked) BrowserFirewallRuntimeState.recordCustomRuleBlock(this)
+                if (blocked) BrowserFirewallRuntimeState.recordCustomRuleBlock(activity)
                 return GeckoResult.fromValue(if (blocked) AllowOrDeny.DENY else AllowOrDeny.ALLOW)
             }
         }
