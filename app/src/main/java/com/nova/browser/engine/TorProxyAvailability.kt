@@ -7,6 +7,8 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
 import java.net.URL
+import java.security.SecureRandom
+import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.FutureTask
@@ -103,8 +105,8 @@ object TorProxyAvailability {
                 output.write(byteArrayOf(0x05, 0x01, 0x02))
                 output.flush()
                 if (input.read() != 0x05 || input.read() != 0x02) return@use false
-                val username = "nova-isolation-probe".toByteArray(Charsets.US_ASCII)
-                val password = "probe-only".toByteArray(Charsets.US_ASCII)
+                val username = randomProbeCredential()
+                val password = randomProbeCredential()
                 output.write(byteArrayOf(0x01, username.size.toByte()))
                 output.write(username)
                 output.write(password.size)
@@ -180,4 +182,15 @@ object TorProxyAvailability {
         // restored on a weakly-typed or coerced value.
         JSONObject(payload).opt("IsTor") == true
     }.getOrDefault(false)
+
+    private fun randomProbeCredential(): ByteArray {
+        val bytes = ByteArray(24)
+        PROBE_RANDOM.nextBytes(bytes)
+        return bytes.joinToString("") { value ->
+            "%02x".format(Locale.ROOT, value.toInt() and 0xff)
+        }.toByteArray(Charsets.US_ASCII)
+    }
+
+    private val PROBE_RANDOM = SecureRandom()
+
 }
