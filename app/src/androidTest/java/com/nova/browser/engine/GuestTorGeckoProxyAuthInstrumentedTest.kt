@@ -19,6 +19,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
+import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -53,7 +54,14 @@ class GuestTorGeckoProxyAuthInstrumentedTest {
                 server.accept().use { authenticatedSocket ->
                     authenticatedSocket.soTimeout = 5_000
                     val request = readHeader(authenticatedSocket)
-                    assertTrue("Gecko did not resend proxy credentials", request.contains("Proxy-Authorization: Basic "))
+                    val authorization = request.lineSequence().firstOrNull {
+                        it.startsWith("Proxy-Authorization: Basic ", ignoreCase = true)
+                    }
+                    assertTrue("Gecko did not resend proxy credentials", authorization != null)
+                    val expectedToken = Base64.getEncoder().encodeToString(
+                        "$expectedUser:$expectedPassword".toByteArray(StandardCharsets.US_ASCII),
+                    )
+                    assertTrue("Gecko sent unexpected proxy credentials", requireNotNull(authorization).endsWith(expectedToken))
                     authenticatedSocket.getOutputStream().write(
                         "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
                             .toByteArray(StandardCharsets.US_ASCII),
