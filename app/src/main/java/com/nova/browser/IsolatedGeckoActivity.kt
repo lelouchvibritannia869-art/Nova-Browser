@@ -49,29 +49,28 @@ class IsolatedGeckoActivity : ComponentActivity() {
         const val EXTRA_MODE = "com.nova.browser.extra.ISOLATED_GECKO_MODE"
         const val EXTRA_INITIAL_URL = "com.nova.browser.extra.ISOLATED_GECKO_URL"
         private const val REQUEST_SAVE_ISOLATED_DOWNLOAD = 8417
-        private const val MAX_ISOLATED_DOWNLOAD_BYTES = IsolatedGeckoDownloadPolicy.MAX_DOWNLOAD_BYTES
     }
-    private lateinit var mode: TabMode
-    private lateinit var settings: BrowserSettingsRepository
-    private val firewallRules by lazy { FirewallRuleRepository(applicationContext) }
-    private lateinit var address: EditText
-    private lateinit var status: TextView
-    private lateinit var web: GeckoView
-    private val executor = Executors.newSingleThreadExecutor()
-    private var agentExecutor: ExecutorService = Executors.newSingleThreadExecutor()
-    private var downloadExecutor: ExecutorService = Executors.newSingleThreadExecutor()
-    private val executorStateLock = Any()
-    private var session: GeckoSession? = null
-    private val pageReaderOwnerId = UUID.randomUUID().toString()
-    private val agentTabId = UUID.randomUUID().toString()
-    private var agentEngineAdapter: IsolatedGeckoAgentEngineAdapter? = null
-    private var runtime: GeckoRuntime? = null
-    private val geckoRuntimeOwner by lazy { IsolatedGeckoRuntimeOwner(applicationContext, cacheDir) }
-    private var isolatedProfileDir: File? = null
-    private var torConfigFile: File? = null
-    @Volatile private var closing = false
-    private var torController: GuestTorServiceController? = null
-    private val isolatedDownloadClient by lazy {
+    internal lateinit var mode: TabMode
+    internal lateinit var settings: BrowserSettingsRepository
+    internal val firewallRules by lazy { FirewallRuleRepository(applicationContext) }
+    internal lateinit var address: EditText
+    internal lateinit var status: TextView
+    internal lateinit var web: GeckoView
+    internal val executor = Executors.newSingleThreadExecutor()
+    internal var agentExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    internal var downloadExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    internal val executorStateLock = Any()
+    internal var session: GeckoSession? = null
+    internal val pageReaderOwnerId = UUID.randomUUID().toString()
+    internal val agentTabId = UUID.randomUUID().toString()
+    internal var agentEngineAdapter: IsolatedGeckoAgentEngineAdapter? = null
+    internal var runtime: GeckoRuntime? = null
+    internal val geckoRuntimeOwner by lazy { IsolatedGeckoRuntimeOwner(applicationContext, cacheDir) }
+    internal var isolatedProfileDir: File? = null
+    internal var torConfigFile: File? = null
+    @Volatile internal var closing = false
+    internal var torController: GuestTorServiceController? = null
+    internal val isolatedDownloadClient by lazy {
         IsolatedAgentDownloadClient(
             isGuest = { guest },
             torSocksPort = { torService?.socksPort },
@@ -80,33 +79,33 @@ class IsolatedGeckoActivity : ComponentActivity() {
             storageDirectory = { isolatedProfileDir ?: cacheDir }
         )
     }
-    private val torService get() = torController?.service
-    private val torBound get() = torController?.isBound == true
-    private val torReady get() = torController?.isReady == true
-    private val guestTorIsolationState = GuestTorLifecycleCoordinator()
-    private var runtimeStarted = false
-    @Volatile private var loadedPageUrl = ""
-    @Volatile private var pageLoading = false
-    @Volatile private var activeAgentRuntime: BrowserAgentRuntime? = null
-    @Volatile private var activeAgentTaskId: String? = null
-    @Volatile private var activeAgentPlanningCancellation: AiRequestCancellation? = null
-    private val agentStateLock = Any()
-    private var agentTaskGeneration = 0L
-    private var agentProgressDialog: AlertDialog? = null
-    private var pendingAgentDownload: PendingAgentDownload? = null
-    private var pendingExport: PendingExport? = null
+    internal val torService get() = torController?.service
+    internal val torBound get() = torController?.isBound == true
+    internal val torReady get() = torController?.isReady == true
+    internal val guestTorIsolationState = GuestTorLifecycleCoordinator()
+    internal var runtimeStarted = false
+    @Volatile internal var loadedPageUrl = ""
+    @Volatile internal var pageLoading = false
+    @Volatile internal var activeAgentRuntime: BrowserAgentRuntime? = null
+    @Volatile internal var activeAgentTaskId: String? = null
+    @Volatile internal var activeAgentPlanningCancellation: AiRequestCancellation? = null
+    internal val agentStateLock = Any()
+    internal var agentTaskGeneration = 0L
+    internal var agentProgressDialog: AlertDialog? = null
+    internal var pendingAgentDownload: PendingAgentDownload? = null
+    internal var pendingExport: PendingExport? = null
 
-    private data class PendingExport(
+    internal data class PendingExport(
         val file: File, val mimeType: String, val displayName: String,
         val waiter: PendingAgentDownload?, val onComplete: (Boolean) -> Unit
     )
-    @Volatile private var loadedPageGeneration = 0L
-    private var findDialogPageInvalidation: (() -> Unit)? = null
-    @Volatile private var activityResumed = false
-    private val guest get() = mode == TabMode.GUEST
-    private val route get() = if (guest) BrowserNetworkRoute.TOR else BrowserNetworkRoute.DIRECT
+    @Volatile internal var loadedPageGeneration = 0L
+    internal var findDialogPageInvalidation: (() -> Unit)? = null
+    @Volatile internal var activityResumed = false
+    internal val guest get() = mode == TabMode.GUEST
+    internal val route get() = if (guest) BrowserNetworkRoute.TOR else BrowserNetworkRoute.DIRECT
     /** Guest browsing is suspended because Tor is unavailable. Fail-closed: never direct. */
-    private val guestTorSuspended get() = guest && guestTorIsolationState.torLost
+    internal val guestTorSuspended get() = guest && guestTorIsolationState.torLost
 
 
 
@@ -127,7 +126,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     resetGuestTorStateAfterVerifiedRecovery(verifiedExit)
                     startGecko(verifiedExit.socksPort)
                 },
-                onTorLost = ::handleTorLoss,
+                onTorLost = { reason -> handleTorLoss(reason) },
                 onFailure = { message -> fail(message, retry = { stopTor(); startTor() }) }
             )
         }
@@ -149,8 +148,8 @@ class IsolatedGeckoActivity : ComponentActivity() {
             onBack = { session?.goBack() },
             onReload = { session?.reload() },
             onFind = ::showFindInPage,
-            onNavigate = ::navigate,
-            onOpenAgent = ::openAgentPrompt
+            onNavigate = { input -> navigate(input) },
+            onOpenAgent = { openAgentPrompt() }
         ).build()
         address = layout.address
         status = layout.status
@@ -171,177 +170,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         ).show(activeSession)
     }
 
-    private fun startTor() {
-        torController?.start() ?: fail("Guest Tor controller is unavailable.")
-    }
-
-    private fun startGecko(port: Int?) {
-        if (runtimeStarted || closing) return
-        if (guest && (port !in 1..65535 || !torReady || torService?.socksPort != port)) {
-            fail("Guest Tor connection is no longer ready. Direct fallback is disabled.", retry = { stopTor(); startTor() })
-            return
-        }
-        var ownedRuntime: GeckoRuntime? = null
-        var createdSession: GeckoSession? = null
-        var configFile: File? = null
-        var profileDirectory: File? = null
-        try {
-            val saved = settings.read()
-            val resources = geckoRuntimeOwner.create(
-                guest = guest,
-                torPort = port,
-                secureDnsUrl = saved.secureDnsUrl,
-                secureDnsEnabled = saved.secureDnsEnabled,
-                secureDnsStrict = saved.secureDnsStrict,
-                globalPrivacyControl = saved.globalPrivacyControl,
-                fingerprintingProtection = saved.fingerprintingProtection
-            )
-            val created = resources.runtime
-            ownedRuntime = created
-            runtime = created
-            profileDirectory = resources.profileDirectory
-            configFile = resources.torConfigFile
-            isolatedProfileDir = resources.profileDirectory
-            torConfigFile = resources.torConfigFile
-            val sessionSettings = GeckoSessionSettings.Builder().usePrivateMode(true)
-                .useTrackingProtection(saved.trackingProtection)
-                .contextId(if (guest) "nova-guest-ephemeral" else "nova-private-ephemeral").build()
-            val next = GeckoSession(sessionSettings)
-            createdSession = next
-            next.progressDelegate = object : GeckoSession.ProgressDelegate {
-                override fun onPageStart(session: GeckoSession, url: String) {
-                    pageLoading = true
-                    loadedPageUrl = url
-                    loadedPageGeneration += 1L
-                    agentEngineAdapter?.onPageStarted?.invoke(url)
-                    runOnUiThread {
-                        findDialogPageInvalidation?.invoke()
-                        address.setText(url)
-                        status.text = if (guest) "Guest · Tor" else "Private · Direct"
-                    }
-                }
-                override fun onPageStop(session: GeckoSession, success: Boolean) {
-                    pageLoading = false
-                    val finishedUrl = loadedPageUrl
-                    if (success) agentEngineAdapter?.onPageFinished?.invoke(finishedUrl)
-                    else agentEngineAdapter?.onPageError?.invoke(finishedUrl)
-                }
-            }
-            next.contentDelegate = object : GeckoSession.ContentDelegate {
-                override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
-                    handleExternalResponse(response)
-                }
-
-                override fun onTitleChange(session: GeckoSession, title: String?) {
-                    val pageTitle = title ?: return
-                    if (pageTitle.startsWith(NovaHomePage.BEST_SCORE_TITLE_PREFIX)) {
-                        pageTitle.removePrefix(NovaHomePage.BEST_SCORE_TITLE_PREFIX).toIntOrNull()
-                            ?.takeIf { it in 0..1_000_000_000 }
-                            ?.let { NovaHomePage.saveBestScore(this@IsolatedGeckoActivity, it) }
-                    }
-                }
-            }
-            next.navigationDelegate = object : GeckoSession.NavigationDelegate {
-                override fun onLoadRequest(
-                    session: GeckoSession,
-                    request: GeckoSession.NavigationDelegate.LoadRequest
-                ): GeckoResult<AllowOrDeny>? {
-                    val blocked = if (!BrowserFirewallRuntimeState.isEnabled(this@IsolatedGeckoActivity)) {
-                        false
-                    } else {
-                        val firewallPolicy = firewallRules.policySnapshot()
-                        BrowserFirewallPolicy.shouldBlock(request.uri, firewallPolicy.rules, firewallPolicy.available)
-                    }
-                    if (blocked) BrowserFirewallRuntimeState.recordCustomRuleBlock(this@IsolatedGeckoActivity)
-                    return GeckoResult.fromValue(if (blocked) AllowOrDeny.DENY else AllowOrDeny.ALLOW)
-                }
-            }
-            GeckoPageReaderBridge.registerSession(next, pageReaderOwnerId)
-            GeckoPageReaderBridge.ensureInstalled(created)
-            next.open(created)
-            web.setSession(next)
-            session = next
-            agentEngineAdapter = createAgentEngineAdapter(created, next)
-            runtimeStarted = true
-            GeckoFirewallBridge.registerSession(created, next, applicationContext, privateBrowsing = true) { ready ->
-                runOnUiThread {
-                    if (closing || isFinishing || isDestroyed) return@runOnUiThread
-                    if (!ready) {
-                        runtimeStarted = false
-                        agentEngineAdapter = null
-                        session = null
-                        GeckoFirewallBridge.unregisterSession(next)
-                        GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
-                        GeckoPageReaderBridge.unregisterSession(next)
-                        runCatching { web.releaseSession() }
-                        runCatching { next.close() }
-                        geckoRuntimeOwner.release(created, isolatedProfileDir, torConfigFile)
-                        runtime = null
-                        isolatedProfileDir = null
-                        torConfigFile = null
-                        fail("Nova Firewall could not initialise for this GeckoView session. Navigation is paused.", retry = {
-                            if (guest) { stopTor(); startTor() } else startGecko(null)
-                        })
-                    } else {
-                        val initial = intent.getStringExtra(EXTRA_INITIAL_URL).orEmpty().ifBlank { homeUrl() }
-                        navigate(initial)
-                    }
-                }
-            }
-        } catch (error: Throwable) {
-            createdSession?.let {
-                GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
-                GeckoPageReaderBridge.unregisterSession(it)
-                runCatching { it.close() }
-            }
-            runCatching { web.releaseSession() }
-            session = null
-            agentEngineAdapter = null
-            runtimeStarted = false
-            geckoRuntimeOwner.release(ownedRuntime, profileDirectory, configFile)
-            if (runtime === ownedRuntime) runtime = null
-            if (isolatedProfileDir === profileDirectory) isolatedProfileDir = null
-            if (torConfigFile == configFile) torConfigFile = null
-            fail(error.message ?: "GeckoView could not start.", retry = { if (guest) { stopTor(); startTor() } else startGecko(null) })
-        }
-    }
-
-    private fun homeUrl(): String {
-        val saved = settings.read()
-        return if (saved.homePage.isBlank() || saved.homePage == "nova://home" || saved.homePage == "about:home")
-            NovaHomePage.dataUri(saved.searchProvider, saved.homePageTheme, NovaHomePage.bestScore(this), NovaHomePage.isOffline(this)) else saved.homePage
-    }
-
-    private fun navigate(input: String) {
-        val raw = input.trim()
-        if (raw.isEmpty()) return
-        if (guestTorSuspended) {
-            runOnUiThread {
-                Toast.makeText(this, "Guest Tor is unavailable. Direct fallback is disabled.", Toast.LENGTH_LONG).show()
-            }
-            return
-        }
-        val saved = settings.read()
-        val generatedHome = NovaHomePage.dataUri(saved.searchProvider, saved.homePageTheme, NovaHomePage.bestScore(this), NovaHomePage.isOffline(this))
-        val resolved = when {
-            raw == "about:home" || raw == "nova://home" -> raw
-            raw == generatedHome -> generatedHome
-            else -> runCatching { NovaCore.resolveNavigation(raw) }.getOrNull() ?: return
-        }
-        val target = when {
-            resolved.startsWith("SEARCH:") -> saved.searchProvider.template + URLEncoder.encode(resolved.removePrefix("SEARCH:"), "UTF-8")
-            resolved == "about:home" || resolved == "nova://home" -> homeUrl()
-            else -> resolved
-        }
-        if (BrowserNetworkRoutingPolicy.blocksNonPublicDestination(route, target)) {
-            Toast.makeText(this, "Local-device addresses are blocked in this mode.", Toast.LENGTH_LONG).show()
-            return
-        }
-        address.setText(target)
-        session?.loadUri(target)
-    }
-
-    private fun fail(message: String, retry: (() -> Unit)? = null) {
+    internal fun fail(message: String, retry: (() -> Unit)? = null) {
         if (isFinishing || isDestroyed) return
         status.text = if (guest) "Guest · Tor unavailable" else "Private · Gecko unavailable"
         val retryAction = retry ?: { if (guest) { stopTor(); startTor() } else startGecko(null) }
@@ -354,140 +183,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
             .setOnCancelListener { finish() }.show()
     }
 
-    private fun stopTor() {
-        torController?.stop()
-    }
-
-    /**
-     * Dedicated thread-safe Tor-loss handler for Guest mode.
-     *
-     * On unexpected Tor loss this immediately suspends Guest navigation and
-     * network activity, deactivates the Gecko session, cancels in-flight Guest
-     * network operations, prevents downloads and AI requests, and closes the
-     * Guest runtime when safe suspension cannot be guaranteed. It never allows
-     * a direct network fallback. Restoration requires a fresh Tor bootstrap and
-     * IsTor=true verification.
-     *
-     * Must not be implemented by simply calling onDestroy() from a receiver.
-     */
-    private fun handleTorLoss(reason: String) {
-        if (!guestTorIsolationState.beginLoss(closing)) return
-
-        runOnUiThread {
-            status.text = "Guest · Tor lost"
-            Toast.makeText(this@IsolatedGeckoActivity,
-                "Tor connection lost ($reason). Direct fallback is disabled. Guest browsing suspended.",
-                Toast.LENGTH_LONG).show()
-
-            suspendGuestNavigationAndNetwork()
-            cancelInFlightGuestNetworkOperations()
-
-            // Deactivate the Gecko session and close the Guest runtime so no
-            // network activity can continue over a non-Tor path.
-            deactivateGeckoSession()
-            closeGuestRuntimeIfUnsafe()
-
-            // Offer an explicit recovery retry. Retry re-boots Tor, verifies
-            // the SOCKS exit and IsTor=true, then restores Guest navigation
-            // only after a genuinely verified recovery.
-            fail("Tor connection was lost ($reason).", retry = { stopTor(); startTor() })
-        }
-
-        infoGuestTorLoss(reason)
-    }
-
-    private fun infoGuestTorLoss(reason: String) {
-        // No-op hook kept for future structured logging; intentionally does not
-        // write secrets or credentials.
-    }
-
-    private fun suspendGuestNavigationAndNetwork() {
-        runOnUiThread {
-            web.isEnabled = false
-            address.isEnabled = false
-        }
-    }
-
-    private fun deactivateGeckoSession() {
-        runOnUiThread {
-            session?.let { s ->
-                s.setActive(false)
-            }
-            runCatching { web.releaseSession() }
-        }
-    }
-
-    /**
-     * Cancels in-flight Guest network-dependent work without permanently
-     * shutting down the executors the recovery path expects to reuse.
-     *
-     * - Cancels the active AI planning token and the active runtime task.
-     * - Increments the agent task generation so stale callbacks are ignored.
-     * - Abandons pending downloads and exports.
-     * - Dismisses the active progress dialog and clears active-task state.
-     * - Does NOT shut down [agentExecutor] / [downloadExecutor]; recovery
-     *   recreates them only if they were shut down elsewhere.
-     */
-    private fun cancelInFlightGuestNetworkOperations() {
-        // Cancel the active AI task (planning token, runtime task, dialog,
-        // state) and bump the generation to invalidate stale callbacks.
-        cancelAgentTask()
-        // Belt and suspenders: clear any remaining pending download/export.
-        pendingAgentDownload?.let { it.abandon();
-            runCatching { it.copyTask.getAndSet(null)?.cancel(true); it.networkCall.getAndSet(null)?.cancel() } }
-        pendingAgentDownload = null
-        pendingExport?.let { it.file.delete(); it.waiter?.abandon() }
-        pendingExport = null
-    }
-
-    private fun closeGuestRuntimeIfUnsafe() {
-        // If the session could not be cleanly suspended, shut down the Guest
-        // runtime to guarantee no traffic leaks outside Tor.
-        runOnUiThread {
-            session?.let { currentSession ->
-                GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
-                GeckoPageReaderBridge.unregisterSession(currentSession)
-                runCatching { currentSession.close() }
-            }; session = null
-        }
-        geckoRuntimeOwner.release(runtime, isolatedProfileDir, torConfigFile)
-        runtime = null
-        runtimeStarted = false
-        isolatedProfileDir = null
-        torConfigFile = null
-        agentEngineAdapter = null
-    }
-
-    /**
-     * Resets the Tor-loss fail-closed state only after a genuinely verified
-     * Tor recovery. Restores Guest navigation and control state.
-     *
-     * Reset is gated on [guestTorIsolationState]
-     * so a fresh start (not in loss) is a no-op and a previous failure cannot
-     * be mistaken for a recovery. The enabled state of existing controls is
-     * restored here only after verification succeeds; their appearance and
-     * layout are unchanged.
-     */
-    private fun resetGuestTorStateAfterVerifiedRecovery(verifiedExit: VerifiedGuestTorExit) {
-        val wasInLoss = guestTorIsolationState.resetAfterVerifiedRecovery(verifiedExit)
-        if (wasInLoss) {
-            runOnUiThread {
-                web.isEnabled = true
-                address.isEnabled = true
-                status.text = "Guest · Tor"
-            }
-            ensureExecutorsRunning()
-        }
-    }
-
-    private fun ensureExecutorsRunning() {
-        synchronized(executorStateLock) {
-            if (agentExecutor.isShutdown) agentExecutor = Executors.newSingleThreadExecutor()
-            if (downloadExecutor.isShutdown) downloadExecutor = Executors.newSingleThreadExecutor()
-        }
-    }
-
-    private fun createAgentEngineAdapter(
+    internal fun createAgentEngineAdapter(
         activeRuntime: GeckoRuntime,
         activeSession: GeckoSession
     ): IsolatedGeckoAgentEngineAdapter = IsolatedGeckoAgentEngineAdapter(
@@ -502,7 +198,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         documentGenerationProvider = { loadedPageGeneration }
     )
 
-    private fun isAgentSessionAvailable(expectedSession: GeckoSession): Boolean {
+    internal fun isAgentSessionAvailable(expectedSession: GeckoSession): Boolean {
         if (closing || !runtimeStarted || !activityResumed || session !== expectedSession) return false
         if (!guest) return true
         return !guestTorIsolationState.torLost && torReady && torBound && torService?.socksPort?.let { it in 1..65535 } == true
@@ -534,493 +230,10 @@ class IsolatedGeckoActivity : ComponentActivity() {
         )
     }
 
-    private fun openAgentPrompt() {
-        if (activeAgentRuntime != null) {
-            Toast.makeText(this, "Finish or cancel the current AI task first.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (!runtimeStarted || !isAgentSessionAvailable(session ?: return)) {
-            Toast.makeText(this, if (guest) "Guest Tor is not ready. AI did not connect." else "Private browser is not ready.", Toast.LENGTH_LONG).show()
-            return
-        }
-        val providerSettings = AiProviderSettings(this)
-        val providers = AiProvider.values()
-        val providerSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@IsolatedGeckoActivity, android.R.layout.simple_spinner_dropdown_item, providers.map { it.label })
-            setSelection(providers.indexOf(providerSettings.provider()).coerceAtLeast(0))
-        }
-        val modelInput = EditText(this).apply {
-            hint = "Model"
-            setSingleLine(true)
-            setText(providerSettings.model(providerSettings.provider()))
-        }
-        var providerSelectionInitialized = false
-        providerSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
-                if (!providerSelectionInitialized) {
-                    providerSelectionInitialized = true
-                    return
-                }
-                val selected = providers.getOrElse(position) { AiProvider.PERPLEXITY }
-                modelInput.setText(providerSettings.model(selected))
-            }
-        }
-        val promptInput = EditText(this).apply {
-            hint = "What should Nova do?"
-            minLines = 3
-            maxLines = 6
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
-        }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(24, 8, 24, 4)
-            addView(providerSpinner)
-            addView(modelInput)
-            addView(promptInput)
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Nova AI · ${if (guest) "Guest over Tor" else "Private"}")
-            .setMessage("Tasks start only when you press Start. Every browser action needs a separate approval in this mode.")
-            .setView(box)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Start") { _, _ ->
-                val prompt = promptInput.text.toString().trim().take(4_000)
-                if (prompt.isBlank()) {
-                    Toast.makeText(this, "Enter a browser task first.", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                val provider = providers.getOrElse(providerSpinner.selectedItemPosition) { providerSettings.provider() }
-                if (!providerSettings.save(provider, modelInput.text.toString())) {
-                    Toast.makeText(this, "Could not save AI provider settings.", Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
-                }
-                val credentials = AiCredentialStore(this)
-                if (credentials.hasKey(provider)) startAgentTask(prompt)
-                else requestProviderKey(provider, prompt)
-            }.show()
-    }
-
-    private fun requestProviderKey(provider: AiProvider, prompt: String) {
-        val keyInput = EditText(this).apply {
-            hint = "${provider.label} API key"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setSingleLine(true)
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Add ${provider.label} API key")
-            .setView(keyInput)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Save and start") { _, _ ->
-                val key = keyInput.text.toString().trim().toCharArray()
-                try {
-                    if (key.size < 12) throw IllegalArgumentException("The API key looks too short.")
-                    AiCredentialStore(this).saveKey(provider, key)
-                    startAgentTask(prompt)
-                } catch (error: Exception) {
-                    Toast.makeText(this, error.message ?: "Could not save the provider key.", Toast.LENGTH_LONG).show()
-                } finally { key.fill('\u0000') }
-            }.show()
-    }
-
-    private fun startAgentTask(prompt: String) {
-        val generation = synchronized(agentStateLock) { ++agentTaskGeneration }
-        val runtime = createBrowserAgentRuntime()
-        if (runtime == null) {
-            Toast.makeText(this, "The isolated browser or its protected route is no longer available.", Toast.LENGTH_LONG).show()
-            return
-        }
-        val cancellation = AiRequestCancellation()
-        synchronized(agentStateLock) {
-            if (generation != agentTaskGeneration) return
-            activeAgentRuntime = runtime
-            activeAgentTaskId = null
-            activeAgentPlanningCancellation = cancellation
-        }
-        showAgentProgress("Planning the requested task…")
-        agentExecutor.execute {
-            try {
-                val task = runtime.startUserTask(prompt, cancellation = cancellation)
-                val ownsTask = synchronized(agentStateLock) {
-                    if (generation == agentTaskGeneration && activeAgentRuntime === runtime) { activeAgentTaskId = task.id; true } else false
-                }
-                if (!ownsTask) { runtime.cancelTask(task.id); return@execute }
-                val gate = runtime.prepareNextStep(task.id)
-                runOnUiThread { if (isCurrentAgentTask(runtime, generation)) handleAgentGate(runtime, task.id, gate, generation) }
-            } catch (error: Exception) {
-                runOnUiThread { finishAgent("Could not start the task: ${error.message ?: "AI planning failed."}", runtime, generation) }
-            }
-        }
-    }
-
-    private fun showAgentProgress(message: String) {
-        runOnUiThread {
-            if (closing || isFinishing || isDestroyed) return@runOnUiThread
-            agentProgressDialog?.dismiss()
-            val dialog = AlertDialog.Builder(this)
-                .setTitle("Nova AI")
-                .setMessage(message)
-                .setNegativeButton("Cancel") { _, _ -> cancelAgentTask() }
-                .create()
-            agentProgressDialog = dialog
-            dialog.setOnCancelListener { cancelAgentTask() }
-            dialog.show()
-        }
-    }
-
-    private fun cancelAgentTask() {
-        synchronized(agentStateLock) { agentTaskGeneration += 1L }
-        activeAgentPlanningCancellation?.cancel()
-        val runtime = activeAgentRuntime
-        val id = activeAgentTaskId
-        if (runtime != null && !id.isNullOrBlank()) runtime.cancelTask(id)
-        agentProgressDialog?.dismiss()
-        agentProgressDialog = null
-        activeAgentRuntime = null
-        activeAgentTaskId = null
-        activeAgentPlanningCancellation = null
-        pendingAgentDownload?.let { waiter ->
-            waiter.abandon(); runCatching { session?.stop() }
-            completeAgentDownload(waiter, BrowserAgentActionResult(false, "The download was cancelled.", mapOf("outcome" to "unknown")))
-        }
-        pendingExport?.takeIf { it.waiter != null }?.let { export ->
-            export.file.delete(); export.waiter?.abandon()
-            if (export.waiter != null && pendingAgentDownload === export.waiter)
-                completeAgentDownload(export.waiter, BrowserAgentActionResult(false, "The download was cancelled before export.", mapOf("outcome" to "unknown")))
-        }
-        Toast.makeText(this, "AI task cancelled.", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun isCurrentAgentTask(runtime: BrowserAgentRuntime, generation: Long): Boolean = synchronized(agentStateLock) {
-        generation == agentTaskGeneration && activeAgentRuntime === runtime
-    }
-
-    private fun handleAgentGate(runtime: BrowserAgentRuntime, taskId: String, gate: BrowserAgentStepGate, generation: Long) {
-        if (!isCurrentAgentTask(runtime, generation)) return
-        if (closing || isFinishing || isDestroyed) {
-            runtime.cancelTask(taskId)
-            finishAgent("The isolated session is closing.", runtime, generation)
-            return
-        }
-        when (gate.status) {
-            BrowserAgentGateStatus.NEEDS_CONFIRMATION -> {
-                agentProgressDialog?.dismiss(); agentProgressDialog = null
-                val token = gate.confirmationToken
-                if (token.isNullOrBlank()) {
-                    finishAgent("Nova rejected an approval without a valid token.", runtime, generation)
-                    return
-                }
-                val completed = AtomicBoolean(false)
-                val action = gate.action?.let { pending ->
-                    buildString {
-                        append(pending.type.name.replace('_', ' '))
-                        pending.arguments.toSortedMap().forEach { (name, value) ->
-                            append("\n").append(name).append(": ").append(value)
-                        }
-                        pending.description?.takeIf { it.isNotBlank() }?.let { append("\n\nReason: ").append(it.take(400)) }
-                    }
-                } ?: "Run the next browser action"
-                AlertDialog.Builder(this)
-                    .setTitle("Approve browser action?")
-                    .setMessage("$action\n\nThis action is limited to the current ${mode.name.lowercase()} session.")
-                    .setPositiveButton("Approve") { _, _ ->
-                        if (completed.compareAndSet(false, true) && isCurrentAgentTask(runtime, generation)) {
-                            showAgentProgress("Running the approved action…")
-                            agentExecutor.execute {
-                                val next = runtime.approveAndExecute(taskId, token)
-                                runOnUiThread { if (isCurrentAgentTask(runtime, generation)) handleAgentGate(runtime, taskId, next, generation) }
-                            }
-                        }
-                    }
-                    .setNegativeButton("Reject") { _, _ ->
-                        if (completed.compareAndSet(false, true) && isCurrentAgentTask(runtime, generation)) {
-                            val stopped = runtime.rejectAndStop(taskId, token)
-                            finishAgent(stopped.message ?: "Action rejected. The task stopped.", runtime, generation)
-                        }
-                    }
-                    .setOnCancelListener {
-                        if (completed.compareAndSet(false, true) && isCurrentAgentTask(runtime, generation)) {
-                            runtime.rejectAndStop(taskId, token)
-                            finishAgent("Approval cancelled. The task stopped.", runtime, generation)
-                        }
-                    }.show()
-            }
-            BrowserAgentGateStatus.ACTION_EXECUTED -> {
-                val pageText = gate.result?.details?.get("untrustedPageText")?.take(8_000)
-                val step = gate.task?.nextStepIndex ?: 0
-                val total = gate.task?.steps?.size ?: 0
-                val advance = {
-                    if (isCurrentAgentTask(runtime, generation)) {
-                        showAgentProgress("Completed $step of $total actions. Preparing the next step…")
-                        agentExecutor.execute {
-                            val next = runtime.prepareNextStep(taskId)
-                            runOnUiThread { if (isCurrentAgentTask(runtime, generation)) handleAgentGate(runtime, taskId, next, generation) }
-                        }
-                    }
-                }
-                if (!pageText.isNullOrBlank()) {
-                    val content = TextView(this).apply { text = pageText; setTextIsSelectable(true); setPadding(24, 16, 24, 16) }
-                    AlertDialog.Builder(this).setTitle("Page text · Untrusted website content")
-                        .setView(ScrollView(this).apply { addView(content) })
-                        .setPositiveButton("Continue") { _, _ -> advance() }
-                        .setOnCancelListener { finishAgent("The task was stopped while viewing page text.", runtime, generation) }.show()
-                } else advance()
-            }
-            BrowserAgentGateStatus.COMPLETED -> {
-                val message = gate.result?.message ?: "The requested browser task is complete."
-                val pageText = gate.result?.details?.get("untrustedPageText")?.take(8_000)
-                if (pageText.isNullOrBlank()) finishAgent(message, runtime, generation)
-                else {
-                    val content = TextView(this).apply { text = pageText; setTextIsSelectable(true); setPadding(24, 16, 24, 16) }
-                    AlertDialog.Builder(this).setTitle("Page text · Untrusted website content")
-                        .setView(ScrollView(this).apply { addView(content) })
-                        .setPositiveButton("Done") { _, _ -> finishAgent(message, runtime, generation) }
-                        .setOnCancelListener { finishAgent("The task was stopped while viewing page text.", runtime, generation) }.show()
-                }
-            }
-            BrowserAgentGateStatus.FAILED -> {
-                val result = gate.result
-                if (result?.details?.get("outcome") == "not_started" && result.details["retryAllowed"] != "false") {
-                    agentProgressDialog?.dismiss(); agentProgressDialog = null
-                    AlertDialog.Builder(this).setTitle("Action did not start")
-                        .setMessage("${gate.message ?: result.message}\n\nRetry this action once?")
-                        .setPositiveButton("Retry once") { _, _ ->
-                            if (isCurrentAgentTask(runtime, generation)) {
-                                showAgentProgress("Retrying the action…")
-                                agentExecutor.execute {
-                                    val next = runtime.retryFailedAction(taskId)
-                                    runOnUiThread { if (isCurrentAgentTask(runtime, generation)) handleAgentGate(runtime, taskId, next, generation) }
-                                }
-                            }
-                        }.setNegativeButton("Stop") { _, _ -> finishAgent("The task was stopped after the failed action.", runtime, generation) }
-                        .setOnCancelListener { finishAgent("The task was stopped after the failed action.", runtime, generation) }.show()
-                } else finishAgent(gate.message ?: result?.message ?: "The task failed safely.", runtime, generation)
-            }
-            BrowserAgentGateStatus.CANCELLED -> finishAgent("The task was cancelled. No further actions will run.", runtime, generation)
-            BrowserAgentGateStatus.INVALID_APPROVAL -> finishAgent("The approval expired or was invalid. No action was run.", runtime, generation)
-            BrowserAgentGateStatus.ACTION_IN_PROGRESS -> finishAgent("Nova stopped because another action is still running.", runtime, generation)
-            BrowserAgentGateStatus.NEEDS_CLARIFICATION -> finishAgent(gate.message ?: "Nova needs more information before continuing.", runtime, generation)
-        }
-    }
-
-    private fun finishAgent(message: String, owner: BrowserAgentRuntime? = null, generation: Long? = null) {
-        synchronized(agentStateLock) {
-            if (owner != null && (activeAgentRuntime !== owner || generation != agentTaskGeneration)) return
-            if (owner != null) agentTaskGeneration += 1L
-            agentProgressDialog?.dismiss(); agentProgressDialog = null
-            activeAgentPlanningCancellation = null
-            activeAgentRuntime = null
-            activeAgentTaskId = null
-        }
-        if (!closing && !isFinishing && !isDestroyed) {
-            status.text = if (guest) "Guest · Tor" else "Private · Direct"
-            Toast.makeText(this, message.take(500), Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun downloadThroughIsolatedRoute(
-        url: String,
-        title: String,
-        cancellation: BrowserAgentCancellationSignal
-    ): BrowserAgentActionResult {
-        validateAgentDownloadUrl(url)?.let { return BrowserAgentActionResult(false, it, mapOf("outcome" to "not_started")) }
-        val waiter = PendingAgentDownload(url, title.ifBlank { "Nova download" }, cancellation)
-        val startLatch = CountDownLatch(1)
-        runOnUiThread {
-            val activeSession = session
-            when {
-                activeSession == null || !isAgentSessionAvailable(activeSession) -> {
-                    waiter.result.set(BrowserAgentActionResult(false, "The isolated browser or its protected route is unavailable.", mapOf("outcome" to "not_started")))
-                    waiter.latch.countDown()
-                }
-                pendingAgentDownload != null -> {
-                    waiter.result.set(BrowserAgentActionResult(false, "Another isolated agent download is already active.", mapOf("outcome" to "not_started")))
-                    waiter.latch.countDown()
-                }
-                cancellation.isCancelled() || !waiter.active.get() -> {
-                    waiter.result.set(BrowserAgentActionResult(false, "The download was cancelled before it started.", mapOf("outcome" to "not_started")))
-                    waiter.latch.countDown()
-                }
-                else -> {
-                    pendingAgentDownload = waiter
-                    web.isEnabled = false
-                    try {
-                        val future = downloadExecutor.submit {
-                            try {
-                                val payload = fetchAgentDownload(waiter)
-                                runOnUiThread {
-                                    if (!waiter.active.get() || pendingAgentDownload !== waiter) {
-                                        payload.file.delete()
-                                    } else if (closing || isFinishing || isDestroyed) {
-                                        payload.file.delete()
-                                        completeAgentDownload(waiter, BrowserAgentActionResult(false, "The isolated session closed before export.", mapOf("outcome" to "unknown")))
-                                    } else {
-                                        promptExport(payload.file, payload.mimeType, payload.displayName, waiter) { saved ->
-                                            completeAgentDownload(waiter, if (saved && waiter.active.get())
-                                                BrowserAgentActionResult(true, "The file was exported through the isolated download route.")
-                                            else BrowserAgentActionResult(false, "The file export was cancelled or the task was stopped. The temporary copy was discarded.", mapOf("outcome" to "unknown")))
-                                        }
-                                    }
-                                }
-                            } catch (error: Exception) {
-                                runOnUiThread {
-                                    if (pendingAgentDownload === waiter) completeAgentDownload(waiter,
-                                        BrowserAgentActionResult(false, error.message ?: "The isolated download failed safely.", mapOf("outcome" to "unknown")))
-                                }
-                            }
-                        }
-                        waiter.copyTask.set(future)
-                        if (!waiter.active.get()) waiter.copyTask.getAndSet(null)?.cancel(true)
-                    } catch (_: java.util.concurrent.RejectedExecutionException) {
-                        completeAgentDownload(waiter, BrowserAgentActionResult(false, "Nova could not queue the isolated download.", mapOf("outcome" to "not_started")))
-                    }
-                }
-            }
-            startLatch.countDown()
-        }
-        if (!startLatch.await(10, TimeUnit.SECONDS)) {
-            waiter.abandon()
-            return BrowserAgentActionResult(false, "The isolated download could not be started in time.", mapOf("outcome" to "unknown"))
-        }
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(150)
-        while (!waiter.latch.await(250, TimeUnit.MILLISECONDS)) {
-            if (cancellation.isCancelled() || System.nanoTime() >= deadline) {
-                waiter.abandon()
-                runOnUiThread {
-                    if (pendingAgentDownload === waiter) {
-                        pendingAgentDownload = null
-                        web.isEnabled = true
-                    }
-                    pendingExport?.takeIf { it.waiter === waiter }?.file?.delete()
-                }
-                return BrowserAgentActionResult(false,
-                    if (cancellation.isCancelled()) "The isolated download was cancelled. Any unfinished transfer was stopped."
-                    else "The isolated download timed out. Any unfinished transfer was stopped; check the selected destination before retrying.",
-                    mapOf("outcome" to "unknown"))
-            }
-        }
-        return waiter.result.get() ?: BrowserAgentActionResult(false, "Nova received no isolated download result.", mapOf("outcome" to "unknown"))
-    }
-
-    private fun fetchAgentDownload(waiter: PendingAgentDownload): AgentDownloadPayload =
-        isolatedDownloadClient.fetch(waiter)
-
-    private fun validateAgentDownloadUrl(value: String): String? = isolatedDownloadClient.validateUrl(value)
-
-    private fun handleExternalResponse(response: WebResponse) {
-        val body = response.body ?: return
-        if (pendingAgentDownload != null) {
-            body.close()
-            return
-        }
-        val responseUrl = response.uri.orEmpty()
-        BrowserAgentDownloadUrlPolicy.rejectionReason(responseUrl)?.let { reason ->
-            body.close()
-            runOnUiThread { Toast.makeText(this, reason, Toast.LENGTH_LONG).show() }
-            return
-        }
-        val mimeType = response.headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value
-            ?.substringBefore(';')?.trim()?.takeIf { it.contains('/') } ?: "application/octet-stream"
-        val fallbackName = runCatching { URI(responseUrl).path.substringAfterLast('/').takeIf { it.isNotBlank() } }.getOrNull() ?: "download"
-        val displayName = IsolatedGeckoDownloadPolicy.sanitizeDisplayName(fallbackName)
-        val folder = File(isolatedProfileDir ?: cacheDir, "downloads").apply { mkdirs() }
-        val temp = File(folder, "${UUID.randomUUID()}-$displayName")
-        downloadExecutor.execute {
-            val copied = runCatching {
-                body.use { input -> FileOutputStream(temp).buffered().use { output ->
-                    val buffer = ByteArray(8 * 1024); var total = 0L
-                    while (true) {
-                        if (Thread.currentThread().isInterrupted) throw java.io.IOException("The download was interrupted.")
-                        val count = input.read(buffer); if (count < 0) break
-                        total += count
-                        require(total <= MAX_ISOLATED_DOWNLOAD_BYTES) { "The file exceeds the isolated download limit (250 MB)." }
-                        output.write(buffer, 0, count)
-                    }
-                } }
-            }
-            runOnUiThread {
-                if (closing || isFinishing || isDestroyed) { temp.delete(); return@runOnUiThread }
-                if (copied.isFailure) {
-                    temp.delete()
-                    Toast.makeText(this, copied.exceptionOrNull()?.message ?: "The file could not be saved temporarily.", Toast.LENGTH_LONG).show()
-                } else promptExport(temp, mimeType, displayName) { saved ->
-                    if (saved) Toast.makeText(this, "File saved from the isolated browser.", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
-
-    private fun promptExport(file: File, mimeType: String, displayName: String, waiter: PendingAgentDownload? = null, onComplete: (Boolean) -> Unit) {
-        if (pendingExport != null) {
-            file.delete()
-            onComplete(false)
-            return
-        }
-        if (waiter != null && (!waiter.active.get() || pendingAgentDownload !== waiter)) { file.delete(); onComplete(false); return }
-        pendingExport = PendingExport(file, mimeType, displayName, waiter, onComplete)
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = mimeType
-            putExtra(Intent.EXTRA_TITLE, displayName)
-        }
-        runCatching { startActivityForResult(intent, REQUEST_SAVE_ISOLATED_DOWNLOAD) }.onFailure {
-            pendingExport = null
-            file.delete()
-            onComplete(false)
-            Toast.makeText(this, "Could not open the file-save dialog.", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun completeAgentDownload(waiter: PendingAgentDownload, result: BrowserAgentActionResult) {
-        if (pendingAgentDownload === waiter) { pendingAgentDownload = null; web.isEnabled = true }
-        if (!result.succeeded) waiter.abandon()
-        waiter.result.set(result)
-        waiter.latch.countDown()
-    }
-
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQUEST_SAVE_ISOLATED_DOWNLOAD) return
-        val export = pendingExport ?: return
-        pendingExport = null
-        if (export.waiter != null && (!export.waiter.active.get() || pendingAgentDownload !== export.waiter)) {
-            export.file.delete(); return
-        }
-        val destination = if (resultCode == RESULT_OK) data?.data else null
-        if (destination == null) {
-            export.file.delete()
-            export.onComplete(false)
-            return
-        }
-        val transferFuture = downloadExecutor.submit {
-            val saved = runCatching {
-                require(export.waiter?.active?.get() != false && !Thread.currentThread().isInterrupted) { "The download was cancelled." }
-                val outputStream = contentResolver.openOutputStream(destination)
-                    ?: throw IllegalStateException("The selected destination could not be opened.")
-                export.waiter?.exportOutput?.set(outputStream)
-                if (export.waiter?.active?.get() == false || Thread.currentThread().isInterrupted) {
-                    export.waiter?.exportOutput?.compareAndSet(outputStream, null)
-                    outputStream.close()
-                    throw IllegalStateException("The download was cancelled.")
-                }
-                try {
-                    outputStream.use { output -> export.file.inputStream().buffered().use { input ->
-                        val buffer = ByteArray(8 * 1024); var total = 0L
-                        while (true) {
-                            require(export.waiter?.active?.get() != false && !Thread.currentThread().isInterrupted) { "The download was cancelled." }
-                            val count = input.read(buffer); if (count < 0) break
-                            total += count; require(total <= MAX_ISOLATED_DOWNLOAD_BYTES) { "The file exceeds the isolated download limit." }
-                            output.write(buffer, 0, count)
-                        }
-                    } }
-                } finally { export.waiter?.exportOutput?.compareAndSet(outputStream, null) }
-            }.isSuccess
-            export.file.delete()
-            if (!saved) runCatching { contentResolver.delete(destination, null, null) }
-            runOnUiThread { export.onComplete(saved && export.waiter?.active?.get() != false) }
-        }
-        export.waiter?.exportTask?.set(transferFuture)
-        if (export.waiter?.active?.get() == false) export.waiter.exportTask.getAndSet(null)?.cancel(true)
+        handleDownloadActivityResult(resultCode, data)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
