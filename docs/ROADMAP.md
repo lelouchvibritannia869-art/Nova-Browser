@@ -99,7 +99,7 @@ outstanding, not claimed.
 
 ## Guest Tor routing upgrade — eight-phase roadmap
 
-**Status:** Phases 1–4 implemented in the stacked Guest Tor PRs; phases 5–6 implemented in the current feature branch pending CI/review. Phases 7–8 remain outstanding. This work builds on Nova's existing Guest Tor implementation and adapts selected architectural ideas from [Veil](https://github.com/nishant-Tiwari24/veil) for Android and GeckoView. It is not a replacement browser or a claim of Tor Browser equivalence.
+**Status:** Phases 1–6 are implemented together in PR #215, pending full CI/review and merge. Phases 7–8 remain outstanding; physical-device leak acceptance remains separate. This work builds on Nova's existing Guest Tor implementation and adapts selected architectural ideas from [Veil](https://github.com/nishant-Tiwari24/veil) for Android and GeckoView. It is not a replacement browser or a claim of Tor Browser equivalence.
 
 **Scope and invariants**
 
