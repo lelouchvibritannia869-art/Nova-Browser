@@ -35,6 +35,7 @@ internal class GuestTorServiceController(
 
     @Volatile private var currentService: TorService? = null
     @Volatile private var verifiedExit: VerifiedGuestTorExit? = null
+    @Volatile private var controlCoordinator: GuestTorControlCoordinator? = null
     private val bindingGeneration = GuestTorBindingGeneration()
     @Volatile private var bound = false
     @Volatile private var started = false
@@ -44,6 +45,12 @@ internal class GuestTorServiceController(
 
     val service: TorService? get() = currentService
     val isBound: Boolean get() = bound
+    val controlSnapshot: GuestTorControlSnapshot? get() = controlCoordinator?.snapshot
+
+    fun requestNewCircuit(): Boolean = controlCoordinator?.requestNewCircuit() == true
+
+    fun requestNewIdentity(onApplied: () -> Unit): Boolean =
+        controlCoordinator?.requestNewIdentity(onApplied) == true
 
     /** True only after the active SOCKS port has passed the Tor exit check. */
     val isReady: Boolean
@@ -132,6 +139,25 @@ internal class GuestTorServiceController(
                                 expectedGeneration = connectionGeneration)
                             return@execute
                         }
+                        val controlConnection = connectedService.getTorControlConnection()
+                        if (controlConnection == null) {
+                            fail("Tor control socket is unavailable; Guest Tor cannot expose verified circuit status.",
+                                expectedGeneration = connectionGeneration)
+                            return@execute
+                        }
+                        val control = GuestTorControlCoordinator(controlConnection)
+                        if (!control.start()) {
+                            control.close()
+                            fail("Tor control protocol initialization failed; Guest browsing remains blocked.",
+                                expectedGeneration = connectionGeneration)
+                            return@execute
+                        }
+                        if (!bindingGeneration.isCurrent(connectionGeneration) || isClosing()) {
+                            control.close()
+                            return@execute
+                        }
+                        controlCoordinator?.close()
+                        controlCoordinator = control
                         // Generation ownership and the state transition are atomic. A retired
                         // worker can never move a replacement binding into VERIFYING.
                         if (!bindingGeneration.runIfCurrent(connectionGeneration) {
@@ -188,6 +214,8 @@ internal class GuestTorServiceController(
                 val disconnectGeneration = bindingGeneration.advance()
                 currentService = null
                 verifiedExit = null
+                controlCoordinator?.close()
+                controlCoordinator = null
                 IsolatedGeckoProcessState.torBootstrapped = false
                 val shouldNotify = runtimeState.markFailed()
                 mainHandler.post {
@@ -214,6 +242,8 @@ internal class GuestTorServiceController(
         started = false
         bindingGeneration.advance()
         verifiedExit = null
+        controlCoordinator?.close()
+        controlCoordinator = null
         IsolatedGeckoProcessState.torBootstrapped = false
         currentService = null
         connection?.let { serviceConnection ->

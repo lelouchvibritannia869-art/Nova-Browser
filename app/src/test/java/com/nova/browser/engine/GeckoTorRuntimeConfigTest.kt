@@ -15,6 +15,11 @@ class GeckoTorRuntimeConfigTest {
         assertFalse(y.contains(".int:")); assertFalse(y.contains(".string:")); assertFalse(y.contains(".boolean:"))
         assertTrue(y.contains("network.trr.mode: 5"))
         assertTrue(y.contains("media.peerconnection.enabled: false"))
+        assertTrue(y.contains("network.dns.disableIPv6: true"))
+        assertTrue(y.contains("network.predictor.enabled: false"))
+        assertTrue(y.contains("network.http.altsvc.enabled: false"))
+        assertTrue(y.contains("network.http.referer.XOriginPolicy: 2"))
+        assertTrue(y.contains("network.http.referer.XOriginTrimmingPolicy: 2"))
     }
     @Test(expected = IllegalArgumentException::class) fun invalidPortRejected() {
         GeckoTorRuntimeConfig.yaml(0)
@@ -31,6 +36,8 @@ class GeckoTorRuntimeConfigTest {
         assertTrue(yaml.contains("network.proxy.no_proxies_on: \"\""))
         assertTrue(yaml.contains("network.proxy.allow_hijacking_localhost: true"))
         assertTrue(yaml.contains("media.peerconnection.enabled: false"))
+        assertFalse(yaml.contains("network.dns.disableIPv6"))
+        assertFalse(yaml.contains("network.http.referer.XOriginPolicy"))
         assertFalse(yaml.contains(".int:")); assertFalse(yaml.contains(".string:")); assertFalse(yaml.contains(".boolean:"))
         assertTrue(yaml.contains("network.trr.mode: 5"))
         assertTrue(yaml.contains("media.peerconnection.enabled: false"))

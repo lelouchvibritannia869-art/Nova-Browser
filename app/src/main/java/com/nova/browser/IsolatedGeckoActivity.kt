@@ -156,7 +156,45 @@ class IsolatedGeckoActivity : ComponentActivity() {
         address = layout.address
         status = layout.status
         web = layout.web
+        if (guest) status.setOnClickListener { showGuestTorControls() }
         setContentView(layout.root)
+    }
+
+
+    private fun showGuestTorControls() {
+        if (!guest || closing) return
+        val snapshot = torController?.controlSnapshot
+        val message = if (snapshot == null) {
+            "Tor control status is not available. Guest browsing remains fail-closed."
+        } else {
+            "Bootstrap: ${snapshot.bootstrapSummary}\n" +
+                "Circuits: ${snapshot.builtCircuits}/${snapshot.circuitCount} built\n" +
+                "Active streams: ${snapshot.activeStreams}\n" +
+                "Connected relays: ${snapshot.connectedRelays}\n\n" +
+                "Tor may rate-limit fresh-circuit requests. Existing connections are not guaranteed to move immediately."
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Guest Tor status")
+            .setMessage(message)
+            .setPositiveButton("New Circuit") { _, _ ->
+                if (torController?.requestNewCircuit() == true) {
+                    Toast.makeText(this, "Requested fresh Tor circuits.", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "Tor control is unavailable.", Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNeutralButton("New Identity") { _, _ ->
+                val accepted = torController?.requestNewIdentity {
+                    guestTorRelay?.rotateIdentity()
+                } == true
+                Toast.makeText(
+                    this,
+                    if (accepted) "Requested a new Tor identity; active site streams are being closed." else "Tor control is unavailable.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun showFindInPage() {
