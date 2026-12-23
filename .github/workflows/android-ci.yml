@@ -43,9 +43,9 @@ jobs:
         with:
           gradle-version: "9.7.1"
       - name: Run Kotlin style and static analysis
-        run: ./gradlew --no-daemon :app:ktlintCheck :app:detekt
+        run: ./gradlew --no-daemon :app:ktlintCheck :app:detekt :core:browser-policy:ktlintCheck :core:browser-policy:detekt
       - name: Run Android unit tests
-        run: ./gradlew --no-daemon :app:testDebugUnitTest
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :core:browser-policy:testDebugUnitTest
       - name: Build ABI-split debug APKs
         run: ./gradlew --no-daemon :app:assembleDebug
       - name: Build optimized release APKs

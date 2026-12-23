@@ -7,6 +7,7 @@ This is the working guide to Nova's source boundaries and the safe path toward s
 | Area | Responsibility | Rules |
 | --- | --- | --- |
 | `app/` | Android application, manifest, resources, JNI and Android tests | Android lifecycle and framework integration live here. |
+| `core/browser-policy/` | Platform-free navigation, Find in Page and isolated-download policies | Keep this module free of Android framework dependencies; policies expose small deterministic APIs. |
 | `app/src/main/java/com/nova/browser/ai/` | AI providers, conversations, browser-agent planning and execution | Keep provider/network code separate from Activity and view code. |
 | `app/src/main/java/com/nova/browser/data/` | Repositories, persistence, sync codecs and data policies | Keep storage and serialization out of Activities and engine adapters. |
 | `app/src/main/java/com/nova/browser/engine/` | Engine contract, Cefrium/Gecko adapters, routing, lifecycle and policies | Feature code depends on `BrowserEngine`, not a concrete engine unless an adapter boundary requires it. |
@@ -17,6 +18,23 @@ This is the working guide to Nova's source boundaries and the safe path toward s
 | `platforms/desktop/`, `platforms/ios/` | Desktop and iOS shells | Platform code respects shared engine-neutral contracts. |
 | `supabase/` | Database migrations and backend setup | Never commit credentials or environment secrets. |
 | `docs/`, `tools/`, `.github/` | Architecture, operational docs, repository tooling and CI | Keep instructions reproducible and aligned with actual workflows. |
+
+### Isolated Gecko UI ownership
+
+- `IsolatedGeckoActivity` owns the isolated runtime/session lifecycle, Tor fail-closed transitions, and navigation authorization.
+- `IsolatedGeckoFindInPageUi` owns the Find in Page dialog, query debounce, and stale-result rejection. It receives the active session and generation/session predicates from the Activity; it must not own or retain Gecko runtime/session lifecycle.
+- `IsolatedGeckoToolbarUi` builds the Private/Guest toolbar and GeckoView host. It receives navigation, Find, and AI callbacks and returns its view references; it does not decide routes or own the session.
+- Keep future isolated-mode UI extractions callback-driven. Android service binding, Tor verification, and Gecko resource cleanup must remain in their lifecycle owners.
+
+## Gradle module boundary
+
+The first extracted Gradle module is `:core:browser-policy`. It contains only deterministic, platform-free policies that were previously compiled as part of the app:
+
+- `BrowserNavigationInputPolicy`
+- `FindInPageQueryPolicy`
+- `IsolatedGeckoDownloadPolicy`
+
+Their unit tests move with the policies. The module uses the same Android Gradle Plugin toolchain as the app, but its production Kotlin sources must not import Android framework classes or depend on engine/UI implementations. New modules should be added only when a similarly stable boundary exists; do not split the whole app mechanically.
 
 ## Target Android package layout
 
@@ -110,7 +128,7 @@ For each extraction:
 
 1. Move or add unit tests beside the corresponding package under `app/src/test`.
 2. Keep Android framework/lifecycle tests under `app/src/androidTest`.
-3. Run the narrow test first, then `gradle :app:testDebugUnitTest`.
+3. Run the narrow test first, then `gradle :app:testDebugUnitTest :core:browser-policy:testDebugUnitTest`.
 4. Run `gradle :app:assembleDebug` and relevant instrumentation for lifecycle, engine, storage or network changes.
 5. Run `python tools/validate_repo.py` and inspect `git diff --check`.
 6. Keep a refactor behavior-preserving. Feature changes belong in a separate, clearly described change.
@@ -133,3 +151,11 @@ These are review signals, not hard compiler limits:
 - Keep mechanical moves separate from behavior changes where practical.
 - Explain the before/after responsibility boundary in the PR description.
 - Do not merge until Android compilation, relevant tests and required repository checks pass.
+
+
+## AI Assistant and engine ownership
+
+- The AI conversation UI, task controls, task state, provider selection, and conversation rendering are separate components. The activity host remains responsible for lifecycle and browser integration.
+- Cefrium page-resource accounting and load-start generation tracking are isolated from the engine adapter and covered by focused unit tests.
+- GeckoView's isolated toolbar and find-in-page UI are extracted from the isolated activity. Tor startup, profile ownership, and fail-closed routing remain in the isolated runtime path.
+- See SECURITY_AUDIT.md for the source-level Vault, Autofill, Guest Tor, and browser-policy review.
