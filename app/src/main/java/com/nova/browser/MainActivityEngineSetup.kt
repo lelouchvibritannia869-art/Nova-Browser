@@ -40,7 +40,7 @@ internal fun MainActivity.createEngine(tab: BrowserTab, load: Boolean): BrowserE
             }
         } }
         engine.onExternalDownloadCompleted = { url, title, path -> saveCefriumDownload(url, title, path) }
-        engine.onPageDataUsageChanged = { bytes, blocked -> runOnUiThread {
+        engine.onPageDataUsageChanged = { usage -> runOnUiThread {
             if (tab.id == tabManager.activeTabId && engines[tab.id] === engine) {
                 val mode = when {
                     engine.isOfflineMode() -> "Offline copy"
@@ -48,7 +48,12 @@ internal fun MainActivity.createEngine(tab: BrowserTab, load: Boolean): BrowserE
                     route == BrowserNetworkRoute.TOR -> "Tor"
                     else -> "Cefrium"
                 }
-                status.text = "Nova · $mode · ${formatBytes(bytes)} received · $blocked requests blocked"
+                val usageSummary = if (usage.isAvailable) {
+                    "${formatBytes(usage.bytesReceived)} received · ${usage.blockedRequests} requests blocked"
+                } else {
+                    "Page data unavailable"
+                }
+                status.text = "Nova · $mode · $usageSummary"
             }
         } }
         engine.onOfflineCaptureFinished = { record, error -> runOnUiThread {

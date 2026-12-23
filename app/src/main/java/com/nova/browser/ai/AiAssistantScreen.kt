@@ -24,6 +24,9 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import com.nova.browser.MainActivity
+import com.nova.browser.updateTabCount
+import com.nova.browser.persistTabs
+import com.nova.browser.closeTab
 import com.nova.browser.navigate
 import com.nova.browser.selectTab
 import com.nova.browser.showAiKeyManager
