@@ -96,3 +96,38 @@ outstanding, not claimed.
 - Added an explicit-on-demand Google News RSS reader for India, World, Sports and Cricket. Feed requests are not scheduled or backgrounded; Guest/Tor and 1VPN routes are blocked because RSS uses a direct app connection.
 - Expanded Share page into Nova Flow: a user-triggered Android Sharesheet action for sending a page title, web link and optional note to another app/device. Nova does not retain a Flow history or claim automatic cross-device Nova sync. Guest mode warns that the link leaves the Tor route.
 - Unit tests cover feed URL policy and safe Flow share payload construction. Physical device acceptance and live provider/RSS network tests remain part of release validation.
+
+## Guest Tor routing upgrade — eight-phase roadmap
+
+**Status:** Planned; implementation has not started. This work builds on Nova's existing Guest Tor implementation and adapts selected architectural ideas from [Veil](https://github.com/nishant-Tiwari24/veil) for Android and GeckoView. It is not a replacement browser or a claim of Tor Browser equivalence.
+
+**Scope and invariants**
+
+- Applies to **Guest Tor mode only**, using GeckoView and its isolated Guest profile.
+- Preserve the existing normal-tab Cefrium preference and GeckoView-only Private/Guest architecture.
+- Keep Tor browser-scoped; do not introduce Android-wide `VpnService`.
+- Do not share cookies, storage, identities, or profile data with Normal or Private modes.
+- Never silently fall back to a direct connection when Tor routing is unavailable.
+- Reuse existing working Nova components where they meet the requirements; avoid duplicate managers or relays.
+- Verify GeckoView and Android capabilities before selecting a custom SOCKS relay or other platform-specific mechanism.
+
+### Eight implementation phases
+
+1. **Audit the existing Tor stack** — inspect daemon/runtime management, GeckoView proxy configuration, SOCKS routing, DNS, Guest profile isolation, control-port support, identity/circuit controls, lifecycle handling, and existing tests. Record verified capabilities, gaps, and components to retain.
+2. **Strengthen Tor runtime management** — establish a dedicated lifecycle boundary for startup, bootstrap state, shutdown, crash detection, safe recovery, ownership, and temporary-data cleanup. A listening SOCKS port alone must not mean Tor is ready.
+3. **Add per-site circuit isolation** — evaluate Tor SOCKS authentication and GeckoView proxy support; use distinct isolation credentials for unrelated first-party sites while keeping a site's related subresources in the same isolation context. Rotate identities safely and test concurrency. Implement a relay only if the platform's supported proxy path cannot meet the requirement.
+4. **Harden fail-closed routing** — block navigation and network activity while Tor is starting, unavailable, crashed, or recovering; prevent direct proxy fallback and ensure routing is re-verified before browsing resumes.
+5. **Strengthen network leak protection** — validate remote DNS behavior, WebRTC, QUIC/UDP, IPv4/IPv6, proxy bypass, referrers, prefetch/speculative connections, background requests, and onion-service routing. Apply controls to the complete Guest Tor context.
+6. **Improve Tor control and identity operations** — integrate the Tor Control Protocol where supported for bootstrap and circuit/stream health, status events, New Circuit, New Identity, and safe connection teardown/re-establishment. Make UI status reflect verified state.
+7. **Build automated security regression tests** — cover exit-IP routing, DNS, proxy failure, daemon loss/recovery, per-site isolation, identity rotation, IPv6/WebRTC/UDP bypass, onion connectivity, and Guest profile separation. Keep physical-device acceptance explicitly separate from CI results.
+8. **Integrate, review, and release** — run builds and existing/new tests, inspect security-sensitive changes, obtain available CodeRabbit/Qodo/Greptile reviews, fix findings, and merge only verified focused changes. Keep PR count small and avoid overlapping changes.
+
+### Acceptance and reporting
+
+- Each phase must report what was changed, what was tested, and what remains unverified.
+- A passing unit or CI test is not proof of end-to-end anonymity or complete leak prevention.
+- Device-level DNS, IPv6, WebRTC, background-traffic, abnormal-termination, and storage-isolation checks remain pending until exercised on supported physical Android devices.
+- Do not claim Tor Browser equivalence or an anonymity audit without independent evidence.
+
+**Reference:** [Veil repository](https://github.com/nishant-Tiwari24/veil). Its Electron/Chromium-specific code is architectural reference material only and must not be copied unchanged into Nova's Android/GeckoView stack.
+
