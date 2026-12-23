@@ -195,7 +195,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
                             val message = if (result.isSuccess) {
                                 "New identity applied locally; old site streams were closed. Tor circuit changes may be delayed or rate-limited."
                             } else {
-                                "New Identity failed. The previous local identity remains active."
+                                "New Identity did not complete. Check Tor status before continuing."
                             }
                             Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                         }

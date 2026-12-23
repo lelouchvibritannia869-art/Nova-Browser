@@ -160,6 +160,18 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
+    fun relayAcceptsSuccessfulTorReplyWithZeroBoundAddressAndPort() {
+        FakeTorSocksServer(zeroBoundReply = true).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val localPort = relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                socksConnect(localPort, "zero-bound.example")
+                awaitRecords(tor, 1)
+            }
+        }
+    }
+
+    @Test
     fun concurrentConnectionsKeepTheSameActiveSiteIdentity() {
         FakeTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
@@ -228,8 +240,13 @@ class GuestTorIsolationRelayTest {
         Socket().use { socket ->
             socket.connect(InetSocketAddress("127.0.0.1", port), 1_000)
             socket.soTimeout = 1_000
-            socket.getOutputStream().write(byteArrayOf(0x05, 0x01, 0x00))
-            assertEquals(-1, socket.getInputStream().read())
+            val closedByPeer = try {
+                socket.getOutputStream().write(byteArrayOf(0x05, 0x01, 0x00))
+                socket.getInputStream().read() == -1
+            } catch (_: java.net.SocketException) {
+                true
+            }
+            assertTrue("Relay must close the rejected connection", closedByPeer)
         }
     }
 
@@ -333,7 +350,10 @@ class GuestTorIsolationRelayTest {
         server.failure.get()?.let { throw AssertionError("Fake Tor SOCKS server failed", it) }
     }
 
-    private class FakeTorSocksServer(private val holdOpen: Boolean = false) : Closeable {
+    private class FakeTorSocksServer(
+        private val holdOpen: Boolean = false,
+        private val zeroBoundReply: Boolean = false,
+    ) : Closeable {
         data class Record(val username: String, val password: String, val destinationHost: String)
 
         private val server = ServerSocket(0)
@@ -389,7 +409,10 @@ class GuestTorIsolationRelayTest {
                     }
                     readExact(input, 2)
                     records.add(Record(username, password, host))
-                    output.write(byteArrayOf(0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0x01, 0xbb.toByte()))
+                    output.write(
+                        if (zeroBoundReply) byteArrayOf(0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0)
+                        else byteArrayOf(0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0x01, 0xbb.toByte())
+                    )
                     output.flush()
                     if (holdOpen) {
                         val buffer = ByteArray(256)

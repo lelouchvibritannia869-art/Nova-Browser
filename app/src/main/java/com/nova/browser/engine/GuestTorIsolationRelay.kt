@@ -536,6 +536,7 @@ internal class GuestTorIsolationRelay(
         const val NO_ACCEPTABLE_METHOD = 0xff
         const val CONNECT_COMMAND = 1
         const val COMMAND_NOT_SUPPORTED = 7
+        const val GENERAL_FAILURE = 1
         const val SUCCEEDED_REPLY = 0
         const val IPV4_ADDRESS = 1
         const val DOMAIN_ADDRESS = 3

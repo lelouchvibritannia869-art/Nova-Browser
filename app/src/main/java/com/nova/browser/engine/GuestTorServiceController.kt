@@ -159,8 +159,19 @@ internal class GuestTorServiceController(
                             control.close()
                             return@execute
                         }
-                        controlCoordinator?.close()
-                        controlCoordinator = control
+                        val published = synchronized(this@GuestTorServiceController) {
+                            if (!started || isClosing() || !bindingGeneration.isCurrent(connectionGeneration)) {
+                                false
+                            } else {
+                                controlCoordinator?.close()
+                                controlCoordinator = control
+                                true
+                            }
+                        }
+                        if (!published) {
+                            control.close()
+                            return@execute
+                        }
                         // Generation ownership and the state transition are atomic. A retired
                         // worker can never move a replacement binding into VERIFYING.
                         if (!bindingGeneration.runIfCurrent(connectionGeneration) {
