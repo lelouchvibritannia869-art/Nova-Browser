@@ -1,0 +1,25 @@
+name: Full Security Scan
+on:
+  push:
+    branches: [main]
+    # Runs once when this file is first merged, and again only if it changes.
+    paths: [".github/workflows/security-scan.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  semgrep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Scan the whole repository
+        # --quiet keeps findings out of the public log; they go to Code scanning.
+        run: pipx run semgrep==1.190.0 scan --config p/default --sarif --output semgrep.sarif --quiet
+      - uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep-full
