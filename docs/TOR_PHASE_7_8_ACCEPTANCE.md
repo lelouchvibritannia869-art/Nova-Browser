@@ -31,4 +31,8 @@ Phase 7 test coverage is present. The long-lived-tunnel regression now checks th
 
 Phase 8 remains **blocked**. The local Guest SOCKS relay currently accepts unauthenticated loopback clients; Android loopback binding is not a per-UID access-control boundary. A second app may be able to reuse the active Guest site's Tor credentials outside Gecko's navigation/firewall path. This requires an architecture-level mitigation and regression coverage before merge. Fresh CodeRabbit/Qodo/Greptile reviews and all required CI checks must also complete. Do not merge PR #215 while this blocker remains, and do not describe phases 7–8 as verified or released.
 
+## Authentication compatibility update
+
+The local SOCKS relay still accepts no-auth clients. The upstream Tor RFC 1929 authentication does not protect the local listener. Nova's pinned GeckoView 149.0.20260330092855 cannot be assumed to support SOCKS5 username/password: Mozilla Bug 122752 remains assigned and its patch is awaiting review. An authenticated HTTP CONNECT front-end using GeckoView's proxy-auth prompt is the next candidate to prototype, but it has not been proven end-to-end. Consequently phase 8 remains blocked and PR #215 must not merge. See `docs/TOR_RELAY_AUTHENTICATION_DECISION.md`.
+
 Physical-device acceptance remains separately pending as listed above.

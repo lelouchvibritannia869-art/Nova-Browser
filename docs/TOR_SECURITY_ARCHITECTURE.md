@@ -56,6 +56,10 @@ The Guest Gecko SOCKS relay currently binds to loopback and negotiates SOCKS5 no
 
 A supported, verified client-authentication or OS-enforced same-UID transport boundary is required before this relay can be enabled for release. Do not treat the current per-site isolation implementation as security-accepted, and do not merge the Guest Tor PR until this issue has an architecture-level fix plus a regression test. Do not claim that SOCKS username/password support exists in GeckoView unless verified against the pinned GeckoView build and tested end-to-end.
 
+## Current client-authentication decision
+
+The relay's upstream Tor SOCKS5 RFC 1929 authentication is separate from local GeckoView-to-relay authentication. The local endpoint still negotiates SOCKS5 no-authentication and is not release-safe. Nova pins GeckoView 149.0.20260330092855; Mozilla Bug 122752 remains assigned with a patch awaiting review, so SOCKS5 username/password support must not be assumed. An authenticated HTTP CONNECT front-end using GeckoView's proxy-auth prompt is a candidate for prototyping, not a completed mitigation. See `docs/TOR_RELAY_AUTHENTICATION_DECISION.md`. Keep PR #215 blocked until the exact artifact authenticates end-to-end and cross-app regression tests pass.
+
 ## Limitations and remaining work
 
 - Protection applies to Guest GeckoView traffic only. App-level services, OS traffic, and engine updates are out of scope.
