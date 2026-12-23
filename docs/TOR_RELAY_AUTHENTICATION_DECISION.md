@@ -28,10 +28,14 @@ Mozilla's GeckoView API has a dedicated `AuthOptions.Flags.PROXY` flag (present 
 - Ordinary HTTP absolute-form requests are rewritten to origin-form, with proxy-auth headers removed.
 - Tor-side HMAC site isolation, identity rotation, site-switch teardown, remote DNS forwarding, IPv4/IPv6, 24-tunnel capacity and overflow rejection remain covered.
 
+## GeckoView integration test added
+
+`app/src/androidTest/java/com/nova/browser/engine/GuestTorGeckoProxyAuthInstrumentedTest.kt` starts the pinned GeckoView runtime with the HTTP proxy config, sends a real 407 Basic challenge from a loopback fake proxy, requires `AuthOptions.Flags.PROXY`, and verifies that Gecko retries with the exact session credential token. This test is committed but has not yet been observed passing in CI.
+
 ## Remaining Phase 1 verification
 
 1. Pass Android CI (Kotlin/static analysis, JVM tests, ABI debug/release builds and emulator instrumentation).
-2. Confirm the exact GeckoView 149 artifact emits a proxy-auth challenge with the PROXY flag and that the delegate supplies credentials automatically.
+2. Confirm the instrumentation test passes against the exact pinned GeckoView 149 artifact.
 3. Confirm Guest HTTP and HTTPS navigation work through the proxy without direct fallback.
 
 ## Phase 2 release gate

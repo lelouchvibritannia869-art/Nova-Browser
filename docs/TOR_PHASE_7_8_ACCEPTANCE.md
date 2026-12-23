@@ -15,7 +15,7 @@ The JVM test suite now includes a focused `GuestTorSecurityRegressionTest` in ad
 | Onion-service routing | `GuestTorSiteKeyTest`, `GuestTorSecurityRegressionTest` | Confirms `.onion` is preserved as a SOCKS hostname and forwarded to a fake Tor SOCKS endpoint; real onion reachability remains device/network acceptance. |
 | Guest profile separation | `TorFailClosedTest`, `BrowserNetworkRoutingPolicyTest`, `GuestTorSecurityRegressionTest` | Verifies Guest-only Tor route selection; persistent-storage isolation still requires device validation. |
 
-The tests deliberately use loopback fake SOCKS endpoints and pure JVM state/policy checks. They do **not** establish a real Tor exit IP, validate the live DNS resolver, capture Android background traffic, or prove anonymity.
+The JVM tests use loopback fake Tor SOCKS endpoints and pure state/policy checks. The new Android instrumentation test `GuestTorGeckoProxyAuthInstrumentedTest` uses the actual pinned GeckoView runtime against a loopback HTTP proxy challenge. They do **not** establish a real Tor exit IP, validate the live DNS resolver, capture Android background traffic, or prove anonymity.
 
 ## Phase 8 — integration, review and release gate
 
@@ -27,6 +27,6 @@ The tests deliberately use loopback fake SOCKS endpoints and pure JVM state/poli
 
 ## Current result
 
-Phase 1's authenticated HTTP proxy implementation and JVM regression coverage are now committed. The long-lived-tunnel test checks the 24-tunnel admission limit and overflow rejection. The new tests cover missing/wrong local credentials, per-session credential uniqueness, HTTP CONNECT, ordinary HTTP request rewriting, Tor-side HMAC isolation, IPv4/IPv6 forwarding and shutdown. Android CI for the latest commit is still running; no pass is claimed yet.
+Phase 1's authenticated HTTP proxy implementation, JVM regression coverage and a GeckoView proxy-auth instrumentation test are now committed. The long-lived-tunnel test checks the 24-tunnel admission limit and overflow rejection. The new tests cover missing/wrong local credentials, per-session credential uniqueness, HTTP CONNECT, ordinary HTTP request rewriting, Tor-side HMAC isolation, IPv4/IPv6 forwarding and shutdown. Android CI for the latest commit is still running; no pass is claimed yet.
 
 Phase 8 remains **blocked pending validation**. The source no longer exposes an unauthenticated SOCKS listener in the Guest GeckoView path. However, JVM tests cannot prove that the exact pinned GeckoView 149 artifact triggers the proxy-auth prompt and automatically supplies credentials, nor can they establish cross-app resistance on a physical Android device. Fresh CodeRabbit/Qodo/Greptile reviews and all required CI checks must also complete. Do not merge PR #215 until these checks pass.
