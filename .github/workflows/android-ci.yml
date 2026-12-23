@@ -108,7 +108,11 @@ jobs:
           emulator-boot-timeout: 900
           disable-animations: true
           disable-spellchecker: true
-          script: ./gradlew --no-daemon :app:connectedDebugAndroidTest --stacktrace --info
+          # GeckoRuntime is process-singleton. Run the proxy-auth integration test in its own
+          # instrumentation invocation, then run the rest of the suite in a fresh process.
+          script: |
+            ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nova.browser.engine.GuestTorGeckoProxyAuthInstrumentedTest --stacktrace --info
+            ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notClass=com.nova.browser.engine.GuestTorGeckoProxyAuthInstrumentedTest --stacktrace --info
       - name: Upload Android instrumentation test reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
