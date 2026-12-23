@@ -20,9 +20,9 @@ jobs:
       GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
     steps:
       - name: Check out latest Nova source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: rebuild/android-foundation
+          ref: main
           fetch-depth: 1
 
       - name: Prepare exact GitHub source ZIP link
@@ -68,7 +68,7 @@ jobs:
               os.environ["ZIP_URL"],
               "",
               "Repository: lelouchvibritannia869-art/Nova-Browser",
-              "Source branch: rebuild/android-foundation",
+              "Source branch: main",
               f"Commit: {os.environ['COMMIT_SHA']}",
               f"Created (UTC): {os.environ['CREATED_UTC']}",
               "",
