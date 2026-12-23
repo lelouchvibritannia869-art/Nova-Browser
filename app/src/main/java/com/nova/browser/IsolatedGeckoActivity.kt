@@ -246,6 +246,19 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     session: GeckoSession,
                     request: GeckoSession.NavigationDelegate.LoadRequest
                 ): GeckoResult<AllowOrDeny>? {
+                    // A navigation callback must independently verify the live Tor route.
+                    // UI suspension alone is not a network security boundary.
+                    if (GuestTorRequestGate.shouldBlock(
+                            guest = guest,
+                            torReady = torReady,
+                            torBound = torBound,
+                            socksPort = torService?.socksPort ?: 0,
+                            torLost = guestTorIsolationState.torLost
+                        )
+                    ) {
+                        runOnUiThread { status.text = "Guest · Tor unavailable" }
+                        return GeckoResult.fromValue(AllowOrDeny.DENY)
+                    }
                     val blocked = if (!BrowserFirewallRuntimeState.isEnabled(this@IsolatedGeckoActivity)) {
                         false
                     } else {
@@ -315,7 +328,14 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private fun navigate(input: String) {
         val raw = input.trim()
         if (raw.isEmpty()) return
-        if (guestTorSuspended) {
+        if (GuestTorRequestGate.shouldBlock(
+                guest = guest,
+                torReady = torReady,
+                torBound = torBound,
+                socksPort = torService?.socksPort ?: 0,
+                torLost = guestTorIsolationState.torLost
+            )
+        ) {
             runOnUiThread {
                 Toast.makeText(this, "Guest Tor is unavailable. Direct fallback is disabled.", Toast.LENGTH_LONG).show()
             }
