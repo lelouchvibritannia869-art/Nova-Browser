@@ -268,6 +268,20 @@ class IsolatedGeckoActivity : ComponentActivity() {
                 .contextId(if (guest) "nova-guest-ephemeral" else "nova-private-ephemeral").build()
             val next = GeckoSession(sessionSettings)
             createdSession = next
+            if (guest) {
+                next.promptDelegate = object : GeckoSession.PromptDelegate {
+                    override fun onAuthPrompt(
+                        session: GeckoSession,
+                        prompt: GeckoSession.PromptDelegate.AuthPrompt,
+                    ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                        val proxyFlag = GeckoSession.PromptDelegate.AuthPrompt.AuthOptions.Flags.PROXY
+                        if ((prompt.authOptions.flags and proxyFlag) == 0) return null
+                        val credentials = guestTorRelay?.clientCredentialsOrNull()
+                            ?: return GeckoResult.fromValue(prompt.dismiss())
+                        return GeckoResult.fromValue(prompt.confirm(credentials.username, credentials.password))
+                    }
+                }
+            }
             next.progressDelegate = object : GeckoSession.ProgressDelegate {
                 override fun onPageStart(session: GeckoSession, url: String) {
                     pageLoading = true
