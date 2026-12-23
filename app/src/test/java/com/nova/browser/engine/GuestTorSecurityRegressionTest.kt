@@ -176,8 +176,8 @@ class GuestTorSecurityRegressionTest {
             readExact(input, 3)
             output.write(byteArrayOf(0x05, 0x02))
             output.flush()
-            readExact(input, 2)
-            val usernameLength = input.read()
+            val authHeader = readExact(input, 2)
+            val usernameLength = authHeader[1].toInt() and 0xff
             readExact(input, usernameLength)
             val passwordLength = input.read()
             readExact(input, passwordLength)
