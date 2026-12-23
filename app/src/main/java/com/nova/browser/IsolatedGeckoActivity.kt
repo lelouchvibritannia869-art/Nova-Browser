@@ -143,162 +143,32 @@ class IsolatedGeckoActivity : ComponentActivity() {
     }
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK) }
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        fun button(text: String, click: () -> Unit) = Button(this).apply {
-            this.text = text; isAllCaps = false; setOnClickListener { click() }
-        }
-        bar.addView(button("‹") { session?.goBack() })
-        bar.addView(button("↻") { session?.reload() })
-        bar.addView(button("Find") { showFindInPage() })
-        address = EditText(this).apply {
-            hint = "Search or enter address"; setSingleLine(true)
-            setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-            setOnEditorActionListener { _, action, _ ->
-                if (action == EditorInfo.IME_ACTION_GO) { navigate(text.toString()); true } else false
-            }
-        }
-        bar.addView(address, LinearLayout.LayoutParams(0, 48, 1f))
-        bar.addView(button("Go") { navigate(address.text.toString()) })
-        bar.addView(button("AI") { openAgentPrompt() })
-        status = TextView(this).apply { setTextColor(Color.LTGRAY); textSize = 12f; text = if (guest) "Guest · Starting Tor" else "Private · Direct" }
-        web = GeckoView(this)
-        root.addView(bar); root.addView(status); root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
+        val layout = IsolatedGeckoToolbarUi(
+            host = this,
+            guest = guest,
+            onBack = { session?.goBack() },
+            onReload = { session?.reload() },
+            onFind = ::showFindInPage,
+            onNavigate = ::navigate,
+            onOpenAgent = ::openAgentPrompt
+        ).build()
+        address = layout.address
+        status = layout.status
+        web = layout.web
+        setContentView(layout.root)
     }
 
     private fun showFindInPage() {
         val activeSession = session ?: return
-        val query = EditText(this).apply {
-            hint = "Find on this page"
-            isSingleLine = true
-            inputType = InputType.TYPE_CLASS_TEXT
-            imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-        }
-        val count = TextView(this).apply {
-            text = "Enter text to search"
-            contentDescription = text
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(query)
-            addView(count)
-        }
-        var generation = 0
-        var pendingSearch: Runnable? = null
-        var lastSubmittedQuery = ""
-        var searchNeedsRestart = false
-        var dialog: AlertDialog? = null
-        fun updateCount(value: String) {
-            count.text = value
-            count.contentDescription = value
-        }
-        fun search(forward: Boolean, isNewSearch: Boolean) {
-            val text = query.text.toString().trim()
-            if (text.isEmpty()) {
-                generation++
-                lastSubmittedQuery = ""
-                updateCount("Enter text to search")
-                activeSession.finder.clear()
-                return
+        IsolatedGeckoFindInPageUi(
+            host = this,
+            currentPageGeneration = { loadedPageGeneration },
+            isCurrentSession = { session === it },
+            registerPageInvalidation = { findDialogPageInvalidation = it },
+            clearPageInvalidation = { invalidation ->
+                if (findDialogPageInvalidation === invalidation) findDialogPageInvalidation = null
             }
-            val beginNewSearch = FindInPageQueryPolicy.shouldStartNewSearch(
-                query = text,
-                lastSubmittedQuery = lastSubmittedQuery,
-                isNewSearch = isNewSearch,
-                needsRestart = searchNeedsRestart
-            )
-            lastSubmittedQuery = text
-            val request = ++generation
-            val pageGeneration = loadedPageGeneration
-            searchNeedsRestart = false
-            val flags = if (forward) GeckoSession.FINDER_FIND_FORWARD else GeckoSession.FINDER_FIND_BACKWARDS
-            activeSession.finder.displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL
-            runCatching {
-                activeSession.finder.find(if (beginNewSearch) text else null, flags).accept(
-                    { result ->
-                        runOnUiThread {
-                            if (request != generation || pageGeneration != loadedPageGeneration || dialog?.isShowing != true ||
-                                session !== activeSession || query.text.toString().trim() != text) return@runOnUiThread
-                            updateCount(when {
-                                result == null -> "Search unavailable"
-                                result.total < 0 -> if (result.current == 0) "No matches" else "Match ${result.current} · total unavailable"
-                                result.total == 0 -> "No matches"
-                                else -> "${result.current.coerceAtLeast(1)} of ${result.total}"
-                            })
-                        }
-                    },
-                    {
-                        runOnUiThread {
-                            if (request == generation && pageGeneration == loadedPageGeneration && dialog?.isShowing == true) updateCount("Search unavailable")
-                        }
-                    }
-                )
-            }.onFailure { updateCount("Search unavailable") }
-        }
-        val pageInvalidation: () -> Unit = {
-            generation++
-            pendingSearch?.let(query::removeCallbacks)
-            lastSubmittedQuery = ""
-            searchNeedsRestart = query.text.isNotBlank()
-            activeSession.finder.clear()
-            updateCount("Page changed · search again")
-        }
-        findDialogPageInvalidation = pageInvalidation
-        val created = AlertDialog.Builder(this)
-            .setTitle("Find in page")
-            .setView(content)
-            .setNegativeButton("Previous", null)
-            .setNeutralButton("Next", null)
-            .setPositiveButton("Done", null)
-            .create()
-        dialog = created
-        val watcher = object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: android.text.Editable?) {
-                pendingSearch?.let(query::removeCallbacks)
-                val text = s?.toString().orEmpty()
-                searchNeedsRestart = text.trim() != lastSubmittedQuery
-                if (text.isBlank()) {
-                    search(true, true)
-                    return
-                }
-                val task = Runnable { search(true, true) }
-                pendingSearch = task
-                query.postDelayed(task, 220)
-            }
-        }
-        created.setOnShowListener {
-            created.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
-                pendingSearch?.let(query::removeCallbacks)
-                search(false, query.text.toString().trim() != lastSubmittedQuery)
-            }
-            created.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                pendingSearch?.let(query::removeCallbacks)
-                search(true, query.text.toString().trim() != lastSubmittedQuery)
-            }
-            query.setOnEditorActionListener { _, actionId, _ ->
-                if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_GO) {
-                    pendingSearch?.let(query::removeCallbacks)
-                    search(true, true)
-                    true
-                } else false
-            }
-            query.addTextChangedListener(watcher)
-            query.requestFocus()
-        }
-        created.setOnDismissListener {
-            generation++
-            pendingSearch?.let(query::removeCallbacks)
-            query.removeTextChangedListener(watcher)
-            activeSession.finder.clear()
-            if (findDialogPageInvalidation === pageInvalidation) findDialogPageInvalidation = null
-        }
-        created.show()
+        ).show(activeSession)
     }
 
     private fun startTor() {
