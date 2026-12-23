@@ -8,12 +8,15 @@ import java.net.InetAddress
 import java.net.IDN
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.URI
 import java.net.Socket
 import java.net.SocketException
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
+import java.security.MessageDigest
 import java.util.Locale
+import java.util.Base64
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.RejectedExecutionException
@@ -43,6 +46,8 @@ internal class GuestTorIsolationRelay(
 ) : Closeable {
     private data class SiteContext(val site: String, val nonce: String, val generation: Long)
     private data class SocksMessage(val commandOrReply: Int, val raw: ByteArray)
+    private data class HttpRequest(val method: String, val target: String, val version: String, val headers: List<Pair<String, String>>)
+    private data class HttpTarget(val host: String, val port: Int, val originForm: String)
 
     private val lock = Any()
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
@@ -83,6 +88,8 @@ internal class GuestTorIsolationRelay(
     private var closed = false
     private var identityNonce: String = randomToken()
     private var generation = 0L
+    private var clientUsername: ByteArray? = randomToken().toByteArray(StandardCharsets.US_ASCII)
+    private var clientPassword: ByteArray? = randomToken().toByteArray(StandardCharsets.US_ASCII)
 
     @Volatile
     private var running = false
@@ -107,6 +114,13 @@ internal class GuestTorIsolationRelay(
             start()
         }
         localPort
+    }
+
+    fun clientCredentialsOrNull(): GuestTorProxyCredentials? = synchronized(lock) {
+        if (!running || closed) return null
+        val username = clientUsername ?: return null
+        val password = clientPassword ?: return null
+        GuestTorProxyCredentials(username.toString(StandardCharsets.US_ASCII), password.toString(StandardCharsets.US_ASCII))
     }
 
     /**
@@ -212,7 +226,7 @@ internal class GuestTorIsolationRelay(
         }
     }
 
-    @Suppress("ReturnCount")
+    @Suppress("ReturnCount", "TooGenericExceptionCaught")
     private fun handleClient(client: Socket, context: SiteContext) {
         var upstream: Socket? = null
         var handedOff = false
@@ -223,26 +237,42 @@ internal class GuestTorIsolationRelay(
             client.soTimeout = HANDSHAKE_TIMEOUT_MS
             val clientInput = client.getInputStream()
             val clientOutput = client.getOutputStream()
-            if (!negotiateLocalClient(clientInput, clientOutput)) {
+            val request = readHttpRequest(clientInput) ?: return
+            if (!hasValidProxyAuthorization(request.headers)) {
+                writeProxyAuthRequired(clientOutput)
                 return
             }
-            val request = readConnectRequest(clientInput, clientOutput) ?: return
-            if (!isCurrent(context)) return
+            if (!isCurrent(context)) {
+                writeHttpError(clientOutput, 503, "Service Unavailable")
+                return
+            }
+            val target = parseHttpTarget(request) ?: run {
+                writeHttpError(clientOutput, 400, "Bad Request")
+                return
+            }
             if (!tunnelSlots.tryAcquire()) {
-                writeFailureReply(clientOutput, GENERAL_FAILURE)
+                writeHttpError(clientOutput, 503, "Service Unavailable")
                 return
             }
             tunnelSlotReserved = true
-            val establishedUpstream = openTorConnection(context, request, clientOutput) ?: return
-            upstream = establishedUpstream
-            if (!startTunnel(client, establishedUpstream, context, releaseSlot)) {
+            val establishedUpstream = openTorConnection(context, buildSocksConnectRequest(target.host, target.port))
+            if (establishedUpstream == null) {
+                writeHttpError(clientOutput, 502, "Bad Gateway")
                 return
             }
+            upstream = establishedUpstream
+            if (request.method.equals("CONNECT", ignoreCase = true)) {
+                clientOutput.write("HTTP/1.1 200 Connection Established\r\nProxy-Agent: Nova\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+                clientOutput.flush()
+            } else {
+                establishedUpstream.getOutputStream().write(rewriteHttpRequest(request, target))
+                establishedUpstream.getOutputStream().flush()
+            }
+            if (!startTunnel(client, establishedUpstream, context, releaseSlot)) return
             handedOff = true
             tunnelSlotReserved = false
             upstream = null
         } catch (_: Exception) {
-            upstream?.let(::closeTracked)
         } finally {
             if (!handedOff) closeTracked(client)
             upstream?.let(::closeTracked)
@@ -250,80 +280,173 @@ internal class GuestTorIsolationRelay(
         }
     }
 
-    private fun negotiateLocalClient(
-        input: java.io.InputStream,
-        output: java.io.OutputStream,
-    ): Boolean {
-        val greeting = readExact(input, SOCKS_GREETING_HEADER_BYTES)
-        val methodCount = greeting[1].toInt() and 0xff
-        val validGreeting = (greeting[0].toInt() and 0xff) == SOCKS_VERSION && methodCount > 0
-        val methods = if (validGreeting) readExact(input, methodCount) else byteArrayOf()
-        val selectedMethod = if (NO_AUTH_METHOD.toByte() in methods) {
-            NO_AUTH_METHOD
-        } else {
-            NO_ACCEPTABLE_METHOD
+    private fun readHttpRequest(input: java.io.InputStream): HttpRequest? {
+        val bytes = ByteArrayOutputStream()
+        var state = 0
+        var complete = false
+        while (bytes.size() < MAX_HTTP_HEADER_BYTES) {
+            val next = input.read()
+            if (next < 0) {
+                if (bytes.size() == 0) return null
+                throw EOFException("HTTP proxy client closed during headers.")
+            }
+            bytes.write(next)
+            state = when (state) {
+                0 -> if (next == CR) 1 else 0
+                1 -> if (next == LF) 2 else if (next == CR) 1 else 0
+                2 -> if (next == CR) 3 else 0
+                else -> if (next == LF) 4 else if (next == CR) 1 else 0
+            }
+            if (state == 4) { complete = true; break }
         }
-        output.write(byteArrayOf(SOCKS_VERSION.toByte(), selectedMethod.toByte()))
+        if (!complete) throw IllegalStateException("HTTP proxy headers exceed the configured limit.")
+        val lines = String(bytes.toByteArray(), StandardCharsets.ISO_8859_1).removeSuffix("\r\n\r\n").split("\r\n")
+        val requestLine = lines.firstOrNull()?.split(' ', limit = 3) ?: return null
+        if (requestLine.size != 3 || !HTTP_TOKEN.matches(requestLine[0])) throw IllegalStateException("Invalid HTTP proxy request line.")
+        if (requestLine[2] != "HTTP/1.1" && requestLine[2] != "HTTP/1.0") throw IllegalStateException("Unsupported HTTP proxy version.")
+        val headers = lines.drop(1).map { line ->
+            val separator = line.indexOf(':')
+            if (separator <= 0) throw IllegalStateException("Malformed HTTP proxy header.")
+            val name = line.substring(0, separator).trim()
+            if (!HTTP_TOKEN.matches(name)) throw IllegalStateException("Malformed HTTP proxy header name.")
+            name to line.substring(separator + 1).trim()
+        }
+        return HttpRequest(requestLine[0], requestLine[1], requestLine[2], headers)
+    }
+
+    private fun hasValidProxyAuthorization(headers: List<Pair<String, String>>): Boolean {
+        val values = headers.filter { it.first.equals("Proxy-Authorization", ignoreCase = true) }
+        if (values.size != 1) return false
+        val value = values.single().second
+        val separator = value.indexOf(' ')
+        if (separator <= 0 || !value.substring(0, separator).equals("Basic", ignoreCase = true)) return false
+        val supplied = runCatching { Base64.getDecoder().decode(value.substring(separator + 1).trim()) }.getOrNull() ?: return false
+        val expected = synchronized(lock) {
+            if (!running) return false
+            val username = clientUsername ?: return false
+            val password = clientPassword ?: return false
+            username + byteArrayOf(COLON.toByte()) + password
+        }
+        return MessageDigest.isEqual(expected, supplied)
+    }
+
+    private fun writeProxyAuthRequired(output: java.io.OutputStream) {
+        output.write(("HTTP/1.1 407 Proxy Authentication Required\r\n" +
+            "Proxy-Authenticate: Basic realm=\"Nova Guest Tor\"\r\n" +
+            "Connection: close\r\nContent-Length: 0\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
         output.flush()
-        return selectedMethod == NO_AUTH_METHOD
     }
 
-    private fun readConnectRequest(
-        input: java.io.InputStream,
-        output: java.io.OutputStream,
-    ): SocksMessage? {
-        val request = readSocksMessage(input)
-        if (request.commandOrReply != CONNECT_COMMAND) {
-            writeFailureReply(output, COMMAND_NOT_SUPPORTED)
-            return null
-        }
-        if (request.raw.takeLast(2).all { it == 0.toByte() }) {
-            writeFailureReply(output, GENERAL_FAILURE)
-            return null
-        }
-        return request
+    private fun writeHttpError(output: java.io.OutputStream, code: Int, reason: String) {
+        output.write("HTTP/1.1 $code $reason\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+        output.flush()
     }
 
-    @Suppress("ReturnCount")
-    private fun openTorConnection(
-        context: SiteContext,
-        request: SocksMessage,
-        clientOutput: java.io.OutputStream,
-    ): Socket? {
+    private fun parseHttpTarget(request: HttpRequest): HttpTarget? {
+        if (request.method.equals("CONNECT", ignoreCase = true)) {
+            val authority = request.target
+            val host: String
+            val portText: String
+            if (authority.startsWith("[")) {
+                val end = authority.indexOf(']')
+                if (end <= 1 || authority.getOrNull(end + 1) != ':') return null
+                host = authority.substring(1, end)
+                portText = authority.substring(end + 2)
+            } else {
+                val separator = authority.lastIndexOf(':')
+                if (separator <= 0 || authority.indexOf(':') != separator) return null
+                host = authority.substring(0, separator)
+                portText = authority.substring(separator + 1)
+            }
+            val port = portText.toIntOrNull()?.takeIf { it in MIN_PORT..MAX_PORT } ?: return null
+            if (host.isBlank() || host.any { it.isWhitespace() || it == '/' || it == '@' }) return null
+            return HttpTarget(host, port, "")
+        }
+        val uri = runCatching { URI(request.target) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("http", ignoreCase = true) || uri.rawUserInfo != null) return null
+        val host = uri.host ?: return null
+        val port = (if (uri.port == -1) HTTP_DEFAULT_PORT else uri.port).takeIf { it in MIN_PORT..MAX_PORT } ?: return null
+        val path = uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/"
+        return HttpTarget(host, port, path + (uri.rawQuery?.let { "?$it" } ?: ""))
+    }
+
+    private fun buildSocksConnectRequest(host: String, port: Int): ByteArray {
+        require(port in MIN_PORT..MAX_PORT)
+        val normalized = host.trim().removeSuffix(".")
+        require(normalized.isNotEmpty())
+        val type: Int
+        val address: ByteArray
+        when {
+            normalized.contains(':') -> {
+                address = InetAddress.getByName(normalized).address
+                require(address.size == IPV6_ADDRESS_BYTES)
+                type = IPV6_ADDRESS
+            }
+            isIpv4Literal(normalized) -> {
+                address = InetAddress.getByName(normalized).address
+                require(address.size == IPV4_ADDRESS_BYTES)
+                type = IPV4_ADDRESS
+            }
+            else -> {
+                address = IDN.toASCII(normalized, IDN.USE_STD3_ASCII_RULES).toByteArray(StandardCharsets.US_ASCII)
+                require(address.isNotEmpty() && address.size <= MAX_SOCKS_CREDENTIAL_BYTES)
+                type = DOMAIN_ADDRESS
+            }
+        }
+        val prefix = if (type == DOMAIN_ADDRESS) {
+            byteArrayOf(SOCKS_VERSION.toByte(), CONNECT_COMMAND.toByte(), 0, type.toByte(), address.size.toByte())
+        } else byteArrayOf(SOCKS_VERSION.toByte(), CONNECT_COMMAND.toByte(), 0, type.toByte())
+        return prefix + address + byteArrayOf((port ushr 8).toByte(), port.toByte())
+    }
+
+    private fun isIpv4Literal(host: String): Boolean {
+        val parts = host.split('.')
+        if (parts.size != IPV4_PART_COUNT) return false
+        return parts.all { part ->
+            val value = part.toIntOrNull()
+            part.isNotEmpty() && part.all(Char::isDigit) && value != null && value in IPV4_MIN_VALUE..IPV4_MAX_VALUE
+        }
+    }
+
+    private fun rewriteHttpRequest(request: HttpRequest, target: HttpTarget): ByteArray {
+        val output = StringBuilder()
+        output.append(request.method).append(' ').append(target.originForm).append(' ').append(request.version).append("\r\n")
+        var hasHost = false
+        request.headers.forEach { (name, value) ->
+            if (name.equals("Proxy-Authorization", ignoreCase = true) ||
+                name.equals("Proxy-Connection", ignoreCase = true) ||
+                name.equals("Connection", ignoreCase = true)
+            ) return@forEach
+            if (name.equals("Host", ignoreCase = true)) hasHost = true
+            output.append(name).append(": ").append(value).append("\r\n")
+        }
+        if (!hasHost) output.append("Host: ").append(target.host).append(':').append(target.port).append("\r\n")
+        output.append("Connection: close\r\n\r\n")
+        return output.toString().toByteArray(StandardCharsets.ISO_8859_1)
+    }
+
+    private fun openTorConnection(context: SiteContext, request: ByteArray): Socket? {
         val upstream = Socket()
         try {
             upstream.tcpNoDelay = true
             upstream.connect(InetSocketAddress(LOOPBACK, torPort), UPSTREAM_CONNECT_TIMEOUT_MS)
             upstream.soTimeout = HANDSHAKE_TIMEOUT_MS
             val registered = synchronized(lock) {
-                if (isCurrentLocked(context) && safeTorReady()) {
-                    sockets.add(upstream)
-                    true
-                } else {
-                    false
-                }
+                if (isCurrentLocked(context) && safeTorReady()) { sockets.add(upstream); true } else false
             }
-            if (!registered) {
-                closeTracked(upstream)
-                return null
-            }
-
+            if (!registered) { closeTracked(upstream); return null }
             authenticateTorConnection(upstream, context)
             val torInput = upstream.getInputStream()
             val torOutput = upstream.getOutputStream()
-            torOutput.write(request.raw)
+            torOutput.write(request)
             torOutput.flush()
             val reply = readSocksMessage(torInput)
-            clientOutput.write(reply.raw)
-            clientOutput.flush()
-            if (reply.commandOrReply == SUCCEEDED_REPLY && isCurrent(context)) {
-                return upstream
-            }
+            if (reply.commandOrReply == SUCCEEDED_REPLY && isCurrent(context)) return upstream
             closeTracked(upstream)
             return null
-        } catch (error: Exception) {
+        } catch (_: Exception) {
             closeTracked(upstream)
-            throw error
+            return null
         }
     }
 
@@ -504,6 +627,10 @@ internal class GuestTorIsolationRelay(
             staleSockets = sockets.toList()
             sockets.clear()
             tunnelWorkers.queue.clear()
+            clientUsername?.fill(0)
+            clientPassword?.fill(0)
+            clientUsername = null
+            clientPassword = null
             server = listener
             listener = null
             localPort = 0
@@ -524,7 +651,6 @@ internal class GuestTorIsolationRelay(
         const val SOCKS_VERSION = 5
         const val MIN_PORT = 1
         const val MAX_PORT = 65_535
-        const val SOCKS_GREETING_HEADER_BYTES = 2
         const val SOCKS_METHOD_SELECTION_BYTES = 2
         const val SINGLE_AUTH_METHOD_COUNT = 1
         const val MAX_SOCKS_CREDENTIAL_BYTES = 255
@@ -532,17 +658,24 @@ internal class GuestTorIsolationRelay(
         const val SOCKET_NO_TIMEOUT = 0
         const val TUNNEL_DIRECTION_COUNT = 2
         const val RFC1929_VERSION = 1
-        const val NO_AUTH_METHOD = 0
         const val USERNAME_PASSWORD_METHOD = 2
-        const val NO_ACCEPTABLE_METHOD = 0xff
         const val CONNECT_COMMAND = 1
-        const val COMMAND_NOT_SUPPORTED = 7
-        const val GENERAL_FAILURE = 1
         const val SUCCEEDED_REPLY = 0
         const val IPV4_ADDRESS = 1
         const val DOMAIN_ADDRESS = 3
         const val IPV6_ADDRESS = 4
         const val ACCEPT_BACKLOG = 32
+        const val MAX_HTTP_HEADER_BYTES = 16 * 1024
+        const val HTTP_DEFAULT_PORT = 80
+        const val CR = 13
+        const val LF = 10
+        const val COLON = 58
+        const val IPV4_PART_COUNT = 4
+        const val IPV4_MIN_VALUE = 0
+        const val IPV4_MAX_VALUE = 255
+        const val IPV4_ADDRESS_BYTES = 4
+        const val IPV6_ADDRESS_BYTES = 16
+        val HTTP_TOKEN = Regex("[!#$%&'*+.^_|~0-9A-Za-z-]+")
         const val HANDSHAKE_CORE_THREADS = 2
         const val MAX_HANDSHAKE_THREADS = 8
         const val MAX_QUEUED_HANDSHAKES = 64
@@ -555,6 +688,8 @@ internal class GuestTorIsolationRelay(
         val SECURE_RANDOM = SecureRandom()
     }
 }
+
+internal data class GuestTorProxyCredentials(val username: String, val password: String)
 
 /** eTLD+1 resolver backed by Guava's Public Suffix List data, including private suffixes. */
 @Suppress("MagicNumber", "ReturnCount")
