@@ -71,6 +71,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private var torConfigFile: File? = null
     @Volatile private var closing = false
     private var torController: GuestTorServiceController? = null
+    private var guestTorRelay: GuestTorIsolationRelay? = null
     private val isolatedDownloadClient by lazy {
         IsolatedAgentDownloadClient(
             isGuest = { guest },
@@ -185,11 +186,22 @@ class IsolatedGeckoActivity : ComponentActivity() {
         var createdSession: GeckoSession? = null
         var configFile: File? = null
         var profileDirectory: File? = null
+        var createdRelay: GuestTorIsolationRelay? = null
         try {
+            val guestProxyPort = if (guest) {
+                val torPort = requireNotNull(port) { "Guest Tor SOCKS port is missing." }
+                val relay = GuestTorIsolationRelay(torPort) {
+                    torReady && torBound && torService?.socksPort == torPort && !guestTorIsolationState.torLost
+                }
+                createdRelay = relay
+                val localPort = relay.start()
+                guestTorRelay = relay
+                localPort
+            } else port
             val saved = settings.read()
             val resources = geckoRuntimeOwner.create(
                 guest = guest,
-                torPort = port,
+                torPort = guestProxyPort,
                 secureDnsUrl = saved.secureDnsUrl,
                 secureDnsEnabled = saved.secureDnsEnabled,
                 secureDnsStrict = saved.secureDnsStrict,
@@ -259,6 +271,12 @@ class IsolatedGeckoActivity : ComponentActivity() {
                         runOnUiThread { status.text = "Guest · Tor unavailable" }
                         return GeckoResult.fromValue(AllowOrDeny.DENY)
                     }
+                    // Called before every top-level document load, including redirects.
+                    // Switch site identity before Gecko can issue the new page requests.
+                    if (guest && guestTorRelay?.activateSiteForUri(request.uri) != true) {
+                        runOnUiThread { status.text = "Guest · Tor isolation unavailable" }
+                        return GeckoResult.fromValue(AllowOrDeny.DENY)
+                    }
                     val blocked = if (!BrowserFirewallRuntimeState.isEnabled(this@IsolatedGeckoActivity)) {
                         false
                     } else {
@@ -288,6 +306,8 @@ class IsolatedGeckoActivity : ComponentActivity() {
                         GeckoPageReaderBridge.unregisterSession(next)
                         runCatching { web.releaseSession() }
                         runCatching { next.close() }
+                        guestTorRelay?.close()
+                        guestTorRelay = null
                         geckoRuntimeOwner.release(created, isolatedProfileDir, torConfigFile)
                         runtime = null
                         isolatedProfileDir = null
@@ -311,6 +331,8 @@ class IsolatedGeckoActivity : ComponentActivity() {
             session = null
             agentEngineAdapter = null
             runtimeStarted = false
+            createdRelay?.close()
+            if (guestTorRelay === createdRelay) guestTorRelay = null
             geckoRuntimeOwner.release(ownedRuntime, profileDirectory, configFile)
             if (runtime === ownedRuntime) runtime = null
             if (isolatedProfileDir === profileDirectory) isolatedProfileDir = null
@@ -392,6 +414,10 @@ class IsolatedGeckoActivity : ComponentActivity() {
      */
     private fun handleTorLoss(reason: String) {
         if (!guestTorIsolationState.beginLoss(closing)) return
+        // Stop accepting new SOCKS connections and tear down every existing site
+        // stream before the Gecko session is suspended.
+        guestTorRelay?.close()
+        guestTorRelay = null
 
         runOnUiThread {
             status.text = "Guest · Tor lost"
@@ -1086,6 +1112,8 @@ class IsolatedGeckoActivity : ComponentActivity() {
             GeckoPageReaderBridge.unregisterSession(currentSession)
             runCatching { currentSession.close() }
         }; session = null
+        guestTorRelay?.close()
+        guestTorRelay = null
         geckoRuntimeOwner.release(runtime, isolatedProfileDir, torConfigFile)
         runtime = null
         isolatedProfileDir = null

@@ -1,0 +1,408 @@
+package com.nova.browser.engine
+
+import android.net.Uri
+import com.google.common.net.InternetDomainName
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.EOFException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketException
+import java.nio.charset.StandardCharsets
+import java.security.SecureRandom
+import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Per-first-party-site SOCKS isolation for the single Guest GeckoSession owned by
+ * IsolatedGeckoActivity. Gecko connects to this loopback SOCKS5 endpoint without
+ * auth; the relay authenticates to Tor with (eTLD+1, identity nonce). All TCP
+ * connections made while a top-level site is active inherit that site's Tor
+ * isolation identity, including third-party resources.
+ *
+ * A top-level site change increments the connection generation and closes every
+ * old stream before new requests can be forwarded. No DNS lookup is performed
+ * by this relay: SOCKS domain address bytes are forwarded unchanged to Tor.
+ */
+internal class GuestTorIsolationRelay(
+    private val torPort: Int,
+    private val isTorReady: () -> Boolean
+) : Closeable {
+    private data class SiteContext(val site: String, val nonce: String, val generation: Long)
+    private data class SocksMessage(val commandOrReply: Int, val raw: ByteArray)
+
+    private val lock = Any()
+    private val sockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val threadIds = AtomicInteger()
+    private val workers = ThreadPoolExecutor(
+        4,
+        MAX_WORKER_THREADS,
+        30L,
+        TimeUnit.SECONDS,
+        ArrayBlockingQueue(MAX_QUEUED_TASKS),
+        ThreadFactory { task ->
+            Thread(task, "Nova-Guest-Tor-Relay-${threadIds.incrementAndGet()}").apply { isDaemon = true }
+        },
+        ThreadPoolExecutor.AbortPolicy()
+    )
+    private var listener: ServerSocket? = null
+    private var activeSite: String? = null
+    private var identityNonce: String = randomToken()
+    private var generation = 0L
+    @Volatile private var running = false
+    @Volatile var localPort: Int = 0
+        private set
+
+    fun start(): Int = synchronized(lock) {
+        check(!running) { "Guest Tor isolation relay is already running." }
+        require(torPort in 1..65_535) { "Tor SOCKS port is invalid." }
+        check(safeTorReady()) { "Tor is not verified and ready." }
+        val server = ServerSocket()
+        server.reuseAddress = false
+        server.bind(InetSocketAddress(LOOPBACK, 0), ACCEPT_BACKLOG)
+        listener = server
+        localPort = server.localPort
+        running = true
+        Thread({ acceptLoop(server) }, "Nova-Guest-Tor-Relay-Accept").apply {
+            isDaemon = true
+            start()
+        }
+        localPort
+    }
+
+    /**
+     * Called synchronously from Gecko's top-level onLoadRequest callback. A site
+     * change invalidates and closes old sockets before Gecko is allowed to load
+     * the new document. Non-network internal pages clear the active site.
+     */
+    fun activateSiteForUri(uri: String): Boolean {
+        val parsed = runCatching { Uri.parse(uri) }.getOrNull() ?: return false
+        val scheme = parsed.scheme?.lowercase(Locale.ROOT)
+        if (scheme != "http" && scheme != "https") {
+            clearActiveSite()
+            return isRunningAndReady()
+        }
+        val site = GuestTorSiteKey.fromUri(uri) ?: return false
+        return activateSite(site)
+    }
+
+    internal fun activateSite(site: String): Boolean {
+        val normalized = site.trim().lowercase(Locale.ROOT)
+        if (normalized.isEmpty() || normalized.toByteArray(StandardCharsets.UTF_8).size > 255) return false
+        val staleSockets = synchronized(lock) {
+            if (!running) return false
+            if (activeSite == normalized) return isRunningAndReady()
+            activeSite = normalized
+            generation += 1L
+            sockets.toList()
+        }
+        staleSockets.forEach(::closeTracked)
+        return isRunningAndReady()
+    }
+
+    /** Rotates all site credentials atomically and terminates streams on old circuits. */
+    fun rotateIdentity() {
+        val staleSockets = synchronized(lock) {
+            if (!running) return
+            identityNonce = randomToken()
+            generation += 1L
+            sockets.toList()
+        }
+        staleSockets.forEach(::closeTracked)
+    }
+
+    private fun clearActiveSite() {
+        val staleSockets = synchronized(lock) {
+            if (!running || activeSite == null) return
+            activeSite = null
+            generation += 1L
+            sockets.toList()
+        }
+        staleSockets.forEach(::closeTracked)
+    }
+
+    private fun acceptLoop(server: ServerSocket) {
+        while (running) {
+            val client = try {
+                server.accept().apply { tcpNoDelay = true }
+            } catch (_: SocketException) {
+                if (running) close()
+                return
+            } catch (_: Exception) {
+                if (running) close()
+                return
+            }
+            val context = synchronized(lock) {
+                val site = activeSite
+                if (!running || site.isNullOrBlank() || !safeTorReady()) {
+                    null
+                } else {
+                    sockets.add(client)
+                    SiteContext(site, identityNonce, generation)
+                }
+            }
+            if (context == null) {
+                runCatching { client.close() }
+                continue
+            }
+            try {
+                workers.execute { handleClient(client, context) }
+            } catch (_: RejectedExecutionException) {
+                closeTracked(client)
+            }
+        }
+    }
+
+    private fun handleClient(client: Socket, context: SiteContext) {
+        var tor: Socket? = null
+        var handedOff = false
+        try {
+            client.soTimeout = HANDSHAKE_TIMEOUT_MS
+            val clientInput = client.getInputStream()
+            val clientOutput = client.getOutputStream()
+
+            // Gecko's configured SOCKS5 client uses no-auth on the local hop.
+            val greeting = readExact(clientInput, 2)
+            val methodCount = greeting[1].toInt() and 0xff
+            if ((greeting[0].toInt() and 0xff) != SOCKS_VERSION || methodCount == 0) {
+                clientOutput.write(byteArrayOf(SOCKS_VERSION.toByte(), NO_ACCEPTABLE_METHOD.toByte()))
+                return
+            }
+            val methods = readExact(clientInput, methodCount)
+            if (NO_AUTH_METHOD.toByte() !in methods) {
+                clientOutput.write(byteArrayOf(SOCKS_VERSION.toByte(), NO_ACCEPTABLE_METHOD.toByte()))
+                return
+            }
+            clientOutput.write(byteArrayOf(SOCKS_VERSION.toByte(), NO_AUTH_METHOD.toByte()))
+            clientOutput.flush()
+
+            val request = readSocksMessage(clientInput)
+            if (request.commandOrReply != CONNECT_COMMAND) {
+                writeFailureReply(clientOutput, COMMAND_NOT_SUPPORTED)
+                return
+            }
+            if (!isCurrent(context)) return
+
+            val upstream = Socket().apply {
+                tcpNoDelay = true
+                connect(InetSocketAddress(LOOPBACK, torPort), UPSTREAM_CONNECT_TIMEOUT_MS)
+                soTimeout = HANDSHAKE_TIMEOUT_MS
+            }
+            tor = upstream
+            val registered = synchronized(lock) {
+                if (isCurrentLocked(context) && safeTorReady()) {
+                    sockets.add(upstream)
+                    true
+                } else false
+            }
+            if (!registered) return
+
+            val torInput = upstream.getInputStream()
+            val torOutput = upstream.getOutputStream()
+            val username = context.site.toByteArray(StandardCharsets.UTF_8)
+            val password = context.nonce.toByteArray(StandardCharsets.US_ASCII)
+            require(username.isNotEmpty() && username.size <= 255 && password.isNotEmpty() && password.size <= 255)
+
+            // Offer only RFC 1929 username/password auth so Tor cannot silently
+            // select no-auth for this per-site stream.
+            torOutput.write(byteArrayOf(SOCKS_VERSION.toByte(), 1, USERNAME_PASSWORD_METHOD.toByte()))
+            torOutput.flush()
+            val method = readExact(torInput, 2)
+            check((method[0].toInt() and 0xff) == SOCKS_VERSION &&
+                (method[1].toInt() and 0xff) == USERNAME_PASSWORD_METHOD
+            ) { "Tor SOCKS endpoint does not support isolation authentication." }
+
+            val auth = ByteArrayOutputStream().apply {
+                write(byteArrayOf(RFC1929_VERSION.toByte(), username.size.toByte()))
+                write(username)
+                write(password.size)
+                write(password)
+            }.toByteArray()
+            torOutput.write(auth)
+            torOutput.flush()
+            val authReply = readExact(torInput, 2)
+            check((authReply[0].toInt() and 0xff) == RFC1929_VERSION && authReply[1].toInt() == 0) {
+                "Tor SOCKS isolation authentication failed."
+            }
+
+            torOutput.write(request.raw)
+            torOutput.flush()
+            val reply = readSocksMessage(torInput)
+            clientOutput.write(reply.raw)
+            clientOutput.flush()
+            if (reply.commandOrReply != SUCCEEDED_REPLY || !isCurrent(context)) return
+
+            client.soTimeout = 0
+            upstream.soTimeout = 0
+            val remainingDirections = AtomicInteger(2)
+            val closePair = {
+                closeTracked(client)
+                closeTracked(upstream)
+            }
+            val pump: (Socket, Socket) -> Unit = { source, destination ->
+                try {
+                    val input = source.getInputStream()
+                    val output = destination.getOutputStream()
+                    val buffer = ByteArray(COPY_BUFFER_BYTES)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                        output.flush()
+                    }
+                    runCatching { destination.shutdownOutput() }
+                } catch (_: Exception) {
+                    closePair()
+                } finally {
+                    if (remainingDirections.decrementAndGet() == 0) closePair()
+                }
+            }
+            workers.execute { pump(client, upstream) }
+            workers.execute { pump(upstream, client) }
+            handedOff = true
+            tor = null
+        } catch (_: Exception) {
+            tor?.let(::closeTracked)
+        } finally {
+            if (!handedOff) closeTracked(client)
+            tor?.let(::closeTracked)
+        }
+    }
+
+    private fun isCurrent(context: SiteContext): Boolean = synchronized(lock) {
+        isCurrentLocked(context)
+    } && safeTorReady()
+
+    private fun isCurrentLocked(context: SiteContext): Boolean =
+        running && generation == context.generation && activeSite == context.site && identityNonce == context.nonce
+
+    private fun isRunningAndReady(): Boolean = running && safeTorReady()
+
+    private fun safeTorReady(): Boolean = runCatching(isTorReady).getOrDefault(false)
+
+    private fun readSocksMessage(input: java.io.InputStream): SocksMessage {
+        val header = readExact(input, 4)
+        if ((header[0].toInt() and 0xff) != SOCKS_VERSION || header[2].toInt() != 0) {
+            throw IllegalStateException("Invalid SOCKS5 message.")
+        }
+        val address = when (header[3].toInt() and 0xff) {
+            IPV4_ADDRESS -> readExact(input, 4)
+            DOMAIN_ADDRESS -> {
+                val length = readExact(input, 1)
+                val size = length[0].toInt() and 0xff
+                if (size == 0) throw IllegalStateException("Empty SOCKS5 destination host.")
+                byteArrayOf(length[0]) + readExact(input, size)
+            }
+            IPV6_ADDRESS -> readExact(input, 16)
+            else -> throw IllegalStateException("Unsupported SOCKS5 address type.")
+        }
+        val port = readExact(input, 2)
+        if (port[0].toInt() == 0 && port[1].toInt() == 0) throw IllegalStateException("Invalid SOCKS5 destination port.")
+        return SocksMessage(header[1].toInt() and 0xff, header + address + port)
+    }
+
+    private fun readExact(input: java.io.InputStream, size: Int): ByteArray {
+        require(size in 1..65_535)
+        val bytes = ByteArray(size)
+        var offset = 0
+        while (offset < size) {
+            val count = input.read(bytes, offset, size - offset)
+            if (count < 0) throw EOFException("SOCKS5 peer closed during handshake.")
+            offset += count
+        }
+        return bytes
+    }
+
+    private fun writeFailureReply(output: java.io.OutputStream, reply: Int) {
+        output.write(byteArrayOf(SOCKS_VERSION.toByte(), reply.toByte(), 0, IPV4_ADDRESS.toByte(), 0, 0, 0, 0, 0, 0))
+        output.flush()
+    }
+
+    private fun closeTracked(socket: Socket) {
+        sockets.remove(socket)
+        runCatching { socket.close() }
+    }
+
+    override fun close() {
+        val staleSockets: List<Socket>
+        val server: ServerSocket?
+        synchronized(lock) {
+            if (!running && listener == null) return
+            running = false
+            activeSite = null
+            generation += 1L
+            staleSockets = sockets.toList()
+            sockets.clear()
+            server = listener
+            listener = null
+            localPort = 0
+        }
+        runCatching { server?.close() }
+        staleSockets.forEach { runCatching { it.close() } }
+        workers.shutdownNow()
+    }
+
+    private fun randomToken(): String {
+        val bytes = ByteArray(32)
+        SECURE_RANDOM.nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xff) }
+    }
+
+    private companion object {
+        const val SOCKS_VERSION = 5
+        const val RFC1929_VERSION = 1
+        const val NO_AUTH_METHOD = 0
+        const val USERNAME_PASSWORD_METHOD = 2
+        const val NO_ACCEPTABLE_METHOD = 0xff
+        const val CONNECT_COMMAND = 1
+        const val COMMAND_NOT_SUPPORTED = 7
+        const val SUCCEEDED_REPLY = 0
+        const val IPV4_ADDRESS = 1
+        const val DOMAIN_ADDRESS = 3
+        const val IPV6_ADDRESS = 4
+        const val ACCEPT_BACKLOG = 32
+        const val MAX_WORKER_THREADS = 48
+        const val MAX_QUEUED_TASKS = 96
+        const val HANDSHAKE_TIMEOUT_MS = 10_000
+        const val UPSTREAM_CONNECT_TIMEOUT_MS = 5_000
+        const val COPY_BUFFER_BYTES = 16 * 1024
+        val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        val SECURE_RANDOM = SecureRandom()
+    }
+}
+
+/** eTLD+1 resolver backed by Guava's Public Suffix List data, including private suffixes. */
+internal object GuestTorSiteKey {
+    fun fromUri(rawUri: String): String? {
+        val uri = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return null
+        if (uri.scheme?.lowercase(Locale.ROOT) !in setOf("http", "https")) return null
+        val rawHost = uri.host?.removeSurrounding("[", "]")?.trimEnd('.')?.trim().orEmpty()
+        if (rawHost.isEmpty()) return null
+        val host = if (rawHost.contains(':')) {
+            rawHost.lowercase(Locale.ROOT)
+        } else {
+            runCatching { java.net.IDN.toASCII(rawHost, java.net.IDN.USE_STD3_ASCII_RULES).lowercase(Locale.ROOT) }
+                .getOrElse { rawHost.lowercase(Locale.ROOT) }
+        }
+        if (host.contains(':') || isIpv4Literal(host) || host.endsWith(".onion")) return host
+        val domain = runCatching { InternetDomainName.from(host) }.getOrNull() ?: return host
+        return runCatching {
+            if (domain.isUnderPublicSuffix) domain.topPrivateDomain().toString() else host
+        }.getOrDefault(host)
+    }
+
+    private fun isIpv4Literal(host: String): Boolean {
+        val parts = host.split('.')
+        return parts.size == 4 && parts.all { part ->
+            part.isNotEmpty() && part.all(Char::isDigit) && part.toIntOrNull()?.let { it in 0..255 } == true
+        }
+    }
+}
