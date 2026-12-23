@@ -42,6 +42,7 @@ class GuestTorGeckoProxyAuthInstrumentedTest {
                 server.accept().use { first ->
                     first.soTimeout = 5_000
                     val request = readHeader(first)
+                    assertTrue("Expected HTTPS to use HTTP CONNECT", request.startsWith("CONNECT example.invalid:443 HTTP/1.1"))
                     assertFalse("Gecko should challenge before sending credentials", request.contains("Proxy-Authorization:", ignoreCase = true))
                     first.getOutputStream().write(
                         ("HTTP/1.1 407 Proxy Authentication Required\r\n" +
