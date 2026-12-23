@@ -116,6 +116,27 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
+    fun longLivedTunnelsDoNotStarveNewHandshakeConnections() {
+        FakeTorSocksServer(holdOpen = true).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val localPort = relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val tunnels = mutableListOf<Socket>()
+                try {
+                    repeat(25) { index ->
+                        tunnels += openSocksTunnel(localPort, "asset$index.example.net")
+                    }
+                    awaitRecords(tor, 25)
+                    tunnels += openSocksTunnel(localPort, "late.example.net")
+                    awaitRecords(tor, 26)
+                } finally {
+                    tunnels.forEach { runCatching { it.close() } }
+                }
+            }
+        }
+    }
+
+    @Test
     fun concurrentConnectionsKeepTheSameActiveSiteIdentity() {
         FakeTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->

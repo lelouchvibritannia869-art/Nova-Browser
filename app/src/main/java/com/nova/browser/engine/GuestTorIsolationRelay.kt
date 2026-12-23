@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.Locale
 import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadFactory
@@ -44,14 +45,27 @@ internal class GuestTorIsolationRelay(
     private val lock = Any()
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val threadIds = AtomicInteger()
-    private val workers = ThreadPoolExecutor(
-        4,
-        MAX_WORKER_THREADS,
+    // Handshakes never share a pool with long-lived socket pumps. A busy set of
+    // tunnels therefore cannot starve the accept/handshake path.
+    private val handshakeWorkers = ThreadPoolExecutor(
+        HANDSHAKE_CORE_THREADS,
+        MAX_HANDSHAKE_THREADS,
+        30L,
+        TimeUnit.SECONDS,
+        ArrayBlockingQueue(MAX_QUEUED_HANDSHAKES),
+        ThreadFactory { task ->
+            Thread(task, "Nova-Guest-Tor-Handshake-${threadIds.incrementAndGet()}").apply { isDaemon = true }
+        },
+        ThreadPoolExecutor.AbortPolicy()
+    )
+    private val tunnelWorkers = ThreadPoolExecutor(
+        0,
+        MAX_TUNNEL_WORKER_THREADS,
         30L,
         TimeUnit.SECONDS,
         SynchronousQueue(),
         ThreadFactory { task ->
-            Thread(task, "Nova-Guest-Tor-Relay-${threadIds.incrementAndGet()}").apply { isDaemon = true }
+            Thread(task, "Nova-Guest-Tor-Tunnel-${threadIds.incrementAndGet()}").apply { isDaemon = true }
         },
         ThreadPoolExecutor.AbortPolicy()
     )
@@ -166,7 +180,7 @@ internal class GuestTorIsolationRelay(
                 continue
             }
             try {
-                workers.execute { handleClient(client, context) }
+                handshakeWorkers.execute { handleClient(client, context) }
             } catch (_: RejectedExecutionException) {
                 closeTracked(client)
             }
@@ -279,8 +293,8 @@ internal class GuestTorIsolationRelay(
                     if (remainingDirections.decrementAndGet() == 0) closePair()
                 }
             }
-            workers.execute { pump(client, upstream) }
-            workers.execute { pump(upstream, client) }
+            tunnelWorkers.execute { pump(client, upstream) }
+            tunnelWorkers.execute { pump(upstream, client) }
             handedOff = true
             tor = null
         } catch (_: Exception) {
@@ -372,7 +386,8 @@ internal class GuestTorIsolationRelay(
         }
         runCatching { server?.close() }
         staleSockets.forEach { runCatching { it.close() } }
-        workers.shutdownNow()
+        handshakeWorkers.shutdownNow()
+        tunnelWorkers.shutdownNow()
     }
 
     private fun randomToken(): String {
@@ -394,7 +409,10 @@ internal class GuestTorIsolationRelay(
         const val DOMAIN_ADDRESS = 3
         const val IPV6_ADDRESS = 4
         const val ACCEPT_BACKLOG = 32
-        const val MAX_WORKER_THREADS = 48
+        const val HANDSHAKE_CORE_THREADS = 2
+        const val MAX_HANDSHAKE_THREADS = 8
+        const val MAX_QUEUED_HANDSHAKES = 64
+        const val MAX_TUNNEL_WORKER_THREADS = 64
         const val HANDSHAKE_TIMEOUT_MS = 10_000
         const val UPSTREAM_CONNECT_TIMEOUT_MS = 5_000
         const val COPY_BUFFER_BYTES = 16 * 1024
