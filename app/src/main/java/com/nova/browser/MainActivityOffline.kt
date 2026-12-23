@@ -79,9 +79,15 @@ internal fun MainActivity.showOfflinePages() {
 
 internal fun MainActivity.showPageDataUsage() {
     val engine = browser as? CefriumBrowserEngine ?: return
-    val (bytes, blocked) = engine.pageDataUsage()
+    val usage = engine.pageDataUsage()
+    val usageSummary = if (usage.isAvailable) {
+        "Bytes received from the network for this page: ${formatBytes(usage.bytesReceived)}\n" +
+            "Data Saver-blocked requests: ${usage.blockedRequests}"
+    } else {
+        "Page data usage is unavailable for this document. Reload the page to collect fresh totals."
+    }
     AlertDialog.Builder(this).setTitle("Page data usage")
-        .setMessage("Bytes received from the network for this page: ${formatBytes(bytes)}\nData Saver-blocked requests: $blocked\n\nThe byte count comes from Cefrium's completed-resource network callbacks. Blocked request counts are not converted into estimated bytes saved. Data Saver currently blocks images, media and prefetches on Cefrium normal tabs.")
+        .setMessage("$usageSummary\n\nThe byte count comes from Cefrium's completed-resource network callbacks. Blocked request counts are not converted into estimated bytes saved. Data Saver currently blocks images, media and prefetches on Cefrium normal tabs.")
         .setPositiveButton("Done", null).show()
 }
 
