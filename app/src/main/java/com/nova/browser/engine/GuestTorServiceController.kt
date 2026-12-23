@@ -37,7 +37,7 @@ internal class GuestTorServiceController(
     @Volatile private var verifiedExit: VerifiedGuestTorExit? = null
     @Volatile private var bindingGeneration = 0L
     @Volatile private var bound = false
-    private var started = false
+    @Volatile private var started = false
     private var receiverRegistered = false
     private var statusReceiver: BroadcastReceiver? = null
     private var connection: ServiceConnection? = null
