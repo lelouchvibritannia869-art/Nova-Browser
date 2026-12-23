@@ -20,6 +20,8 @@ internal object GeckoTorRuntimeConfig {
               network.http.speculative-parallel-limit: 0
               network.http.http3.enable: false
               network.http.altsvc.enabled: false
+              network.http.referer.hideOnionSource: true
+              network.http.referer.trimmingPolicy: 2
               network.http.referer.XOriginPolicy: 2
               network.http.referer.XOriginTrimmingPolicy: 2
               media.peerconnection.enabled: false

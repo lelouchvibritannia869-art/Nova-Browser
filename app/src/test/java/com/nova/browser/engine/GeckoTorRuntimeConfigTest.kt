@@ -18,6 +18,8 @@ class GeckoTorRuntimeConfigTest {
         assertTrue(y.contains("network.dns.disableIPv6: true"))
         assertTrue(y.contains("network.predictor.enabled: false"))
         assertTrue(y.contains("network.http.altsvc.enabled: false"))
+        assertTrue(y.contains("network.http.referer.hideOnionSource: true"))
+        assertTrue(y.contains("network.http.referer.trimmingPolicy: 2"))
         assertTrue(y.contains("network.http.referer.XOriginPolicy: 2"))
         assertTrue(y.contains("network.http.referer.XOriginTrimmingPolicy: 2"))
     }
@@ -37,6 +39,8 @@ class GeckoTorRuntimeConfigTest {
         assertTrue(yaml.contains("network.proxy.allow_hijacking_localhost: true"))
         assertTrue(yaml.contains("media.peerconnection.enabled: false"))
         assertFalse(yaml.contains("network.dns.disableIPv6"))
+        assertFalse(yaml.contains("network.http.referer.hideOnionSource"))
+        assertFalse(yaml.contains("network.http.referer.trimmingPolicy"))
         assertFalse(yaml.contains("network.http.referer.XOriginPolicy"))
         assertFalse(yaml.contains(".int:")); assertFalse(yaml.contains(".string:")); assertFalse(yaml.contains(".boolean:"))
         assertTrue(yaml.contains("network.trr.mode: 5"))
