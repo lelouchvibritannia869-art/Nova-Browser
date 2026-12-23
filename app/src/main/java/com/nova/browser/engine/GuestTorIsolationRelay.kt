@@ -368,7 +368,7 @@ internal class GuestTorIsolationRelay(
         }
         val uri = runCatching { URI(request.target) }.getOrNull() ?: return null
         if (!uri.scheme.equals("http", ignoreCase = true) || uri.rawUserInfo != null) return null
-        val host = uri.host ?: return null
+        val host = uri.host?.removePrefix("[")?.removeSuffix("]") ?: return null
         val port = (if (uri.port == -1) HTTP_DEFAULT_PORT else uri.port).takeIf { it in MIN_PORT..MAX_PORT } ?: return null
         val path = uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/"
         return HttpTarget(host, port, path + (uri.rawQuery?.let { "?$it" } ?: ""))
