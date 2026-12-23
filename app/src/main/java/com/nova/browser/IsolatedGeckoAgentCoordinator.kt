@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * The Activity remains the sole owner of its GeckoSession and GeckoRuntime.
  */
 internal fun IsolatedGeckoActivity.openAgentPrompt() {
+    val activity = this
     if (activeAgentRuntime != null) {
         Toast.makeText(this, "Finish or cancel the current AI task first.", Toast.LENGTH_SHORT).show()
         return
@@ -31,7 +32,7 @@ internal fun IsolatedGeckoActivity.openAgentPrompt() {
     val providerSettings = AiProviderSettings(this)
     val providers = AiProvider.values()
     val providerSpinner = Spinner(this).apply {
-        adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, providers.map { it.label })
+        adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, providers.map { it.label })
         setSelection(providers.indexOf(providerSettings.provider()).coerceAtLeast(0))
     }
     val modelInput = EditText(this).apply {
