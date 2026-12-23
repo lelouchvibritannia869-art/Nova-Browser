@@ -66,7 +66,7 @@ class GuestTorSecurityRegressionTest {
         listOf(
             "network.proxy.socks_remote_dns: true",
             "network.proxy.failover_direct: false",
-            "network.proxy.no_proxies_on: """,
+            "network.proxy.no_proxies_on: \"\"",
             "network.dns.disableIPv6: true",
             "network.http.http3.enable: false",
             "network.http.altsvc.enabled: false",
