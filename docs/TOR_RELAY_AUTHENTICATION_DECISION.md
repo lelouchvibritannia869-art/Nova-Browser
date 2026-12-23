@@ -1,31 +1,39 @@
 # Guest Tor relay client authentication decision
 
-Status: **not implemented; release-blocking compatibility work remains**.
+Status: **Phase 1 implementation committed; end-to-end validation pending**.
 
-## Confirmed repository facts
+## Chosen architecture
 
-- Nova pins GeckoView `149.0.20260330092855`.
-- `GeckoTorRuntimeConfig.yaml()` currently configures a loopback SOCKS5 proxy.
-- `GuestTorIsolationRelay` accepts SOCKS5 `NO AUTHENTICATION REQUIRED` from its local client, then authenticates to Tor's upstream SOCKS endpoint with RFC 1929 credentials.
-- The relay's HMAC-SHA256-derived per-site upstream credentials do not authenticate the local GeckoView-to-relay connection.
-- Binding a TCP listener to loopback is not a same-UID access-control mechanism on Android.
+Nova pins GeckoView `149.0.20260330092855`. The Guest GeckoView-to-relay hop now uses a loopback HTTP proxy with Basic proxy authentication. The relay-to-Tor hop remains SOCKS5 with RFC 1929 authentication and the existing HMAC-SHA256 per-site isolation credentials. This avoids depending on GeckoView SOCKS5 username/password support and does not add Android-specific Unix-domain socket integration or Android-wide VPNService.
 
-## GeckoView compatibility finding
+## Implementation
 
-Mozilla Bug 122752 (SOCKS5 username/password authentication) remains assigned. The latest Bugzilla update says the patch was submitted for review; it does not establish that the feature is present in Nova's pinned GeckoView artifact. Therefore Nova must not add guessed `network.proxy.socks_username` / `network.proxy.socks_password` preferences and claim that they authenticate GeckoView.
+- `GuestTorIsolationRelay` now speaks HTTP proxy protocol rather than accepting local SOCKS5 no-auth clients.
+- Each Guest relay instance generates independent username and password values using the existing `SecureRandom` token generator (256 bits per value).
+- Missing, duplicate, malformed and incorrect `Proxy-Authorization` values are rejected with HTTP 407 before a Tor connection is opened.
+- The expected credential bytes are compared using `MessageDigest.isEqual`.
+- Credentials are exposed only while the relay is running and their backing byte arrays are zeroed on close.
+- GeckoView's `GeckoSession.PromptDelegate.onAuthPrompt` responds only when `AuthOptions.Flags.PROXY` is present; it supplies the per-session credentials without showing a user prompt. Other authentication prompts are left to GeckoView's normal handling.
+- The relay supports HTTP CONNECT and absolute-form HTTP requests. It strips proxy-auth headers before forwarding ordinary HTTP requests and converts their request target to origin-form.
+- The relay then opens the existing Tor SOCKS5 connection, forwards domain destinations without local DNS lookup and derives the Tor username from the active eTLD+1 and session nonce.
+- The 1VPN SOCKS5 runtime configuration is unchanged.
 
-GeckoView exposes `GeckoSession.PromptDelegate.onAuthPrompt` and identifies proxy-auth prompts. This makes an authenticated HTTP proxy / HTTP CONNECT front-end a candidate worth prototyping, while keeping Tor's upstream connection SOCKS5. It is **not yet an accepted design**: verify that the pinned artifact supports the needed HTTP proxy preferences, sends a proxy-auth challenge to the delegate, and can supply per-session credentials without user interaction. Verify the process/UID that opens the proxy socket as well.
+Mozilla's GeckoView API has a dedicated `AuthOptions.Flags.PROXY` flag (present in the GeckoView 143 API snapshot and current API documentation), plus `AuthPrompt.confirm(username, password)`. Nova's pinned 149 release is newer than that API snapshot. CI compilation and an actual proxy challenge against the pinned artifact are still required; source documentation alone does not prove the full runtime handshake.
 
-## Required implementation contract
+## Automated coverage added
 
-1. The local relay must reject every request that does not authenticate; never negotiate SOCKS5 no-auth.
-2. Credentials must be generated from a cryptographically secure random source per Guest session, scoped to that session, kept out of logs, and invalidated on shutdown/recovery.
-3. Use a constant-time credential comparison and bounded parsing/timeouts/worker pools.
-4. Keep the Tor upstream SOCKS5 username/password isolation (HMAC-SHA256 site key + session nonce); do not confuse it with local-client authentication.
-5. Preserve fail-closed routing, remote DNS through Tor, site-generation invalidation, UDP/BIND rejection, and identity rotation.
-6. Do not expose a second unauthenticated TCP bridge. Do not use a guessed Gecko preference as evidence of authentication.
-7. Add tests for missing/wrong credentials, successful GeckoView authentication, another app without credentials, session rotation, shutdown, saturation, and no direct fallback.
+- Missing credentials and incorrect credentials receive 407 and do not reach Tor.
+- Valid session credentials permit CONNECT.
+- Different relay instances receive different session credentials; closing a relay makes its credentials unavailable.
+- Ordinary HTTP absolute-form requests are rewritten to origin-form, with proxy-auth headers removed.
+- Tor-side HMAC site isolation, identity rotation, site-switch teardown, remote DNS forwarding, IPv4/IPv6, 24-tunnel capacity and overflow rejection remain covered.
 
-## Release gate
+## Remaining Phase 1 verification
 
-PR #215 must remain unmerged until the chosen front-end is demonstrated end-to-end with the exact pinned GeckoView artifact and the cross-app unauthenticated-client regression is covered. The HTTP CONNECT path is a candidate, not a completed mitigation. CI, independent review and physical-device acceptance remain separate gates.
+1. Pass Android CI (Kotlin/static analysis, JVM tests, ABI debug/release builds and emulator instrumentation).
+2. Confirm the exact GeckoView 149 artifact emits a proxy-auth challenge with the PROXY flag and that the delegate supplies credentials automatically.
+3. Confirm Guest HTTP and HTTPS navigation work through the proxy without direct fallback.
+
+## Phase 2 release gate
+
+Physical-device tests must confirm an unrelated Android app cannot authenticate to the loopback relay, and that shutdown/recovery invalidates stale sessions. Complete independent security reviews and the remaining DNS/IPv6/WebRTC/UDP/QUIC/background-traffic/onion-service acceptance. Keep PR #215 unmerged until these gates pass.

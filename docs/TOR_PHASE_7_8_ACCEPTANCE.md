@@ -7,11 +7,11 @@ The JVM test suite now includes a focused `GuestTorSecurityRegressionTest` in ad
 | Security property | Automated coverage | Evidence boundary |
 |---|---|---|
 | Tor-only routing and Guest separation | `TorFailClosedTest`, `BrowserNetworkRoutingPolicyTest`, `GuestTorSecurityRegressionTest` | Verifies source routing decisions; not device packet capture. |
-| Remote DNS / no local hostname resolution | `GuestTorIsolationRelayTest` forwards SOCKS domain bytes unchanged to a fake Tor SOCKS endpoint; `TorFailClosedTest` checks Gecko remote-DNS preferences | Fake endpoint proves relay behavior only; real resolver path requires a device/network test. |
+| Remote DNS / no local hostname resolution | `GuestTorIsolationRelayTest` checks HTTP CONNECT/absolute-form HTTP requests are translated to SOCKS domain requests and forwarded unchanged to a fake Tor SOCKS endpoint; `TorFailClosedTest` checks Gecko proxy/DNS preferences | Fake endpoint proves relay behavior only; real resolver path requires a device/network test. |
 | Proxy unavailable / daemon loss and recovery | `GuestTorRuntimeStateTest`, `TorProxyAvailabilityTest`, `GuestTorIsolationRelayTest`, `GuestTorSecurityRegressionTest` | Exercises state and socket gates; not an OS-level daemon kill. |
 | Per-site circuit isolation and concurrency | `GuestTorIsolationRelayTest`, `GuestTorBindingGenerationTest`, `GuestTorSiteKeyTest` | Checks distinct site credentials, same-site resource grouping and generation safety. |
 | New Identity / circuit rotation | `GuestTorIsolationRelayTest`, `GuestTorControlCoordinatorTest` | Verifies relay credential rotation and control request behavior; NEWNYM is not an immediate migration guarantee. |
-| IPv6 and UDP/WebRTC bypass | `GuestTorIsolationRelayTest`, `TorFailClosedTest`, `GeckoTorRuntimeConfigTest` | Checks IPv6 destination forwarding to Tor, rejects UDP ASSOCIATE/BIND and verifies WebRTC/IPv6 preferences. It does not prove device-wide leak absence. |
+| IPv6 and UDP/WebRTC bypass | `GuestTorIsolationRelayTest`, `TorFailClosedTest`, `GeckoTorRuntimeConfigTest` | Checks IPv6 destination forwarding, HTTP-proxy-only request handling and WebRTC/IPv6 preferences. The HTTP front-end exposes no UDP/BIND method; it does not prove device-wide leak absence. |
 | Onion-service routing | `GuestTorSiteKeyTest`, `GuestTorSecurityRegressionTest` | Confirms `.onion` is preserved as a SOCKS hostname and forwarded to a fake Tor SOCKS endpoint; real onion reachability remains device/network acceptance. |
 | Guest profile separation | `TorFailClosedTest`, `BrowserNetworkRoutingPolicyTest`, `GuestTorSecurityRegressionTest` | Verifies Guest-only Tor route selection; persistent-storage isolation still requires device validation. |
 
@@ -27,12 +27,6 @@ The tests deliberately use loopback fake SOCKS endpoints and pure JVM state/poli
 
 ## Current result
 
-Phase 7 test coverage is present. The long-lived-tunnel regression now checks the documented 24-tunnel admission limit, verifies payload forwarding on an admitted tunnel, and verifies prompt rejection of an overflow connection. The full Android unit suite and build matrix still must pass on the latest PR head.
+Phase 1's authenticated HTTP proxy implementation and JVM regression coverage are now committed. The long-lived-tunnel test checks the 24-tunnel admission limit and overflow rejection. The new tests cover missing/wrong local credentials, per-session credential uniqueness, HTTP CONNECT, ordinary HTTP request rewriting, Tor-side HMAC isolation, IPv4/IPv6 forwarding and shutdown. Android CI for the latest commit is still running; no pass is claimed yet.
 
-Phase 8 remains **blocked**. The local Guest SOCKS relay currently accepts unauthenticated loopback clients; Android loopback binding is not a per-UID access-control boundary. A second app may be able to reuse the active Guest site's Tor credentials outside Gecko's navigation/firewall path. This requires an architecture-level mitigation and regression coverage before merge. Fresh CodeRabbit/Qodo/Greptile reviews and all required CI checks must also complete. Do not merge PR #215 while this blocker remains, and do not describe phases 7–8 as verified or released.
-
-## Authentication compatibility update
-
-The local SOCKS relay still accepts no-auth clients. The upstream Tor RFC 1929 authentication does not protect the local listener. Nova's pinned GeckoView 149.0.20260330092855 cannot be assumed to support SOCKS5 username/password: Mozilla Bug 122752 remains assigned and its patch is awaiting review. An authenticated HTTP CONNECT front-end using GeckoView's proxy-auth prompt is the next candidate to prototype, but it has not been proven end-to-end. Consequently phase 8 remains blocked and PR #215 must not merge. See `docs/TOR_RELAY_AUTHENTICATION_DECISION.md`.
-
-Physical-device acceptance remains separately pending as listed above.
+Phase 8 remains **blocked pending validation**. The source no longer exposes an unauthenticated SOCKS listener in the Guest GeckoView path. However, JVM tests cannot prove that the exact pinned GeckoView 149 artifact triggers the proxy-auth prompt and automatically supplies credentials, nor can they establish cross-app resistance on a physical Android device. Fresh CodeRabbit/Qodo/Greptile reviews and all required CI checks must also complete. Do not merge PR #215 until these checks pass.
