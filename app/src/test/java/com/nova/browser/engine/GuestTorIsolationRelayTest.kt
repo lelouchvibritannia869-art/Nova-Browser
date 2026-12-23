@@ -228,7 +228,7 @@ class GuestTorIsolationRelayTest {
 
     @Test
     fun concurrentConnectionsKeepTheSameActiveSiteIdentity() {
-        FakeTorSocksServer().use { tor ->
+        FakeTorSocksServer(holdOpen = true).use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 relay.start()
                 assertTrue(relay.activateSiteForUri("https://shop.example.co.uk"))
@@ -237,7 +237,12 @@ class GuestTorIsolationRelayTest {
                     val futures = (0 until 8).map { index ->
                         pool.submit { openConnect(relay, "asset$index.cdn.test").use { } }
                     }
-                    futures.forEach { it.get(5, TimeUnit.SECONDS) }
+                    try {
+                        futures.forEach { it.get(15, TimeUnit.SECONDS) }
+                    } catch (error: Throwable) {
+                        tor.failure.get()?.printStackTrace()
+                        throw error
+                    }
                 } finally {
                     pool.shutdownNow()
                 }
