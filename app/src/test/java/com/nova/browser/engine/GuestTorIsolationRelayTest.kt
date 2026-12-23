@@ -235,7 +235,7 @@ class GuestTorIsolationRelayTest {
                 val pool = Executors.newFixedThreadPool(8)
                 try {
                     val futures = (0 until 8).map { index ->
-                        pool.submit { openConnect(relay, "asset$index.cdn.test").use { } }
+                        pool.submit { openConnect(relay, "asset$index.cdn.test:443").use { } }
                     }
                     try {
                         futures.forEach { it.get(15, TimeUnit.SECONDS) }
@@ -329,9 +329,6 @@ class GuestTorIsolationRelayTest {
             )
             socket.getOutputStream().flush()
             val response = readHttpHeader(socket.getInputStream())
-            if (!response.startsWith("HTTP/1.1 200")) {
-                System.err.println("Guest Tor concurrent CONNECT received: $response")
-            }
             assertTrue("Expected 200 CONNECT response but got $response", response.startsWith("HTTP/1.1 200"))
             return socket
         } catch (error: Throwable) {
