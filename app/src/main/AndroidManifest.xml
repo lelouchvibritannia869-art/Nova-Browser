@@ -2,7 +2,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <application android:zygotePreloadName="com.nova.browser.NovaZygotePreload" tools:replace="android:zygotePreloadName" android:allowBackup="false" android:label="Nova" android:theme="@style/AppTheme" android:usesCleartextTraffic="false">
-        <activity android:name=".NovaFirewallActivity" android:label="Nova Firewall" android:exported="true" />
+        <activity android:name=".NovaFirewallActivity" android:label="Nova Firewall" android:exported="false" />
         <service
             android:name=".security.NovaAutofillService"
             android:label="Nova Password Vault"
