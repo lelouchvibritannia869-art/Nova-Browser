@@ -1,4 +1,5 @@
 package com.nova.browser.engine
+
 internal object GeckoTorRuntimeConfig {
     fun yaml(port: Int): String {
         require(port in 1..65535)
@@ -15,13 +16,18 @@ internal object GeckoTorRuntimeConfig {
               network.trr.mode: 5
               network.dns.disablePrefetch: true
               network.prefetch-next: false
+              network.predictor.enabled: false
               network.http.speculative-parallel-limit: 0
               network.http.http3.enable: false
+              network.http.referer.hideOnionSource: true
+              network.http.referer.trimmingPolicy: 2
+              network.http.referer.XOriginTrimmingPolicy: 2
               media.peerconnection.enabled: false
               privacy.resistFingerprinting: true
               privacy.firstparty.isolate: true
         """.trimIndent() + "\n"
     }
+
     fun oneVpnYaml(port: Int): String {
         require(port in 1..65535)
         return """
@@ -42,5 +48,4 @@ internal object GeckoTorRuntimeConfig {
               media.peerconnection.enabled: false
         """.trimIndent() + "\n"
     }
-
 }
