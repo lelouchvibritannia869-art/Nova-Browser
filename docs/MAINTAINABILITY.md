@@ -64,7 +64,7 @@ The browser Activity now delegates these cohesive responsibilities to focused co
 - `AiCredentialDialogs.kt` owns provider-key dialogs while `AiCredentialStore` remains responsible for encrypted persistence and secret handling.
 - `IsolatedGeckoFindInPageUi.kt` owns the Gecko find dialog; the Activity supplies session identity and page-generation callbacks.
 - `engine/CefriumPendingNavigationTracker.kt` matches asynchronous load-start callbacks to reserved navigations. Every unreserved document load, including same-URL reloads, advances the document generation so stale AI approvals expire.
-- `engine/CefriumPageResourceAccounting.kt` rejects ambiguous URL-only callbacks and exposes an explicit unavailable state rather than presenting ambiguous totals as zero.
+- `engine/CefriumPageResourceAccounting.kt` exposes an explicit unavailable state when the page URL itself is ambiguous. Ambiguous subresource callbacks are discarded from accounting; that can leave an available snapshot incomplete, so availability is not a completeness guarantee.
 - `engine/GuestTorServiceController.kt`, `GuestTorLifecycleCoordinator.kt` and `IsolatedGeckoRuntimeOwner.kt` keep Guest/Tor service and runtime ownership outside the Activity.
 
 These are presentation/lifecycle boundaries, not new product features. The Activity still owns Android lifecycle, navigation, tab/engine state, and security-sensitive policy decisions. Continue extracting one feature boundary at a time; do not make Activity internals public merely to move code.

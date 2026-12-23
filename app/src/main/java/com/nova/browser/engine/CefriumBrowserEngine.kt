@@ -346,20 +346,16 @@ class CefriumBrowserEngine(
                 if (isShuttingDown) return
                 if (url.isNotBlank()) {
                     val normalizedUrl = url.substringBefore('#')
-                    val generation = when (val start = pendingNavigationTracker.consumeLoadStart(
+                    val start = pendingNavigationTracker.consumeLoadStart(
                         normalizedUrl, documentGenerationCounter.get()
-                    )) {
-                        is PendingNavigationStart.Matched -> start.generation
-                        PendingNavigationStart.Stale -> return
-                        PendingNavigationStart.Missing -> {
-                            if (pageResourceAccounting.hasSeenDocumentUrl(normalizedUrl)) {
-                                markPageResourceUrlAmbiguous(normalizedUrl)
-                            }
-                            // Every unreserved load start is a new document, including same-URL
-                            // reloads and history navigations. Agent approvals bind to this value.
-                            documentGenerationCounter.incrementAndGet()
-                        }
-                    }
+                    )
+                    val wasPreviouslySeen = start is PendingNavigationStart.Missing &&
+                        pageResourceAccounting.hasSeenDocumentUrl(normalizedUrl)
+                    val decision = CefriumLoadStartGenerationPolicy.resolve(
+                        start, documentGenerationCounter, wasPreviouslySeen
+                    ) ?: return
+                    if (decision.markPageUrlAmbiguous) markPageResourceUrlAmbiguous(normalizedUrl)
+                    val generation = decision.generation
                     pageResourceAccounting.beginNavigation(url, generation)
                     captureState?.let { if (CefriumBrowserEnginePolicies.isHttpUrl(url)) it.targetUrl = normalizedUrl }
                     onPageStarted?.invoke(url)
