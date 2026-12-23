@@ -6,6 +6,12 @@ import android.widget.Toast
 import com.nova.browser.ai.AiCredentialStore
 import com.nova.browser.ai.AiProvider
 
+/**
+ * Activity-scoped UI for managing provider credentials.
+ *
+ * Credential persistence remains in [AiCredentialStore]; this file only owns
+ * the dialogs so MainActivity does not need to carry their presentation code.
+ */
 internal fun MainActivity.showAiKeyManager() {
     val providers = AiProvider.values()
     AlertDialog.Builder(this).setTitle("Choose AI provider")

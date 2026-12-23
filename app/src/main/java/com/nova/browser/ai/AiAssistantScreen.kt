@@ -2,12 +2,12 @@ package com.nova.browser.ai
 
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
+import android.speech.RecognizerIntent
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
-import android.speech.RecognizerIntent
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -18,25 +18,20 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.Switch
 import android.widget.ScrollView
 import android.widget.Spinner
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import com.nova.browser.MainActivity
+import com.nova.browser.showAiKeyManager
+import com.nova.browser.showAiKeyPrompt
 import com.nova.browser.MainActivity.PageSummaryRequest
 import com.nova.browser.NOVA_HOME_URL
-import com.nova.browser.closeTab
 import com.nova.browser.data.SearchProvider
 import com.nova.browser.engine.BrowserNetworkRoute
 import com.nova.browser.engine.BrowserNetworkRoutingPolicy
 import com.nova.browser.engine.TabMode
-import com.nova.browser.navigate
-import com.nova.browser.persistTabs
-import com.nova.browser.selectTab
-import com.nova.browser.showAiKeyManager
-import com.nova.browser.showAiKeyPrompt
-import com.nova.browser.updateTabCount
 import java.net.URI
 import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicBoolean
@@ -50,11 +45,11 @@ internal fun MainActivity.showAiAssistantScreen() {
     val providerSettings = AiProviderSettings(this)
     val credentials = AiCredentialStore(this)
     val providers = AiProvider.values().toList()
+    lateinit var providerSelection: AiProviderModelSelectionController
     val savedSettings = settings.read()
     var darkMode = savedSettings.darkMode
     var incognito = tab.mode != TabMode.NORMAL || aiTemporaryChatTabs.contains(tab.id)
     var persistentHistory = tab.mode == TabMode.NORMAL && !incognito
-    var autoModel = true
     val dialog = android.app.Dialog(this)
     val root = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -116,25 +111,19 @@ internal fun MainActivity.showAiAssistantScreen() {
         isEnabled = false
         visibility = View.GONE
     }
-    var selectedProvider = providerSettings.provider()
     var modelButton: TextView? = null
     var historyExpanded = false
     var historyList: LinearLayout? = null
-    var lastFailedPrompt: String? = null
-    var lastFailedProvider: AiProvider? = null
-    var lastFailedModel: String? = null
-    var lastFailedHistory: List<AiMessage>? = null
+    val taskState = AiAssistantTaskState()
+    val taskControls = AiAssistantTaskControls(host, taskState) {
+        activeAiRequests[tab.id]?.cancel()
+        AiConversationGenerationRegistry.invalidate(tab.id)
+    }
     var retryAction: Button? = null
     var usageStatusView: TextView? = null
-    var activeAgentRuntime: BrowserAgentRuntime? = null
-    var activeAgentTaskId: String? = null
-    var activeAgentCancelled: AtomicBoolean? = null
-    var activeAgentPlanningCancellation: AiRequestCancellation? = null
 
     fun cancelActiveBrowserAgent() {
-        activeAgentCancelled?.set(true)
-        activeAgentPlanningCancellation?.cancel()
-        activeAgentTaskId?.let { taskId -> activeAgentRuntime?.cancelTask(taskId) }
+        taskState.cancelActiveAgent()
     }
 
     fun colors(): IntArray = if (darkMode) intArrayOf(
@@ -212,119 +201,46 @@ internal fun MainActivity.showAiAssistantScreen() {
     fun addDivider(parent: LinearLayout) {
         parent.addView(View(this).apply { setBackgroundColor(colors()[5]) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply { topMargin = dp(7); bottomMargin = dp(7) })
     }
+    lateinit var conversationRenderer: AiConversationRenderer
     fun renderConversation() {
-        transcript.removeAllViews()
-        val messages = conversations.messages(tab.id, persistentHistory)
-        if (messages.isEmpty()) {
-            val welcome = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(dp(8), dp(30), dp(8), dp(24))
-            }
-            val spark = label("✦", 36f, colors()[6], true).apply { gravity = Gravity.CENTER }
-            welcome.addView(spark)
-            welcome.addView(label("What can I help with?", 23f, colors()[3], true).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(4)) })
-            welcome.addView(label("Ask anything, explore ideas, or build something.", 13f, colors()[4]).apply { gravity = Gravity.CENTER })
-            transcript.addView(welcome)
-            val suggestions = listOf("Brainstorm ideas" to "Explore possibilities", "Write something" to "Draft and improve text", "Write code" to "Build and debug projects", "Learn something" to "Understand new topics")
-            suggestions.chunked(2).forEach { pair ->
-                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                pair.forEach { (title, subtitle) ->
-                    val card = LinearLayout(this).apply {
-                        orientation = LinearLayout.VERTICAL
-                        setPadding(dp(12), dp(12), dp(12), dp(12))
-                        background = rounded(colors()[1], 14, colors()[5])
-                        addView(label("✧  $title", 13f, colors()[3], true))
-                        addView(label(subtitle, 11f, colors()[4]).apply { setPadding(0, dp(5), 0, 0) })
-                        setOnClickListener { messageInput.setText(title); messageInput.setSelection(messageInput.text.length); messageInput.requestFocus() }
-                    }
-                    row.addView(card, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) })
-                }
-                transcript.addView(row)
-            }
-        } else {
-            messages.forEach { message ->
-                val userMessage = message.role == "user"
-                val bubble = TextView(this).apply {
-                    text = message.content
-                    textSize = 14f
-                    setTextColor(colors()[3])
-                    setPadding(dp(13), dp(10), dp(13), dp(10))
-                    background = rounded(if (userMessage) if (darkMode) Color.rgb(59, 44, 89) else Color.rgb(233, 221, 251) else colors()[1], 16, if (userMessage) 0 else colors()[5])
-                }
-                val line = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = if (userMessage) Gravity.END else Gravity.START
-                    setPadding(0, dp(5), 0, dp(5))
-                }
-                if (!userMessage) line.addView(label("Nova · ${selectedProvider.label} · ${providerSettings.model(selectedProvider)}", 11f, colors()[4], true).apply { setPadding(dp(3), 0, 0, dp(4)) })
-                line.addView(bubble, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { width = (resources.displayMetrics.widthPixels * 0.78f).toInt() })
-                transcript.addView(line)
-            }
-        }
-        transcriptScroll.post { transcriptScroll.fullScroll(View.FOCUS_DOWN) }
+        conversationRenderer.render()
     }
 
-    fun showProviderPicker() {
-        val choices = arrayOf("Auto · ${providerSettings.provider().label}") + providers.map { "${it.label} · ${it.defaultModel}" }
-        AlertDialog.Builder(this).setTitle("Choose a model")
-            .setItems(choices) { _, index ->
-                if (index == 0) {
-                    autoModel = true
-                    selectedProvider = providerSettings.provider()
-                } else {
-                    autoModel = false
-                    selectedProvider = providers[index - 1]
-                    providerSettings.save(selectedProvider, providerSettings.model(selectedProvider))
-                }
-                providerSpinner.setSelection(providers.indexOf(selectedProvider).coerceAtLeast(0))
-                modelInput.setText(providerSettings.model(selectedProvider))
-                modelButton?.text = if (autoModel) "Auto" else selectedProvider.label
-                renderConversation()
-            }
-            .setNegativeButton("Edit model ID") { _, _ ->
-                val edit = EditText(this).apply {
-                    setText(providerSettings.model(selectedProvider))
-                    hint = "Provider model ID"
-                    isSingleLine = true
-                }
-                AlertDialog.Builder(this).setTitle("${selectedProvider.label} model")
-                    .setView(edit)
-                    .setPositiveButton("Save") { _, _ ->
-                        providerSettings.save(selectedProvider, edit.text.toString())
-                        modelInput.setText(providerSettings.model(selectedProvider))
-                        renderConversation()
-                    }.setNegativeButton("Cancel", null).show()
-            }.show()
-    }
-    fun currentProvider(): AiProvider = providers.getOrElse(providerSpinner.selectedItemPosition) { selectedProvider }
-    fun discoverProviderModels() {
-        if (tab.mode == TabMode.GUEST) { Toast.makeText(this, "Model discovery is blocked in Guest until provider requests use its verified Tor route.", Toast.LENGTH_LONG).show(); return }
-        val provider = currentProvider(); val key = credentials.getKey(provider)
-        if (key == null) { showAiKeyPrompt(provider); return }
-        usageStatusView?.text = "Discovering ${provider.label} models…"; usageStatusView?.visibility = View.VISIBLE
-        aiExecutor.execute {
-            val result = runCatching { AiProviderModelDiscovery.discover(provider, key) }
-            runOnUiThread {
-                if (!dialog.isShowing) return@runOnUiThread
-                result.onSuccess { models ->
-                    usageStatusView?.visibility = View.GONE
-                    AlertDialog.Builder(host).setTitle("${provider.label} models").setItems(models.toTypedArray()) { _, index ->
-                        val model = models[index]; providerSettings.save(provider, model); selectedProvider = provider
-                        providerSpinner.setSelection(providers.indexOf(provider).coerceAtLeast(0)); modelInput.setText(model); autoModel = false
-                    }.setNegativeButton("Close", null).show()
-                }.onFailure { usageStatusView?.text = it.message ?: "Model discovery failed."; usageStatusView?.visibility = View.VISIBLE }
-            }
-        }
-    }
+    providerSelection = AiProviderModelSelectionController(
+        host = host,
+        tabMode = tab.mode,
+        providerSettings = providerSettings,
+        credentials = credentials,
+        providers = providers,
+        providerSpinner = providerSpinner,
+        modelInput = modelInput,
+        aiExecutor = aiExecutor,
+        isDialogShowing = { dialog.isShowing },
+        usageStatus = { usageStatusView },
+        onKeyRequired = { showAiKeyPrompt(it) },
+        onSelectionChanged = { renderConversation() }
+    )
+    conversationRenderer = AiConversationRenderer(
+        host = host,
+        transcript = transcript,
+        transcriptScroll = transcriptScroll,
+        messageInput = messageInput,
+        messages = { conversations.messages(tab.id, persistentHistory) },
+        providerLabel = { providerSelection.selectedProvider.label },
+        providerModel = { providerSettings.model(providerSelection.selectedProvider) },
+        darkMode = { darkMode },
+        colors = { colors() },
+        createLabel = { value, size, color, bold -> label(value, size, color, bold) },
+        rounded = { color, radius, stroke -> rounded(color, radius, stroke) }
+    )
+    fun showProviderPicker() = providerSelection.showPicker(modelButton)
+    fun currentProvider(): AiProvider = providerSelection.currentProvider()
+    fun discoverProviderModels() = providerSelection.discoverModels()
 
     fun runBrowserAgentPrompt(cleanPrompt: String) {
         // A new agent exchange supersedes any failed ordinary-chat turn. Keeping
         // its retry available could append an older answer after this exchange.
-        lastFailedPrompt = null
-        lastFailedProvider = null
-        lastFailedModel = null
-        lastFailedHistory = null
+        taskState.clearFailedTurn()
         retryAction?.visibility = View.GONE
         val currentTab = tabManager.find(tab.id)
         val agentEngine = engines[tab.id]
@@ -539,10 +455,7 @@ internal fun MainActivity.showAiAssistantScreen() {
         )
         val cancelled = AtomicBoolean(false)
         val planningCancellation = AiRequestCancellation()
-        activeAgentRuntime = runtime
-        activeAgentTaskId = null
-        activeAgentCancelled = cancelled
-        activeAgentPlanningCancellation = planningCancellation
+        taskState.bindAgent(runtime, cancelled, planningCancellation)
         activeBrowserAgentCancellations[tab.id] = { cancelActiveBrowserAgent() }
         cancelButton.isEnabled = true
         cancelButton.visibility = View.VISIBLE
@@ -568,11 +481,7 @@ internal fun MainActivity.showAiAssistantScreen() {
                 conversations.append(tab.id, AiMessage("assistant", message), persistentHistory)
                 renderConversation()
             }
-            if (activeAgentRuntime === runtime) {
-                activeAgentRuntime = null
-                activeAgentTaskId = null
-                activeAgentCancelled = null
-                activeAgentPlanningCancellation = null
+            if (taskState.clearAgentIfCurrent(runtime)) {
                 activeBrowserAgentCancellations.remove(tab.id)
             }
             cancelButton.isEnabled = false
@@ -673,7 +582,7 @@ internal fun MainActivity.showAiAssistantScreen() {
                             taskInstruction, extractedPageResults.toList()
                         )
                         val synthesisCancellation = AiRequestCancellation()
-                        activeAgentPlanningCancellation = synthesisCancellation
+                        taskState.activeAgentPlanningCancellation = synthesisCancellation
                         status.text = "Nova · Comparing sources and preparing results…"
                         aiExecutor.execute {
                             val key = credentials.getKey(provider)
@@ -742,7 +651,7 @@ internal fun MainActivity.showAiAssistantScreen() {
             try {
                 if (cancelled.get() || planningCancellation.isCancelled) { runOnUiThread { finishAgent("Browser task cancelled during planning.") }; return@execute }
                 val task = runtime.startUserTask(taskInstruction, cancellation = planningCancellation)
-                taskId.set(task.id); activeAgentTaskId = task.id
+                taskId.set(task.id); taskState.activeAgentTaskId = task.id
                 if (cancelled.get()) { runtime.cancelTask(task.id); runOnUiThread { finishAgent("Browser task cancelled before the first action.") } }
                 else { val first = runtime.prepareNextStep(task.id, NormalBrowserAgentPermission.BALANCED); runOnUiThread { showAgentGate(first) } }
             } catch (error: Exception) { runOnUiThread { finishAgent("Could not plan browser task: ${error.message ?: "Planning failed."}") } }
@@ -759,7 +668,7 @@ internal fun MainActivity.showAiAssistantScreen() {
                     val builder = AlertDialog.Builder(host).setTitle(if (uncertain) "Saved task needs a fresh start" else "Resume saved task?").setMessage(message)
                     if (!uncertain) builder.setPositiveButton("Resume") { _, _ ->
                         if (cancelled.get()) { finishAgent("Task cancelled before resume."); return@setPositiveButton }
-                        taskId.set(restored.id); activeAgentTaskId = restored.id
+                        taskId.set(restored.id); taskState.activeAgentTaskId = restored.id
                         taskInstruction = restored.userInstruction
                         extractedPageResults.clear()
                         extractedPageResults.addAll(restored.researchSources)
@@ -834,10 +743,7 @@ internal fun MainActivity.showAiAssistantScreen() {
             return
         }
         // A retry remains available until the request has passed reservation and credential checks.
-        lastFailedPrompt = null
-        lastFailedProvider = null
-        lastFailedModel = null
-        lastFailedHistory = null
+        taskState.clearFailedTurn()
         retryAction?.visibility = View.GONE
         if (appendUserMessage) {
             val attachmentLabel = if (attachments.isEmpty()) "" else attachments.joinToString(prefix = "\n[Attachments: ", postfix = "]") { it.displayName.take(80) }
@@ -876,7 +782,7 @@ internal fun MainActivity.showAiAssistantScreen() {
                             val usage = completion.usage?.summary()
                             usageStatusView?.text = usage?.let { "Usage · $it" }.orEmpty()
                             usageStatusView?.visibility = if (usage == null) View.GONE else View.VISIBLE
-                            lastFailedPrompt = null
+                            taskState.clearFailedTurn()
                             retryAction?.visibility = View.GONE
                         }
                     }
@@ -886,10 +792,7 @@ internal fun MainActivity.showAiAssistantScreen() {
                     if (!cancellation.isCancelled) result.exceptionOrNull()?.let { error ->
                         val providerError = error as? AiProviderException
                         if ((providerError?.retryable == true || providerError?.kind == AiFailureKind.AUTHENTICATION) && pageContext == null) {
-                            lastFailedPrompt = cleanPrompt
-                            lastFailedProvider = provider
-                            lastFailedModel = model
-                            lastFailedHistory = historySnapshot
+                            taskState.rememberFailedTurn(cleanPrompt, provider, model, historySnapshot)
                             retryAction?.visibility = View.VISIBLE
                         }
                         Toast.makeText(this, error.message ?: "AI request failed", Toast.LENGTH_LONG).show()
@@ -905,10 +808,7 @@ internal fun MainActivity.showAiAssistantScreen() {
             AiConversationGenerationRegistry.inFlightTabs.remove(tab.id)
             if (pendingPageSummaryRequest === pageRequest) pendingPageSummaryRequest = null
             if (!appendUserMessage && pageContext == null) {
-                lastFailedPrompt = cleanPrompt
-                lastFailedProvider = provider
-                lastFailedModel = model
-                lastFailedHistory = historySnapshot
+                taskState.rememberFailedTurn(cleanPrompt, provider, model, historySnapshot)
                 retryAction?.visibility = View.VISIBLE
             }
             Toast.makeText(this, error.message ?: "Could not start AI request", Toast.LENGTH_LONG).show()
@@ -950,10 +850,11 @@ internal fun MainActivity.showAiAssistantScreen() {
     actionButton("Summarize page") { /* wired below after runPrompt is defined */ }
     actionButton("API key") { showAiKeyPrompt(currentProvider()) }
     retryAction = actionButton("Retry last") {
-        val retryPrompt = lastFailedPrompt
-        val retryProvider = lastFailedProvider
-        val retryModel = lastFailedModel
-        val retryHistory = lastFailedHistory
+        val retry = taskState.failedTurn
+        val retryPrompt = retry?.prompt
+        val retryProvider = retry?.provider
+        val retryModel = retry?.model
+        val retryHistory = retry?.history
         if (retryPrompt != null && retryProvider != null && retryModel != null && retryHistory != null) {
             if (currentProvider() != retryProvider) {
                 Toast.makeText(this, "Retrying with " + retryProvider.label + ", the provider used for the failed request", Toast.LENGTH_LONG).show()
@@ -972,10 +873,7 @@ internal fun MainActivity.showAiAssistantScreen() {
         activeAiRequests[tab.id]?.cancel()
         AiConversationGenerationRegistry.invalidate(tab.id)
         if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
-        lastFailedPrompt = null
-        lastFailedProvider = null
-        lastFailedModel = null
-        lastFailedHistory = null
+        taskState.clearFailedTurn()
         retryAction?.visibility = View.GONE
         usageStatusView?.visibility = View.GONE
         conversations.clear(tab.id, persistentHistory)
@@ -994,10 +892,7 @@ internal fun MainActivity.showAiAssistantScreen() {
         cancelActiveBrowserAgent()
         activeAiRequests[tab.id]?.cancel()
         AiConversationGenerationRegistry.invalidate(tab.id)
-        lastFailedPrompt = null
-        lastFailedProvider = null
-        lastFailedModel = null
-        lastFailedHistory = null
+        taskState.clearFailedTurn()
         retryAction?.visibility = View.GONE
         usageStatusView?.visibility = View.GONE
         conversations.clear(tab.id, persistentHistory)
@@ -1014,7 +909,7 @@ internal fun MainActivity.showAiAssistantScreen() {
         visibility = View.GONE
         val recent = conversations.messages(tab.id, persistentHistory).takeLast(6)
         if (recent.isEmpty()) addView(label("No messages in this chat yet.", 12f, colors()[4]))
-        else recent.forEach { addView(label("${if (it.role == "user") "You" else selectedProvider.label}: ${it.content.take(100)}", 12f, colors()[3]).apply { setPadding(dp(5), dp(5), dp(5), dp(5)) }) }
+        else recent.forEach { addView(label("${if (it.role == "user") "You" else providerSelection.selectedProvider.label}: ${it.content.take(100)}", 12f, colors()[3]).apply { setPadding(dp(5), dp(5), dp(5), dp(5)) }) }
     }
     settingsPanel.addView(historyList!!)
     addDivider(settingsPanel)
@@ -1103,7 +998,7 @@ internal fun MainActivity.showAiAssistantScreen() {
         }.show()
     }
     composerControls.addView(plusButton, LinearLayout.LayoutParams(dp(38), dp(38)))
-    modelButton = chip(if (autoModel) "Auto" else selectedProvider.label) { showProviderPicker() }
+    modelButton = chip(if (providerSelection.autoModel) "Auto" else providerSelection.selectedProvider.label) { showProviderPicker() }
     composerControls.addView(modelButton!!, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)).apply { leftMargin = dp(6) })
     composerControls.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
     val attachmentStatus = label("No attachments", 10f, colors()[4])
@@ -1132,26 +1027,22 @@ internal fun MainActivity.showAiAssistantScreen() {
     composer.addView(label("Attachments apply to one message only; reattach them for follow-ups. AI can make mistakes.", 10f, colors()[4]).apply { gravity = Gravity.CENTER; setPadding(0, dp(5), 0, 0) })
     root.addView(composer)
 
-    var lastCatalogProvider = selectedProvider
+    var lastCatalogProvider = providerSelection.selectedProvider
     providerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
         override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
             val provider = providers.getOrElse(position) { AiProvider.PERPLEXITY }
             modelInput.setText(providerSettings.model(provider))
-            if (provider != lastCatalogProvider) { lastCatalogProvider = provider; credentials.getKey(provider)?.let { it.fill('\u0000'); discoverProviderModels() } }
+            if (provider != lastCatalogProvider) {
+                lastCatalogProvider = provider
+                providerSelection.selectProvider(provider)
+                modelButton?.text = provider.label
+                credentials.getKey(provider)?.let { it.fill('\u0000'); discoverProviderModels() }
+            }
         }
     }
     messageInput.setOnEditorActionListener { _, actionId, _ ->
         if (actionId == EditorInfo.IME_ACTION_SEND) { submitComposer(); true } else false
-    }
-    cancelButton.setOnClickListener {
-        if (activeAgentRuntime != null) {
-            cancelActiveBrowserAgent()
-        } else {
-            activeAiRequests[tab.id]?.cancel()
-            AiConversationGenerationRegistry.invalidate(tab.id)
-        }
-        Toast.makeText(this, "Cancelling the AI request…", Toast.LENGTH_SHORT).show()
     }
     val summaryRoute = BrowserNetworkRoutingPolicy.select(tab.mode, settings.read().oneVpnEnabled, if (tab.engineOverride) tab.engine else null).route
     val summaryAction = quickActions.getChildAt(0) as? Button
@@ -1201,15 +1092,7 @@ internal fun MainActivity.showAiAssistantScreen() {
     summaryAction?.isEnabled = tab.mode != TabMode.GUEST && summaryRoute == BrowserNetworkRoute.DIRECT
     cancelButton.setTextColor(colors()[3])
     cancelButton.background = rounded(colors()[2], 12)
-    cancelButton.setOnClickListener {
-        if (activeAgentRuntime != null) {
-            cancelActiveBrowserAgent()
-        } else {
-            activeAiRequests[tab.id]?.cancel()
-            AiConversationGenerationRegistry.invalidate(tab.id)
-        }
-        Toast.makeText(this, "Cancelling the AI request…", Toast.LENGTH_SHORT).show()
-    }
+    taskControls.bindCancelButton(cancelButton)
     mainPanel.addView(cancelButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)).apply { topMargin = dp(6) })
     cancelButton.visibility = View.GONE
     renderConversation()

@@ -70,7 +70,7 @@ class CefriumBrowserEngine(
     private val pendingNavigationTracker = CefriumPendingNavigationTracker()
     private val dataSaverStats = DataSaverStatsRepository(browserContext)
     @Volatile private var captureState: CefriumOfflineCaptureState? = null
-    var onPageDataUsageChanged: ((Long, Int) -> Unit)? = null
+    var onPageDataUsageChanged: ((CefriumPageDataUsage) -> Unit)? = null
     var onOfflineCaptureFinished: ((OfflineSnapshotRecord?, String?) -> Unit)? = null
 
     private var active = false
@@ -225,7 +225,7 @@ class CefriumBrowserEngine(
                     val generation = pageResourceAccounting.currentGeneration
                     handler.post {
                         if (!isShuttingDown && pageResourceAccounting.currentGeneration == generation) {
-                            onPageDataUsageChanged?.invoke(currentPageBytes.get(), currentPageBlockedRequests.get())
+                            onPageDataUsageChanged?.invoke(pageDataUsage())
                         }
                     }
                 }
@@ -346,20 +346,16 @@ class CefriumBrowserEngine(
                 if (isShuttingDown) return
                 if (url.isNotBlank()) {
                     val normalizedUrl = url.substringBefore('#')
-                    val generation = when (val start = pendingNavigationTracker.consumeLoadStart(
+                    val start = pendingNavigationTracker.consumeLoadStart(
                         normalizedUrl, documentGenerationCounter.get()
-                    )) {
-                        is PendingNavigationStart.Matched -> start.generation
-                        PendingNavigationStart.Stale -> return
-                        PendingNavigationStart.Missing -> {
-                            if (pageResourceAccounting.hasSeenDocumentUrl(normalizedUrl)) {
-                                markPageResourceUrlAmbiguous(normalizedUrl)
-                                documentGenerationCounter.get()
-                            } else {
-                                documentGenerationCounter.incrementAndGet()
-                            }
-                        }
-                    }
+                    )
+                    val wasPreviouslySeen = start is PendingNavigationStart.Missing &&
+                        pageResourceAccounting.hasSeenDocumentUrl(normalizedUrl)
+                    val decision = CefriumLoadStartGenerationPolicy.resolve(
+                        start, documentGenerationCounter, wasPreviouslySeen
+                    ) ?: return
+                    if (decision.markPageUrlAmbiguous) markPageResourceUrlAmbiguous(normalizedUrl)
+                    val generation = decision.generation
                     pageResourceAccounting.beginNavigation(url, generation)
                     captureState?.let { if (CefriumBrowserEnginePolicies.isHttpUrl(url)) it.targetUrl = normalizedUrl }
                     onPageStarted?.invoke(url)
@@ -378,9 +374,7 @@ class CefriumBrowserEngine(
                     pendingNavigationTracker.remove(browser.url.orEmpty())
                     browser.url.orEmpty().takeIf { it.isNotBlank() }?.let { onPageFinished?.invoke(it) }
                     scheduleCaptureFinish()
-                    val bytes = currentPageBytes.get()
-                    val blocked = currentPageBlockedRequests.get()
-                    onPageDataUsageChanged?.invoke(bytes, blocked)
+                    onPageDataUsageChanged?.invoke(pageDataUsage())
                 }
             }
         })
@@ -478,7 +472,7 @@ class CefriumBrowserEngine(
         if (!pageResourceAccounting.markPageUrlAmbiguous(url)) return
         handler.post {
             if (!isShuttingDown && pageResourceAccounting.currentGeneration == generation) {
-                onPageDataUsageChanged?.invoke(currentPageBytes.get(), currentPageBlockedRequests.get())
+                onPageDataUsageChanged?.invoke(pageDataUsage())
             }
         }
     }
@@ -543,7 +537,7 @@ class CefriumBrowserEngine(
         if (offlineSnapshotId == snapshotId) return false
         return offlineSnapshots.remove(snapshotId)
     }
-    fun pageDataUsage(): Pair<Long, Int> = currentPageBytes.get() to currentPageBlockedRequests.get()
+    fun pageDataUsage(): CefriumPageDataUsage = pageResourceAccounting.snapshot()
 
     private fun scheduleCaptureFinish() {
         if (isShuttingDown) return
