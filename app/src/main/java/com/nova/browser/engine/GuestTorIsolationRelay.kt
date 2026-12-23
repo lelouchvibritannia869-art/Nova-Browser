@@ -111,11 +111,19 @@ internal class GuestTorIsolationRelay(
         localPort
     }
 
-    fun clientCredentialsOrNull(): GuestTorProxyCredentials? = synchronized(lock) {
-        if (!running || closed) return null
-        val username = clientUsername ?: return null
-        val password = clientPassword ?: return null
-        GuestTorProxyCredentials(username.toString(StandardCharsets.US_ASCII), password.toString(StandardCharsets.US_ASCII))
+    fun clientCredentialsOrNull(): GuestTorProxyCredentials? {
+        return synchronized(lock) {
+            val username = clientUsername
+            val password = clientPassword
+            if (!running || closed || username == null || password == null) {
+                null
+            } else {
+                GuestTorProxyCredentials(
+                    username.toString(StandardCharsets.US_ASCII),
+                    password.toString(StandardCharsets.US_ASCII),
+                )
+            }
+        }
     }
 
     /**
@@ -268,6 +276,7 @@ internal class GuestTorIsolationRelay(
             tunnelSlotReserved = false
             upstream = null
         } catch (_: Exception) {
+            // Fail closed without logging proxy credentials, headers, or requested destinations.
         } finally {
             if (!handedOff) closeTracked(client)
             upstream?.let(::closeTracked)
