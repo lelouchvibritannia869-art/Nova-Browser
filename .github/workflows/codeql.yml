@@ -27,7 +27,7 @@ jobs:
           distribution: temurin
           java-version: '25'
       - name: Set up Android SDK
-        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v6.5.0
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
       - name: Accept Android SDK licenses
         shell: bash
         run: |
@@ -43,13 +43,13 @@ jobs:
         with:
           gradle-version: '9.7.1' 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v6.5.0
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           languages: java-kotlin
           build-mode: manual
       - name: Build Kotlin sources for CodeQL extraction
         run: ./gradlew --no-daemon :app:compileDebugKotlin
       - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v6.5.0
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           category: '/language:java-kotlin'
