@@ -147,6 +147,11 @@ class GuestTorIsolationRelayTest {
                     awaitRecords(tor, 25)
                     tunnels += openSocksTunnel(localPort, "late.example.net")
                     awaitRecords(tor, 26)
+                    val lateTunnel = tunnels.last()
+                    val probe = "payload-after-late-handshake".toByteArray(StandardCharsets.US_ASCII)
+                    lateTunnel.getOutputStream().write(probe)
+                    lateTunnel.getOutputStream().flush()
+                    assertEquals(probe.toList(), readExact(lateTunnel.getInputStream(), probe.size).toList())
                 } finally {
                     tunnels.forEach { runCatching { it.close() } }
                 }
@@ -388,7 +393,12 @@ class GuestTorIsolationRelayTest {
                     output.flush()
                     if (holdOpen) {
                         val buffer = ByteArray(256)
-                        while (input.read(buffer) >= 0) Unit
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            output.flush()
+                        }
                     }
                 } catch (error: Throwable) {
                     failure.compareAndSet(null, error)

@@ -47,10 +47,13 @@ internal class GuestTorServiceController(
     val isBound: Boolean get() = bound
     val controlSnapshot: GuestTorControlSnapshot? get() = controlCoordinator?.snapshot
 
-    fun requestNewCircuit(): Boolean = controlCoordinator?.requestNewCircuit() == true
+    fun requestNewCircuit(onComplete: (Result<Unit>) -> Unit = {}): Boolean =
+        controlCoordinator?.requestNewCircuit(onComplete) == true
 
-    fun requestNewIdentity(onApplied: () -> Unit): Boolean =
-        controlCoordinator?.requestNewIdentity(onApplied) == true
+    fun requestNewIdentity(
+        onApplied: () -> Unit,
+        onComplete: (Result<Unit>) -> Unit,
+    ): Boolean = controlCoordinator?.requestNewIdentity(onApplied, onComplete) == true
 
     /** True only after the active SOCKS port has passed the Tor exit check. */
     val isReady: Boolean

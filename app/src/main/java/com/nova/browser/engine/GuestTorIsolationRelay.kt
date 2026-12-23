@@ -20,6 +20,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -46,6 +47,7 @@ internal class GuestTorIsolationRelay(
     private val lock = Any()
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val threadIds = AtomicInteger()
+    private val tunnelSlots = java.util.concurrent.Semaphore(24)
 
     // Handshakes never share a pool with long-lived socket pumps. A busy set of
     // tunnels therefore cannot starve the accept/handshake path.
@@ -213,6 +215,9 @@ internal class GuestTorIsolationRelay(
     private fun handleClient(client: Socket, context: SiteContext) {
         var upstream: Socket? = null
         var handedOff = false
+        var tunnelSlotReserved = false
+        val slotReleased = AtomicBoolean(false)
+        val releaseSlot = { if (slotReleased.compareAndSet(false, true)) tunnelSlots.release() }
         try {
             client.soTimeout = HANDSHAKE_TIMEOUT_MS
             val clientInput = client.getInputStream()
@@ -221,24 +226,26 @@ internal class GuestTorIsolationRelay(
                 return
             }
             val request = readConnectRequest(clientInput, clientOutput) ?: return
-            if (!isCurrent(context)) {
+            if (!isCurrent(context)) return
+            if (!tunnelSlots.tryAcquire()) {
+                writeFailureReply(clientOutput, GENERAL_FAILURE)
                 return
             }
-
+            tunnelSlotReserved = true
             val establishedUpstream = openTorConnection(context, request, clientOutput) ?: return
             upstream = establishedUpstream
-            if (!startTunnel(client, establishedUpstream, context)) {
+            if (!startTunnel(client, establishedUpstream, context, releaseSlot)) {
                 return
             }
             handedOff = true
+            tunnelSlotReserved = false
             upstream = null
         } catch (_: Exception) {
             upstream?.let(::closeTracked)
         } finally {
-            if (!handedOff) {
-                closeTracked(client)
-            }
+            if (!handedOff) closeTracked(client)
             upstream?.let(::closeTracked)
+            if (tunnelSlotReserved) releaseSlot()
         }
     }
 
@@ -267,6 +274,10 @@ internal class GuestTorIsolationRelay(
         val request = readSocksMessage(input)
         if (request.commandOrReply != CONNECT_COMMAND) {
             writeFailureReply(output, COMMAND_NOT_SUPPORTED)
+            return null
+        }
+        if (request.raw.takeLast(2).all { it == 0.toByte() }) {
+            writeFailureReply(output, GENERAL_FAILURE)
             return null
         }
         return request
@@ -358,7 +369,7 @@ internal class GuestTorIsolationRelay(
         }
     }
 
-    private fun startTunnel(client: Socket, upstream: Socket, context: SiteContext): Boolean {
+    private fun startTunnel(client: Socket, upstream: Socket, context: SiteContext, releaseSlot: () -> Unit): Boolean {
         client.soTimeout = SOCKET_NO_TIMEOUT
         upstream.soTimeout = SOCKET_NO_TIMEOUT
         val remainingDirections = AtomicInteger(TUNNEL_DIRECTION_COUNT)
@@ -367,16 +378,14 @@ internal class GuestTorIsolationRelay(
             closeTracked(upstream)
         }
         val pumpsSubmitted = synchronized(lock) {
-            if (!isCurrentLocked(context) || !safeTorReady()) {
-                false
-            } else {
-                tunnelWorkers.execute {
-                    pump(client, upstream, remainingDirections, closePair)
-                }
-                tunnelWorkers.execute {
-                    pump(upstream, client, remainingDirections, closePair)
-                }
+            if (!isCurrentLocked(context) || !safeTorReady()) false else try {
+                tunnelWorkers.execute { pump(client, upstream, remainingDirections, closePair, releaseSlot) }
+                tunnelWorkers.execute { pump(upstream, client, remainingDirections, closePair, releaseSlot) }
                 true
+            } catch (_: RejectedExecutionException) {
+                closePair()
+                releaseSlot()
+                false
             }
         }
         return pumpsSubmitted
@@ -385,7 +394,9 @@ internal class GuestTorIsolationRelay(
     private fun pump(source: Socket,
         destination: Socket,
         remainingDirections: AtomicInteger,
-        closePair: () -> Unit) {
+        closePair: () -> Unit,
+        releaseSlot: () -> Unit,
+    ) {
         try {
             val input = source.getInputStream()
             val output = destination.getOutputStream()
@@ -404,6 +415,7 @@ internal class GuestTorIsolationRelay(
         } finally {
             if (remainingDirections.decrementAndGet() == 0) {
                 closePair()
+                releaseSlot()
             }
         }
     }
@@ -449,9 +461,7 @@ internal class GuestTorIsolationRelay(
             else -> throw IllegalStateException("Unsupported SOCKS5 address type.")
         }
         val port = readExact(input, 2)
-        if (port[0].toInt() == 0 && port[1].toInt() == 0) {
-            throw IllegalStateException("Invalid SOCKS5 destination port.")
-        }
+        // A successful Tor SOCKS reply may legally carry a zero BND.PORT.
         return SocksMessage(header[1].toInt() and 0xff, header + address + port)
     }
 

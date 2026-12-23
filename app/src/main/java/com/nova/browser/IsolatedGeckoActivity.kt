@@ -177,21 +177,31 @@ class IsolatedGeckoActivity : ComponentActivity() {
             .setTitle("Guest Tor status")
             .setMessage(message)
             .setPositiveButton("New Circuit") { _, _ ->
-                if (torController?.requestNewCircuit() == true) {
-                    Toast.makeText(this, "Requested fresh Tor circuits.", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this, "Tor control is unavailable.", Toast.LENGTH_LONG).show()
-                }
+                val accepted = torController?.requestNewCircuit { result ->
+                    runOnUiThread {
+                        val message = if (result.isSuccess) "Requested fresh Tor circuits. Tor may rate-limit this request."
+                            else "Tor rejected the new-circuit request."
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    }
+                } == true
+                if (!accepted) Toast.makeText(this, "Tor control is unavailable.", Toast.LENGTH_LONG).show()
             }
             .setNeutralButton("New Identity") { _, _ ->
-                val accepted = torController?.requestNewIdentity {
-                    guestTorRelay?.rotateIdentity()
-                } == true
-                Toast.makeText(
-                    this,
-                    if (accepted) "Requested a new Tor identity; active site streams are being closed." else "Tor control is unavailable.",
-                    Toast.LENGTH_LONG
-                ).show()
+                val relayForRequest = guestTorRelay
+                val accepted = torController?.requestNewIdentity(
+                    onApplied = { relayForRequest?.rotateIdentity() },
+                    onComplete = { result ->
+                        runOnUiThread {
+                            val message = if (result.isSuccess) {
+                                "New identity applied locally; old site streams were closed. Tor circuit changes may be delayed or rate-limited."
+                            } else {
+                                "New Identity failed. The previous local identity remains active."
+                            }
+                            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                ) == true
+                if (!accepted) Toast.makeText(this, "Tor control is unavailable.", Toast.LENGTH_LONG).show()
             }
             .setNegativeButton("Close", null)
             .show()
@@ -309,20 +319,21 @@ class IsolatedGeckoActivity : ComponentActivity() {
                         runOnUiThread { status.text = "Guest · Tor unavailable" }
                         return GeckoResult.fromValue(AllowOrDeny.DENY)
                     }
-                    // Called before every top-level document load, including redirects.
-                    // Switch site identity before Gecko can issue the new page requests.
-                    if (guest && guestTorRelay?.activateSiteForUri(request.uri) != true) {
-                        runOnUiThread { status.text = "Guest · Tor isolation unavailable" }
-                        return GeckoResult.fromValue(AllowOrDeny.DENY)
-                    }
                     val blocked = if (!BrowserFirewallRuntimeState.isEnabled(this@IsolatedGeckoActivity)) {
                         false
                     } else {
                         val firewallPolicy = firewallRules.policySnapshot()
                         BrowserFirewallPolicy.shouldBlock(request.uri, firewallPolicy.rules, firewallPolicy.available)
                     }
-                    if (blocked) BrowserFirewallRuntimeState.recordCustomRuleBlock(this@IsolatedGeckoActivity)
-                    return GeckoResult.fromValue(if (blocked) AllowOrDeny.DENY else AllowOrDeny.ALLOW)
+                    if (blocked) {
+                        BrowserFirewallRuntimeState.recordCustomRuleBlock(this@IsolatedGeckoActivity)
+                        return GeckoResult.fromValue(AllowOrDeny.DENY)
+                    }
+                    if (guest && guestTorRelay?.activateSiteForUri(request.uri) != true) {
+                        runOnUiThread { status.text = "Guest · Tor isolation unavailable" }
+                        return GeckoResult.fromValue(AllowOrDeny.DENY)
+                    }
+                    return GeckoResult.fromValue(AllowOrDeny.ALLOW)
                 }
             }
             GeckoPageReaderBridge.registerSession(next, pageReaderOwnerId)

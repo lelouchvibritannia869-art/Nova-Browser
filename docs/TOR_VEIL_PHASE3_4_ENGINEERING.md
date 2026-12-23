@@ -14,7 +14,7 @@ Guardian Project's bundled `TorService` generates a default `SOCKSPort auto` dir
 
 ## Phase 4 — fail-closed routing hardening
 
-The Guest Gecko navigation callback and app-level navigation entry point independently require all of: Guest Tor mode, no recorded Tor-loss state, a verified-ready controller, an active service binding, and a valid live Tor SOCKS port. Requests are denied synchronously if any condition fails. The per-site relay also rejects new connections unless Tor remains verified and a top-level site identity is active. Relay shutdown closes established sockets before the Gecko session is suspended. This supplements runtime shutdown, Gecko session deactivation, download/AI cancellation, and explicit verified-recovery flow.
+The Guest Gecko navigation callback and app-level navigation entry point independently require all of: Guest Tor mode, no recorded Tor-loss state, a verified-ready controller, an active service binding, and a valid recorded Tor SOCKS port. This is a state/range check, not a synchronous probe of the listener. If the listener stops before the loss event updates the controller, the relay’s subsequent connection attempt still fails closed rather than falling back directly. Firewall-denied navigations are rejected before the relay site identity is changed. The per-site relay also rejects new connections unless Tor remains verified and a top-level site identity is active. Relay shutdown closes established sockets before the Gecko session is suspended. This supplements runtime shutdown, Gecko session deactivation, download/AI cancellation, and explicit verified-recovery flow.
 
 ## Validation boundary
 

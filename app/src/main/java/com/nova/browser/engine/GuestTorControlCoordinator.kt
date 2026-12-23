@@ -34,6 +34,8 @@ internal class GuestTorControlCoordinator(
     private val streams = ConcurrentHashMap<String, String>()
     private val relays = ConcurrentHashMap<String, String>()
     private val current = AtomicReference(GuestTorControlSnapshot())
+    private val stateLock = Any()
+    private var stateVersion = 0L
 
     val snapshot: GuestTorControlSnapshot get() = current.get()
 
@@ -42,18 +44,28 @@ internal class GuestTorControlCoordinator(
         return try {
             connection.setEventHandler(object : EventHandler {
                 override fun circuitStatus(status: String, circID: String, path: String) {
-                    circuits[circID] = status
-                    publishCounts()
+                    synchronized(stateLock) {
+                        if (status == "CLOSED" || status == "FAILED") circuits.remove(circID)
+                        else circuits[circID] = status
+                        stateVersion += 1L
+                        publishCountsLocked()
+                    }
                 }
                 override fun streamStatus(status: String, streamID: String, target: String) {
-                    streams[streamID] = status
-                    if (status == "CLOSED" || status == "FAILED") streams.remove(streamID)
-                    publishCounts()
+                    synchronized(stateLock) {
+                        if (status == "CLOSED" || status == "FAILED") streams.remove(streamID)
+                        else streams[streamID] = status
+                        stateVersion += 1L
+                        publishCountsLocked()
+                    }
                 }
                 override fun orConnStatus(status: String, orName: String) {
-                    relays[orName] = status
-                    if (status == "CLOSED" || status == "FAILED") relays.remove(orName)
-                    publishCounts()
+                    synchronized(stateLock) {
+                        if (status == "CLOSED" || status == "FAILED") relays.remove(orName)
+                        else relays[orName] = status
+                        stateVersion += 1L
+                        publishCountsLocked()
+                    }
                 }
                 override fun bandwidthUsed(read: Long, written: Long) = Unit
                 override fun newDescriptors(orList: MutableList<String>) = Unit
@@ -72,26 +84,28 @@ internal class GuestTorControlCoordinator(
         }
     }
 
-    fun requestNewCircuit(): Boolean = submit {
-        // NEWNYM asks Tor to use clean circuits for subsequent streams; it is
-        // deliberately a request, not a promise that existing streams migrate.
+    fun requestNewCircuit(onComplete: (Result<Unit>) -> Unit = {}): Boolean = submit({
+        // NEWNYM requests clean circuits for subsequent streams; it does not
+        // promise that existing streams migrate immediately.
         connection.signal("NEWNYM")
         refreshNow()
-    }
+    }, onComplete)
 
-    fun requestNewIdentity(onApplied: () -> Unit): Boolean = submit {
+    fun requestNewIdentity(onApplied: () -> Unit, onComplete: (Result<Unit>) -> Unit): Boolean = submit({
         connection.signal("NEWNYM")
         onApplied()
         refreshNow()
-    }
+    }, onComplete)
 
-    fun refresh(): Boolean = submit { refreshNow() }
+    fun refresh(): Boolean = submit({ refreshNow() })
 
-    private fun submit(action: () -> Unit): Boolean {
+    private fun submit(action: () -> Unit, onComplete: (Result<Unit>) -> Unit = {}): Boolean {
         if (!started.get() || closed.get()) return false
         return try {
             commands.execute {
-                if (!closed.get()) runCatching(action)
+                val result = if (closed.get()) Result.failure(IllegalStateException("Tor control is closed."))
+                    else runCatching(action)
+                runCatching { onComplete(result) }
             }
             true
         } catch (_: RejectedExecutionException) {
@@ -101,34 +115,46 @@ internal class GuestTorControlCoordinator(
 
     private fun refreshNow() {
         if (closed.get()) return
+        val versionAtQueryStart = synchronized(stateLock) { stateVersion }
         val bootstrap = runCatching { connection.getInfo("status/bootstrap-phase") }.getOrNull().orEmpty()
         val established = runCatching { connection.getInfo("status/circuit-established") }.getOrNull() == "1"
-        replaceStates(circuits, runCatching { connection.getInfo("circuit-status") }.getOrNull().orEmpty())
-        replaceStates(streams, runCatching { connection.getInfo("stream-status") }.getOrNull().orEmpty())
-        replaceStates(relays, runCatching { connection.getInfo("orconn-status") }.getOrNull().orEmpty())
+        val circuitStatus = runCatching { connection.getInfo("circuit-status") }.getOrNull().orEmpty()
+        val streamStatus = runCatching { connection.getInfo("stream-status") }.getOrNull().orEmpty()
+        val relayStatus = runCatching { connection.getInfo("orconn-status") }.getOrNull().orEmpty()
         val summary = bootstrap.substringAfter("SUMMARY=", bootstrap.ifBlank { "Tor control connected" })
             .substringBefore('\n').take(120)
-        current.set(
-            GuestTorControlSnapshot(
-                bootstrapSummary = summary,
-                circuitCount = circuits.size,
-                builtCircuits = circuits.values.count { it == "BUILT" },
-                activeStreams = streams.values.count { it in ACTIVE_STREAM_STATES },
-                connectedRelays = relays.values.count { it == "CONNECTED" },
-                circuitEstablished = established,
-            ),
-        )
+        synchronized(stateLock) {
+            if (stateVersion == versionAtQueryStart) {
+                replaceStates(circuits, circuitStatus)
+                replaceStates(streams, streamStatus)
+                replaceStates(relays, relayStatus)
+            }
+            current.set(
+                GuestTorControlSnapshot(
+                    bootstrapSummary = summary,
+                    circuitCount = circuits.size,
+                    builtCircuits = circuits.values.count { it == "BUILT" },
+                    activeStreams = streams.values.count { it in ACTIVE_STREAM_STATES },
+                    connectedRelays = relays.values.count { it == "CONNECTED" },
+                    circuitEstablished = established,
+                ),
+            )
+        }
     }
 
     private fun replaceStates(target: ConcurrentHashMap<String, String>, raw: String) {
         target.clear()
         raw.lineSequence().map(String::trim).filter(String::isNotEmpty).forEach { line ->
             val parts = line.split(' ', limit = 3)
-            if (parts.size >= 2) target[parts[0]] = parts[1].substringBefore(' ')
+            if (parts.size >= 2) {
+                val status = parts[1].substringBefore(' ')
+                if (status == "CLOSED" || status == "FAILED") target.remove(parts[0])
+                else target[parts[0]] = status
+            }
         }
     }
 
-    private fun publishCounts() {
+    private fun publishCountsLocked() {
         val previous = current.get()
         current.set(
             previous.copy(
