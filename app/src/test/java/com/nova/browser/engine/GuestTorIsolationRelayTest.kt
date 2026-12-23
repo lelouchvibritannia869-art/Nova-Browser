@@ -126,6 +126,37 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
+    fun websocketUpgradeHeadersArePreservedByTheHttpProxy() {
+        FakeTorSocksServer(holdOpen = true).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("http://example.com"))
+                val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                Socket().use { socket ->
+                    socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+                    socket.soTimeout = 3_000
+                    val token = Base64.getEncoder().encodeToString(
+                        "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+                    )
+                    socket.getOutputStream().write(
+                        ("GET http://example.com/chat HTTP/1.1\r\nHost: example.com\r\n" +
+                            "Connection: Upgrade\r\nUpgrade: websocket\r\n" +
+                            "Proxy-Authorization: Basic $token\r\n\r\n")
+                            .toByteArray(StandardCharsets.ISO_8859_1),
+                    )
+                    socket.getOutputStream().flush()
+                    val forwarded = readHttpHeader(socket.getInputStream())
+                    assertTrue(forwarded.startsWith("GET /chat HTTP/1.1\r\n"))
+                    assertTrue(forwarded.contains("Connection: Upgrade"))
+                    assertTrue(forwarded.contains("Upgrade: websocket"))
+                    assertFalse(forwarded.contains("Proxy-Authorization"))
+                }
+                awaitRecords(tor, 1)
+            }
+        }
+    }
+
+    @Test
     fun identityRotationChangesTorCredentialsForTheSameSite() {
         FakeTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
