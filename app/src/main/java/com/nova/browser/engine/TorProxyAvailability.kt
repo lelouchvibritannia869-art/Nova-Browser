@@ -93,7 +93,7 @@ object TorProxyAvailability {
     }.getOrDefault(false)
 
     /** Confirms the Tor SOCKS listener accepts the username/password method required for circuit isolation. */
-    fun supportsSocksUsernamePassword(port: Int, timeoutMs: Int = 1_500): Boolean {
+    fun supportsSocksUsernamePassword(port: Int, timeoutMs: Int = 3_000): Boolean {
         if (port !in 1..65_535) return false
         return runCatching {
             Socket().use { socket ->

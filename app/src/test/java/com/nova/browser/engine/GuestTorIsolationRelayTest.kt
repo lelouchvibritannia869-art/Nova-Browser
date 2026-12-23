@@ -1,9 +1,5 @@
 package com.nova.browser.engine
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertTrue
-import org.junit.Test
 import java.io.Closeable
 import java.io.EOFException
 import java.net.InetSocketAddress
@@ -14,6 +10,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 class GuestTorIsolationRelayTest {
     @Test
@@ -50,10 +50,28 @@ class GuestTorIsolationRelayTest {
                 val localPort = relay.start()
                 assertTrue(relay.activateSiteForUri("https://example.com"))
                 socksConnectAddress(localPort, 0x01, byteArrayOf(192.toByte(), 0, 2, 10))
-                socksConnectAddress(localPort, 0x04, byteArrayOf(
-                    0x20, 0x01, 0x0d, 0xb8.toByte(), 0, 0, 0, 0,
-                    0, 0, 0, 0, 0, 0, 0, 1
-                ))
+                socksConnectAddress(
+                    localPort,
+                    0x04,
+                    byteArrayOf(
+                        0x20,
+                        0x01,
+                        0x0d,
+                        0xb8.toByte(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        1,
+                    ),
+                )
                 awaitRecords(tor, 2)
                 assertEquals("192.0.2.10", tor.records[0].destinationHost)
                 assertEquals("2001:db8:0:0:0:0:0:1", tor.records[1].destinationHost)
@@ -155,6 +173,22 @@ class GuestTorIsolationRelayTest {
                 assertEquals(1, tor.records.map { it.username }.distinct().size)
                 assertEquals(1, tor.records.map { it.password }.distinct().size)
             }
+        }
+    }
+
+    @Test
+    fun closeBeforeStartIsIdempotentAndPreventsRestart() {
+        FakeTorSocksServer().use { tor ->
+            val relay = GuestTorIsolationRelay(tor.port) { true }
+            relay.close()
+            relay.close()
+            var rejected = false
+            try {
+                relay.start()
+            } catch (_: IllegalStateException) {
+                rejected = true
+            }
+            assertTrue(rejected)
         }
     }
 
@@ -310,7 +344,10 @@ class GuestTorIsolationRelayTest {
                     if (!server.isClosed) failure.compareAndSet(null, IllegalStateException("Accept failed"))
                 }
             }
-        }.apply { isDaemon = true; start() }
+        }.apply {
+            isDaemon = true
+            start()
+        }
         val port: Int get() = server.localPort
 
         private fun handle(socket: Socket) {
@@ -357,6 +394,18 @@ class GuestTorIsolationRelayTest {
                     failure.compareAndSet(null, error)
                 }
             }
+        }
+
+        private fun readExact(input: java.io.InputStream, size: Int): ByteArray {
+            require(size in 1..65_535)
+            val bytes = ByteArray(size)
+            var offset = 0
+            while (offset < size) {
+                val count = input.read(bytes, offset, size - offset)
+                if (count < 0) throw EOFException("Fake Tor SOCKS peer closed during handshake")
+                offset += count
+            }
+            return bytes
         }
 
         override fun close() {

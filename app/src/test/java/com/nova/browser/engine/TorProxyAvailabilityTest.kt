@@ -1,19 +1,20 @@
 package com.nova.browser.engine
 
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TorProxyAvailabilityTest {
     @Test
     fun guestReadinessRequiresExplicitTorExitConfirmation() {
-        assertTrue(TorProxyAvailability.isTorCheckResponse("{\"IsTor\":true,\"IP\":\"198.51.100.20\"}"))
-        assertFalse(TorProxyAvailability.isTorCheckResponse("{\"IsTor\":false}"))
-        assertFalse(TorProxyAvailability.isTorCheckResponse("{\"IP\":\"198.51.100.20\"}"))
+        assertTrue(TorProxyAvailability.isTorCheckResponse("""{"IsTor":true,"IP":"198.51.100.20"}"""))
+        assertFalse(TorProxyAvailability.isTorCheckResponse("""{"IsTor":false}"""))
+        assertFalse(TorProxyAvailability.isTorCheckResponse("""{"IP":"198.51.100.20"}"""))
         assertFalse(TorProxyAvailability.isTorCheckResponse("not-json"))
     }
+
     @Test
     fun socksAuthCapabilityProbeRequiresAndCompletesUsernamePasswordHandshake() {
         ServerSocket(0).use { server ->
@@ -42,7 +43,10 @@ class TorProxyAvailabilityTest {
                 } catch (error: Throwable) {
                     failure.set(error)
                 }
-            }.apply { isDaemon = true; start() }
+            }.apply {
+                isDaemon = true
+                start()
+            }
             assertTrue(TorProxyAvailability.supportsSocksUsernamePassword(server.localPort, 2_000))
             peer.join(2_000)
             failure.get()?.let { throw AssertionError("SOCKS auth fixture failed", it) }
@@ -64,15 +68,19 @@ class TorProxyAvailabilityTest {
                         socket.soTimeout = 2_000
                         val input = socket.getInputStream()
                         val output = socket.getOutputStream()
-                        input.read(); input.read(); input.read()
+                        input.read()
+                        input.read()
+                        input.read()
                         output.write(byteArrayOf(0x05, 0x00))
                         output.flush()
                     }
                 }
-            }.apply { isDaemon = true; start() }
+            }.apply {
+                isDaemon = true
+                start()
+            }
             assertFalse(TorProxyAvailability.supportsSocksUsernamePassword(server.localPort, 2_000))
             peer.join(2_000)
         }
     }
-
 }
