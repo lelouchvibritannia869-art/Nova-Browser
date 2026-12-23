@@ -5,6 +5,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -40,6 +41,19 @@ class GuestTorIsolationStateTest {
         assertFalse(state.torLossHandled)
         assertFalse(state.guestNavigationSuspended)
         assertFalse(state.resetAfterVerifiedRecovery(VerifiedGuestTorExit(9050)))
+    }
+
+    @Test
+    fun invalidRecoveryPortsCannotResumeGuestNavigation() {
+        val state = GuestTorIsolationState()
+        assertTrue(state.beginLoss(closing = false))
+
+        assertThrows(IllegalArgumentException::class.java) { VerifiedGuestTorExit(0) }
+        assertThrows(IllegalArgumentException::class.java) { VerifiedGuestTorExit(65_536) }
+
+        assertTrue(state.torLost)
+        assertTrue(state.torLossHandled)
+        assertTrue(state.guestNavigationSuspended)
     }
 
     @Test

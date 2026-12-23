@@ -10,6 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,6 +51,65 @@ class PasswordVaultRepositoryInstrumentedTest {
         bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
         prefs.edit().putString("encrypted_vault_v1", Base64.encodeToString(bytes, Base64.NO_WRAP)).commit()
         assertThrows(Exception::class.java) { repository.all() }
+    }
+
+    @Test fun updatingCredentialPreservesIdentityAndDoesNotDuplicate() {
+        val repository = PasswordVaultRepository(context)
+        repository.unlock()
+
+        val original = repository.save("https://example.com/login", " user ", "first-password")
+        val updated = repository.save("https://example.com/account", "user", "second-password")
+
+        assertEquals(original.id, updated.id)
+        assertEquals(original.createdAt, updated.createdAt)
+        assertEquals("second-password", updated.password)
+        assertEquals(listOf(updated), repository.all())
+    }
+
+    @Test fun restoreFiltersUnsafeEntriesAndDeduplicatesCanonicalOrigins() {
+        val repository = PasswordVaultRepository(context)
+        repository.unlock()
+
+        repository.replaceAll(
+            listOf(
+                VaultCredential("first", "https://example.com/login", " user ", "first-password", 10L),
+                VaultCredential("duplicate", "https://example.com/settings", "user", "second-password", 20L),
+                VaultCredential("unsafe", "https://user:secret@example.com", "other", "password", 30L),
+                VaultCredential("blank-user", "https://other.example", "  ", "password", 40L),
+                VaultCredential("blank-password", "https://third.example", "user", "", 50L)
+            )
+        )
+
+        val restored = repository.all()
+        assertEquals(1, restored.size)
+        assertEquals("first", restored.single().id)
+        assertEquals("https://example.com", restored.single().origin)
+        assertEquals("user", restored.single().username)
+    }
+
+    @Test fun removeDeletesOnlyTheRequestedCredential() {
+        val repository = PasswordVaultRepository(context)
+        repository.unlock()
+        val first = repository.save("https://one.example", "one", "first-password")
+        val second = repository.save("https://two.example", "two", "second-password")
+
+        repository.remove(first.id)
+
+        assertEquals(listOf(second), repository.all())
+    }
+
+    @Test fun vaultMutationsRequireUnlock() {
+        val repository = PasswordVaultRepository(context)
+
+        assertThrows(IllegalStateException::class.java) {
+            repository.save("https://example.com", "user", "password")
+        }
+        assertThrows(IllegalStateException::class.java) {
+            repository.replaceAll(emptyList())
+        }
+        assertThrows(IllegalStateException::class.java) {
+            repository.remove("missing")
+        }
     }
 
     private fun removeKey() {

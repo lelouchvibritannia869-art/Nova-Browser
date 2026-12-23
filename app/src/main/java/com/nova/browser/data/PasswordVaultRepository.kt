@@ -69,10 +69,12 @@ class PasswordVaultRepository(context: Context) {
         val cleanUser = username.trim().take(320)
         require(cleanUser.isNotEmpty()) { "Username is required" }
         require(password.isNotEmpty() && password.length <= 4096) { "Password is required" }
-        val existing = all().firstOrNull { it.origin == normalizedOrigin && it.username == cleanUser }
+        // Read/decrypt the vault once so an update uses one consistent snapshot.
+        val existingCredentials = all()
+        val existing = existingCredentials.firstOrNull { it.origin == normalizedOrigin && it.username == cleanUser }
         val credential = VaultCredential(existing?.id ?: java.util.UUID.randomUUID().toString(), normalizedOrigin,
             cleanUser, password, existing?.createdAt ?: System.currentTimeMillis())
-        write(all().filterNot { it.id == credential.id } + credential)
+        write(existingCredentials.filterNot { it.id == credential.id } + credential)
         return credential
     }
 
