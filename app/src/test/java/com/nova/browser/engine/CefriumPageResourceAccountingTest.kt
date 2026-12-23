@@ -305,6 +305,21 @@ class CefriumPageResourceAccountingTest {
         assertFalse(accounting.completeResource(resourceUrl, 8192L))
         assertEquals(0L, accounting.currentPageBytes.get())
         assertEquals(0, accounting.currentPageBlockedRequests.get())
+        assertFalse(accounting.snapshot().isAvailable)
+    }
+
+    @Test
+    fun firstVisitDataUsageSnapshotIsAvailable() {
+        val accounting = CefriumPageResourceAccounting()
+        accounting.beginNavigation("https://fresh.example/page", 1L)
+        accounting.currentPageBytes.set(1_024L)
+        accounting.currentPageBlockedRequests.set(2)
+
+        val snapshot = accounting.snapshot()
+
+        assertTrue(snapshot.isAvailable)
+        assertEquals(1_024L, snapshot.bytesReceived)
+        assertEquals(2, snapshot.blockedRequests)
     }
 
 }

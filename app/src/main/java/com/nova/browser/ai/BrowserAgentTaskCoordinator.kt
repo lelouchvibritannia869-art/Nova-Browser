@@ -2,8 +2,6 @@ package com.nova.browser.ai
 
 import com.nova.browser.engine.BrowserEngine
 import com.nova.browser.engine.TabMode
-import java.util.Collections
-import java.util.LinkedHashMap
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -38,28 +36,16 @@ class BrowserAgentTaskCoordinator(
         cancellation: AiRequestCancellation = AiRequestCancellation(),
         normalPermission: NormalBrowserAgentPermission = NormalBrowserAgentPermission.BALANCED
     ): BrowserAgentTask {
-        val instruction = userInstruction.trim()
-        require(instruction.isNotEmpty() && instruction.length <= MAX_INSTRUCTION_LENGTH) {
-            "Enter a task between 1 and $MAX_INSTRUCTION_LENGTH characters."
-        }
-        require(planningContext.isActiveTab && planningContext.isSameEngine &&
-            !planningContext.tabId.isNullOrBlank() && planningContext.engineIdentity != null) {
-            "AI tasks must be bound to the current active tab and its live engine."
-        }
-        require(untrustedPageContext == null || untrustedPageContext.length <= MAX_PAGE_CONTEXT_LENGTH) {
-            "Page context must not exceed $MAX_PAGE_CONTEXT_LENGTH characters."
-        }
+        val request = BrowserAgentTaskStartPolicy.validate(userInstruction, planningContext, untrustedPageContext)
         cancellation.throwIfCancelled()
-        val plan = planner.plan(instruction, planningContext, untrustedPageContext, cancellation)
+        val plan = planner.plan(request.instruction, planningContext, request.pageContext, cancellation)
         cancellation.throwIfCancelled()
-        val frozenSteps = Collections.unmodifiableList(plan.steps.map { action ->
-            action.copy(arguments = Collections.unmodifiableMap(LinkedHashMap(action.arguments)))
-        })
+        val frozenSteps = BrowserAgentTaskStartPolicy.freezeSteps(plan.steps)
         val task = BrowserAgentTask(
             summary = plan.clarification ?: plan.summary,
             steps = frozenSteps,
             status = if (plan.clarification != null) BrowserAgentTaskStatus.NEEDS_CLARIFICATION else BrowserAgentTaskStatus.READY,
-            userInstruction = instruction,
+            userInstruction = request.instruction,
             normalPermission = normalPermission
         )
         tasks[task.id] = Entry(task, planningContext.mode, planningContext.tabId!!, planningContext.engineIdentity!!, normalPermission)
@@ -611,8 +597,6 @@ class BrowserAgentTaskCoordinator(
 
     private fun missingTask() = gate(BrowserAgentGateStatus.FAILED, null, message = "The requested task does not exist.")
     private companion object {
-        const val MAX_INSTRUCTION_LENGTH = 4_000
-        const val MAX_PAGE_CONTEXT_LENGTH = 12_000
         const val MAX_ACTIONS = 20
         const val MAX_REPLANS = 10
         const val INTERNAL_REPLAN_OBSERVATION_ARGUMENT = "__novaReplanObservation"
