@@ -52,7 +52,7 @@ Handshake and tunnel-pump work use separate bounded executors. A semaphore reser
 
 ## Local relay exposure
 
-The relay requires per-session proxy credentials. Other local apps can still open TCP connections to it and occupy handshake workers before authenticating. A 3-second header deadline limits this but does not eliminate it.
+The relay requires per-session proxy credentials. It admits at most 16 concurrent unauthenticated loopback clients into a separate pre-authentication pool; each must provide its HTTP proxy headers within a 3-second deadline. A valid credential releases the pre-auth slot before the Tor tunnel is established, while excess idle clients are rejected. This supports normal parallel browser fetches without allowing local apps to occupy an unbounded number of handshake slots; it does not eliminate short-lived local denial-of-service attempts.
 
 ## Limitations and remaining work
 
@@ -66,8 +66,20 @@ The relay requires per-session proxy credentials. Other local apps can still ope
 
 The former unauthenticated local SOCKS listener has been replaced by an authenticated HTTP proxy. It binds only to loopback, issues a 407 Basic proxy-auth challenge, and accepts a request only when the per-Guest-session credentials match. Credentials are generated from the cryptographic random source, never written to logs, compared with `MessageDigest.isEqual`, and invalidated/zeroed when the relay closes. GeckoView's `PromptDelegate` answers only prompts carrying the `AuthOptions.Flags.PROXY` flag; website-origin authentication prompts are not handled by the proxy credential path.
 
-The HTTP proxy supports CONNECT and absolute-form HTTP requests. For ordinary HTTP it converts the request target to origin-form and removes `Proxy-Authorization` and `Proxy-Connection` before forwarding. It then creates an authenticated Tor SOCKS5 connection using the existing HMAC-SHA256 per-site isolation credentials. The 1VPN configuration remains a separate SOCKS5 path.
+The HTTP proxy supports CONNECT and absolute-form HTTP requests. For ordinary HTTP it converts the request target to origin-form and removes `Proxy-Authorization` and `Proxy-Connection` before forwarding. HTTP/1.1 requests require exactly one Host header matching the parsed request-target authority; contradictory or missing Host values are rejected before opening Tor. WebSocket tunnelling is admitted only for GET over HTTP/1.1 with a single `Upgrade: websocket` field and a matching Connection upgrade token. It then creates an authenticated Tor SOCKS5 connection using the existing HMAC-SHA256 per-site isolation credentials. The 1VPN configuration remains a separate SOCKS5 path.
 
 This removes the unauthenticated SOCKS endpoint from the Guest GeckoView path, but **does not by itself complete release acceptance**. JVM tests exercise missing/wrong credentials, successful credentials, per-session credential uniqueness, HTTP request rewriting, Tor-side site isolation, destination forwarding, saturation and shutdown. CI and an end-to-end test against the exact pinned GeckoView artifact are still required to establish that GeckoView issues the proxy challenge and supplies credentials as expected. Physical-device cross-app attempts remain part of Phase 2 acceptance.
 
 See `docs/TOR_RELAY_AUTHENTICATION_DECISION.md`. Keep PR #215 unmerged until the physical-device gate passes.
+
+
+## RSA/SHA-256 Guest relay bootstrap
+
+Before the loopback HTTP proxy starts listening, GuestTorIsolationRelay performs an in-process RSA challenge-response with GuestTorRsaRelayAuthenticator and a one-use GuestTorRsaClientSession. Both sides use ephemeral RSA-3072 key pairs. The relay signs a nonce/session/client-key-fingerprint transcript with RSA-PSS/SHA-256; the client verifies the relay signature and signs the transcript; the relay verifies the client's proof. Challenges expire after 15 seconds and are consumed on the first completion attempt.
+
+After proof, the relay wraps a fresh AES-256 key to the client public key with RSA-OAEP/SHA-256 and encrypts the temporary proxy credentials with AES-256-GCM using the signed transcript as associated data. The client private key is required to unwrap the AES key and read the credentials. GeckoView still uses its supported Basic proxy-auth prompt with the resulting short-lived credentials; RSA is not a custom GeckoView proxy protocol. New Identity rotates the relay and client RSA key pairs, replaces proxy credentials, and closes old relay streams. Public keys are shareable; private keys are not sent or persisted. This bootstrap protects only the in-process local credential handoff, not all browser traffic or a rooted/compromised Nova process. Physical-device verification remains outstanding.
+
+
+## Committed-site admission invariant
+
+Guest relay admission requires a committed top-level site and no pending navigation. A pending top-level navigation closes existing tunnels and rejects new loopback proxy connections until Gecko commits or cancels. Once committed, all requests—including third-party subresources—use the committed top-level site's HMAC-SHA256 Tor SOCKS isolation identity; the actual destination hostname is still used as the SOCKS target. New Identity revokes and wipes the old proxy credentials before attempting RSA key rotation; if the replacement handshake fails, no valid credentials remain and traffic fails closed.

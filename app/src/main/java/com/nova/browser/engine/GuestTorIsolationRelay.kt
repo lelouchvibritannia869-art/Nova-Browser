@@ -43,7 +43,12 @@ internal class GuestTorIsolationRelay(
     private val isTorReady: () -> Boolean,
 ) : Closeable {
     private data class SiteContext(val site: String, val nonce: String, val generation: Long)
-    private data class PendingSiteNavigation(val token: Long, val previousSite: String?, val previousNonce: String)
+    private data class PendingSiteNavigation(
+        val token: Long,
+        val targetSite: String?,
+        val previousSite: String?,
+        val previousNonce: String,
+    )
     private data class SocksMessage(val commandOrReply: Int, val raw: ByteArray)
     private data class HttpRequest(val method: String, val target: String, val version: String, val headers: List<Pair<String, String>>)
     private data class HttpTarget(val host: String, val port: Int, val originForm: String)
@@ -52,7 +57,9 @@ internal class GuestTorIsolationRelay(
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val threadIds = AtomicInteger()
     private val tunnelSlots = java.util.concurrent.Semaphore(24)
-    // Unauthenticated loopback clients get a tiny, separate admission budget.
+    // Unauthenticated loopback clients get a bounded, separate admission budget.
+    // Sixteen short-lived header slots support normal parallel browser fetches while
+    // the strict header deadline prevents unrelated local apps from holding them indefinitely.
     private val unauthenticatedSlots = java.util.concurrent.Semaphore(MAX_UNAUTHENTICATED_ADMISSIONS)
     private val handshakeSlots = java.util.concurrent.Semaphore(MAX_HANDSHAKE_ADMISSIONS)
 
@@ -91,8 +98,9 @@ internal class GuestTorIsolationRelay(
     private var closed = false
     private var identityNonce: String = randomToken()
     private var generation = 0L
-    private var clientUsername: ByteArray? = randomToken().toByteArray(StandardCharsets.US_ASCII)
-    private var clientPassword: ByteArray? = randomToken().toByteArray(StandardCharsets.US_ASCII)
+    private val rsaAuthenticator = GuestTorRsaRelayAuthenticator()
+    private var clientUsername: ByteArray? = null
+    private var clientPassword: ByteArray? = null
 
     @Volatile
     private var running = false
@@ -106,6 +114,9 @@ internal class GuestTorIsolationRelay(
         check(!running) { "Guest Tor isolation relay is already running." }
         require(torPort in MIN_PORT..MAX_PORT) { "Tor SOCKS port is invalid." }
         check(safeTorReady()) { "Tor is not verified and ready." }
+        val credentials = GuestTorRsaClientSession().use { it.authenticate(rsaAuthenticator) }
+        clientUsername = credentials.username.toByteArray(StandardCharsets.US_ASCII)
+        clientPassword = credentials.password.toByteArray(StandardCharsets.US_ASCII)
         val server = ServerSocket()
         server.reuseAddress = false
         server.bind(InetSocketAddress(LOOPBACK, 0), ACCEPT_BACKLOG)
@@ -159,13 +170,20 @@ internal class GuestTorIsolationRelay(
         val transition = synchronized(lock) {
             if (!running || closed || !safeTorReady()) return GuestTorNavigationStart(false, null)
             val pending = pendingSiteNavigation
-            if (activeSite == targetSite) return GuestTorNavigationStart(true, pending?.token)
+            if (pending == null && activeSite == targetSite) {
+                return GuestTorNavigationStart(true, null)
+            }
+            if (pending != null && pending.targetSite == targetSite) {
+                return GuestTorNavigationStart(true, pending.token)
+            }
+            // Freeze proxy admission while navigation is pending. The old page
+            // cannot accidentally use the destination site's identity, and the
+            // destination cannot use the old identity before Gecko commits it.
             val previousSite = pending?.previousSite ?: activeSite
             val previousNonce = pending?.previousNonce ?: identityNonce
-            activeSite = targetSite
             generation += 1L
             val token = generation
-            pendingSiteNavigation = PendingSiteNavigation(token, previousSite, previousNonce)
+            pendingSiteNavigation = PendingSiteNavigation(token, targetSite, previousSite, previousNonce)
             token to sockets.toList()
         }
         transition.second.forEach(::closeTracked)
@@ -178,6 +196,7 @@ internal class GuestTorIsolationRelay(
         return synchronized(lock) {
             val pending = pendingSiteNavigation ?: return@synchronized false
             if (pending.token != token) return@synchronized false
+            activeSite = pending.targetSite
             pendingSiteNavigation = null
             true
         }
@@ -230,15 +249,35 @@ internal class GuestTorIsolationRelay(
 
     /** Rotates all site credentials atomically and terminates streams on old circuits. */
     fun rotateIdentity(): Boolean {
+        var replacementCredentials: GuestTorProxyCredentials? = null
         val staleSockets = synchronized(lock) {
-            if (!running) return false
+            if (!running || closed) return false
+
+            // Revoke the previous credentials before doing any fallible crypto.
+            // If RSA rotation or the new handshake fails, the relay has no valid
+            // credentials and therefore cannot continue accepting authenticated traffic.
+            clientUsername?.fill(0)
+            clientPassword?.fill(0)
+            clientUsername = null
+            clientPassword = null
             pendingSiteNavigation = null
             identityNonce = randomToken()
             generation += 1L
-            sockets.toList()
+            val stale = sockets.toList()
+
+            if (rsaAuthenticator.rotateRelayIdentity()) {
+                replacementCredentials = runCatching {
+                    GuestTorRsaClientSession().use { it.authenticate(rsaAuthenticator) }
+                }.getOrNull()
+            }
+            replacementCredentials?.let { credentials ->
+                clientUsername = credentials.username.toByteArray(StandardCharsets.US_ASCII)
+                clientPassword = credentials.password.toByteArray(StandardCharsets.US_ASCII)
+            }
+            stale
         }
         staleSockets.forEach(::closeTracked)
-        return true
+        return replacementCredentials != null
     }
 
     internal fun activeSiteForTests(): String? = synchronized(lock) { activeSite }
@@ -265,10 +304,12 @@ internal class GuestTorIsolationRelay(
                 continue
             }
             val context = synchronized(lock) {
-                if (!running || !safeTorReady()) null
-                else {
+                val committedSite = activeSite
+                if (!running || !safeTorReady() || pendingSiteNavigation != null || committedSite == null) {
+                    null
+                } else {
                     sockets.add(client)
-                    SiteContext("", identityNonce, generation)
+                    SiteContext(committedSite, identityNonce, generation)
                 }
             }
             if (context == null) {
@@ -334,19 +375,21 @@ internal class GuestTorIsolationRelay(
                 writeHttpError(clientOutput, 400, "Bad Request")
                 return
             }
-            val requestContext = context.copy(
-                site = GuestTorSiteKey.fromHost(target.host) ?: run {
-                    writeHttpError(clientOutput, 400, "Bad Request")
-                    return
-                },
-            )
+            if (!validateHostHeader(request, target)) {
+                writeHttpError(clientOutput, 400, "Bad Request")
+                return
+            }
+            // Tor isolation follows the committed top-level site, not each
+            // third-party resource hostname. The destination is still sent to
+            // Tor as the SOCKS target, but never becomes the isolation identity.
+            val requestContext = context
             // Plain HTTP: forward only the first request's body. A reused connection would
             // otherwise send the next request, proxy credentials included, to this origin.
             var clientByteLimit: Long? = null
             val plainHttp = !request.method.equals("CONNECT", ignoreCase = true)
             val contentLengths = request.headers.filter { it.first.equals("Content-Length", ignoreCase = true) }
             val transferEncoded = request.headers.any { it.first.equals("Transfer-Encoding", ignoreCase = true) }
-            val websocketUpgrade = isWebSocketUpgrade(request.headers)
+            val websocketUpgrade = isWebSocketUpgrade(request)
             if (!plainHttp && (contentLengths.isNotEmpty() || transferEncoded || request.headers.any {
                     it.first.equals("Expect", ignoreCase = true) || it.first.equals("Upgrade", ignoreCase = true)
                 }) || (plainHttp && transferEncoded)) {
@@ -494,7 +537,7 @@ internal class GuestTorIsolationRelay(
                 host = authority.substring(0, separator)
                 portText = authority.substring(separator + 1)
             }
-            val port = portText.toIntOrNull()?.takeIf { it in MIN_PORT..MAX_PORT } ?: return null
+            val port = parseProxyPort(portText) ?: return null
             val canonicalHost = canonicalizeProxyHost(host) ?: return null
             return HttpTarget(canonicalHost, port, "")
         }
@@ -505,6 +548,66 @@ internal class GuestTorIsolationRelay(
         val port = (if (uri.port == -1) HTTP_DEFAULT_PORT else uri.port).takeIf { it in MIN_PORT..MAX_PORT } ?: return null
         val path = uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/"
         return HttpTarget(canonicalHost, port, path + (uri.rawQuery?.let { "?$it" } ?: ""))
+    }
+
+    /**
+     * HTTP/1.1 requires exactly one Host field. For absolute-form proxy requests,
+     * the field must identify the same authority as the request target; trusting
+     * a contradictory Host value can route policy and origin handling differently.
+     */
+    private fun parseProxyPort(value: String): Int? {
+        if (!PROXY_PORT.matches(value)) return null
+        return value.toIntOrNull()?.takeIf { it in MIN_PORT..MAX_PORT }
+    }
+
+    private fun validateHostHeader(request: HttpRequest, target: HttpTarget): Boolean {
+        val hostHeaders = request.headers.filter { it.first.equals("Host", ignoreCase = true) }
+        if (hostHeaders.size > 1) return false
+        if (hostHeaders.isEmpty()) return request.version == "HTTP/1.0"
+        val isConnect = request.method.equals("CONNECT", ignoreCase = true)
+        val defaultPort = if (isConnect) target.port else HTTP_DEFAULT_PORT
+        val authority = parseHostAuthority(hostHeaders.single().second, defaultPort, requireExplicitPort = isConnect) ?: return false
+        return authority.first == target.host && authority.second == target.port
+    }
+
+    private fun parseHostAuthority(
+        value: String,
+        defaultPort: Int,
+        requireExplicitPort: Boolean,
+    ): Pair<String, Int>? {
+        if (value.isEmpty() || value.length > MAX_PROXY_HOST_CHARS + 8 ||
+            value.any { it.isWhitespace() || it.code < 0x21 || it.code == 0x7f ||
+                it == '/' || it == '@' || it == '%' || it == '\\' || it == '?' || it == '#' || it == ',' }
+        ) return null
+
+        val host: String
+        val port: Int
+        if (value.startsWith("[")) {
+            val closingBracket = value.indexOf(']')
+            if (closingBracket <= 1) return null
+            host = value.substring(1, closingBracket)
+            if (!host.contains(':')) return null
+            val suffix = value.substring(closingBracket + 1)
+            port = when {
+                suffix.isEmpty() -> if (requireExplicitPort) return null else defaultPort
+                suffix.startsWith(":") && suffix.length > 1 ->
+                    parseProxyPort(suffix.substring(1)) ?: return null
+                else -> return null
+            }
+        } else {
+            val separator = value.indexOf(':')
+            if (separator >= 0 && value.indexOf(':', separator + 1) >= 0) return null
+            if (separator < 0) {
+                if (requireExplicitPort) return null
+                host = value
+                port = defaultPort
+            } else {
+                host = value.substring(0, separator)
+                port = parseProxyPort(value.substring(separator + 1)) ?: return null
+            }
+        }
+        val canonicalHost = canonicalizeProxyHost(host) ?: return null
+        return canonicalHost to port
     }
 
     private fun canonicalizeProxyHost(host: String): String? {
@@ -567,6 +670,9 @@ internal class GuestTorIsolationRelay(
             part.isNotEmpty() && part.all(Char::isDigit) && value != null && value in IPV4_MIN_VALUE..IPV4_MAX_VALUE
         }
     }
+
+    private fun isWebSocketUpgrade(request: HttpRequest): Boolean =
+        request.method == "GET" && request.version == "HTTP/1.1" && isWebSocketUpgrade(request.headers)
 
     private fun isWebSocketUpgrade(headers: List<Pair<String, String>>): Boolean {
         val connectionRequestsUpgrade = headers.any { (name, value) ->
@@ -777,7 +883,8 @@ internal class GuestTorIsolationRelay(
     }
 
     private fun isCurrentLocked(context: SiteContext): Boolean =
-        running && generation == context.generation && identityNonce == context.nonce
+        running && pendingSiteNavigation == null && activeSite == context.site &&
+            generation == context.generation && identityNonce == context.nonce
 
     private fun isRunningAndReady(): Boolean = running && safeTorReady()
 
@@ -853,6 +960,7 @@ internal class GuestTorIsolationRelay(
         staleSockets.forEach { runCatching { it.close() } }
         handshakeWorkers.shutdownNow()
         tunnelWorkers.shutdownNow()
+        rsaAuthenticator.close()
     }
 
     private fun randomToken(): String {
@@ -886,6 +994,7 @@ internal class GuestTorIsolationRelay(
         const val MAX_DNS_NAME_CHARS = 253
         const val MAX_DNS_LABEL_CHARS = 63
         val CONTENT_LENGTH = Regex("[0-9]{1,19}")
+        val PROXY_PORT = Regex("[0-9]{1,5}")
         val HOP_BY_HOP_HEADERS = setOf("connection", "keep-alive", "te", "trailer", "transfer-encoding", "upgrade", "proxy-connection")
         const val HTTP_DEFAULT_PORT = 80
         const val CR = 13
@@ -901,7 +1010,7 @@ internal class GuestTorIsolationRelay(
         const val MAX_HANDSHAKE_THREADS = 8
         const val MAX_QUEUED_HANDSHAKES = 64
         const val MAX_HANDSHAKE_ADMISSIONS = MAX_HANDSHAKE_THREADS + MAX_QUEUED_HANDSHAKES
-        const val MAX_UNAUTHENTICATED_ADMISSIONS = 2
+        const val MAX_UNAUTHENTICATED_ADMISSIONS = 16
         const val MAX_TUNNEL_WORKER_THREADS = 48
         const val MAX_QUEUED_TUNNEL_PUMPS = 128
         const val HANDSHAKE_TIMEOUT_MS = 10_000

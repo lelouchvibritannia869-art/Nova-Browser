@@ -119,7 +119,12 @@ class GuestTorSecurityRegressionTest {
         Socket().use { socket ->
             socket.connect(java.net.InetSocketAddress("127.0.0.1", port), 2_000)
             socket.soTimeout = 2_000
-            assertEquals(-1, socket.getInputStream().read())
+            val closedByPeer = try {
+                socket.getInputStream().read() == -1
+            } catch (_: java.net.SocketException) {
+                true
+            }
+            assertTrue("Relay must close the rejected local connection", closedByPeer)
         }
     }
 

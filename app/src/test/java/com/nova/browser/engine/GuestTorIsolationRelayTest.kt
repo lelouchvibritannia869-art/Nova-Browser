@@ -3,6 +3,7 @@ package com.nova.browser.engine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -11,6 +12,7 @@ import java.io.EOFException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
@@ -20,7 +22,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 class GuestTorIsolationRelayTest {
     @Test
-    fun authenticatedProxyDerivesIsolationFromEachDestinationHost() {
+    fun authenticatedProxyUsesTopLevelSiteIdentityForThirdPartyResources() {
         FakeTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 relay.start()
@@ -33,15 +35,13 @@ class GuestTorIsolationRelayTest {
                 val first = tor.records[0]
                 val second = tor.records[1]
                 val third = tor.records[2]
-                // The relay has no Gecko first-party context for third-party subresources.
-                // It therefore isolates by the actual proxy destination, not the tab URL.
                 assertNotEquals("example.co.uk", first.username)
-                assertNotEquals(first.username, second.username)
-                assertNotEquals(second.username, third.username)
+                assertEquals(first.username, second.username)
                 assertEquals(first.password, second.password)
-                assertEquals(second.password, third.password)
                 assertEquals("cdn.unrelated-assets.net", first.destinationHost)
                 assertEquals("images.another-cdn.org", second.destinationHost)
+                assertNotEquals(first.username, third.username)
+                assertEquals(first.password, third.password)
             }
         }
     }
@@ -54,6 +54,23 @@ class GuestTorIsolationRelayTest {
                 assertTrue(relay.activateSiteForUri("https://example.com"))
                 assertProxyRejected(port, null)
                 assertProxyRejected(port, GuestTorProxyCredentials("wrong-user", "wrong-password"))
+                assertEquals(0, tor.records.size)
+            }
+        }
+    }
+
+    @Test
+    fun newIdentityRotatesRsaBootstrapAndInvalidatesOldProxyCredentials() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val oldCredentials = requireNotNull(relay.clientCredentialsOrNull())
+                assertTrue(relay.rotateIdentity())
+                val newCredentials = requireNotNull(relay.clientCredentialsOrNull())
+                assertNotEquals(oldCredentials.username, newCredentials.username)
+                assertNotEquals(oldCredentials.password, newCredentials.password)
+                assertProxyRejected(port, oldCredentials)
                 assertEquals(0, tor.records.size)
             }
         }
@@ -109,7 +126,7 @@ class GuestTorIsolationRelayTest {
                         "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
                     )
                     socket.getOutputStream().write(
-                        ("GET http://example.com/path?q=1 HTTP/1.1\r\nHost: attacker.example\r\nConnection: X-Internal, keep-alive\r\nX-Internal: must-not-forward\r\n" +
+                        ("GET http://example.com/path?q=1 HTTP/1.1\r\nHost: example.com\r\nConnection: X-Internal, keep-alive\r\nX-Internal: must-not-forward\r\n" +
                             "Proxy-Authorization: Basic $token\r\nProxy-Connection: keep-alive\r\n\r\n")
                             .toByteArray(StandardCharsets.ISO_8859_1),
                     )
@@ -117,7 +134,6 @@ class GuestTorIsolationRelayTest {
                     val forwarded = readHttpHeader(socket.getInputStream())
                     assertTrue(forwarded.startsWith("GET /path?q=1 HTTP/1.1\r\n"))
                     assertTrue(forwarded.contains("Host: example.com"))
-                    assertFalse(forwarded.contains("attacker.example"))
                     assertFalse(forwarded.contains("Proxy-Authorization"))
                     assertFalse(forwarded.contains("Proxy-Connection"))
                     assertFalse(forwarded.contains("X-Internal"))
@@ -125,6 +141,90 @@ class GuestTorIsolationRelayTest {
                 }
                 awaitRecords(tor, 1)
                 assertEquals("example.com", tor.records.single().destinationHost)
+            }
+        }
+    }
+
+
+    @Test
+    fun absoluteFormHostMustMatchTargetAndHttp11MustIncludeHost() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("http://example.com"))
+                val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                val token = Base64.getEncoder().encodeToString(
+                    "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+                )
+                val requests = listOf(
+                    "GET http://example.com/path HTTP/1.1\r\nHost: attacker.example\r\n",
+                    "GET http://example.com/path HTTP/1.1\r\n",
+                )
+                requests.forEach { headers ->
+                    Socket().use { socket ->
+                        socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+                        socket.soTimeout = 3_000
+                        socket.getOutputStream().write(
+                            (headers + "Proxy-Authorization: Basic $token\r\n\r\n")
+                                .toByteArray(StandardCharsets.ISO_8859_1),
+                        )
+                        socket.getOutputStream().flush()
+                        assertTrue(readHttpHeader(socket.getInputStream()).startsWith("HTTP/1.1 400"))
+                    }
+                }
+                assertEquals(0, tor.records.size)
+            }
+        }
+    }
+
+    @Test
+    fun connectHostHeaderMustIncludeTheSameExplicitPortAsTheTarget() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                val token = Base64.getEncoder().encodeToString(
+                    "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+                )
+                val requests = listOf(
+                    "Host: example.com",
+                    "Host: example.com:80",
+                    "Host: attacker.example:443",
+                )
+                requests.forEach { host ->
+                    Socket().use { socket ->
+                        socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+                        socket.soTimeout = 3_000
+                        socket.getOutputStream().write(
+                            ("CONNECT example.com:443 HTTP/1.1\r\n$host\r\n" +
+                                "Proxy-Authorization: Basic $token\r\n\r\n")
+                                .toByteArray(StandardCharsets.ISO_8859_1),
+                        )
+                        socket.getOutputStream().flush()
+                        assertTrue(readHttpHeader(socket.getInputStream()).startsWith("HTTP/1.1 400"))
+                    }
+                }
+                assertEquals(0, tor.records.size)
+            }
+        }
+    }
+
+    @Test
+    fun websocketUpgradeIsOnlyUnboundedForGetHttp11Requests() {
+        FakeTorSocksServer(holdOpen = true).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("http://example.com"))
+                val echoed = proxyHttpExchange(
+                    relay,
+                    "POST http://example.com/socket HTTP/1.1",
+                    "Host: example.com\r\nContent-Length: 0\r\nConnection: Upgrade\r\nUpgrade: websocket",
+                    "SECOND-REQUEST-MUST-NOT-FORWARD",
+                )
+                assertTrue(echoed.contains("Connection: close"))
+                assertFalse(echoed.contains("Upgrade: websocket"))
+                assertFalse("Non-GET upgrade must not forward unbounded bytes: $echoed", echoed.contains("SECOND-REQUEST-MUST-NOT-FORWARD"))
             }
         }
     }
@@ -256,21 +356,26 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
-    fun concurrentConnectionsToOneDestinationKeepOneSiteIdentity() {
+    fun concurrentConnectionsKeepTheSameActiveSiteIdentity() {
         FakeTorSocksServer(holdOpen = true).use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 relay.start()
                 assertTrue(relay.activateSiteForUri("https://shop.example.co.uk"))
-                val pool = Executors.newFixedThreadPool(4)
+                val pool = Executors.newFixedThreadPool(8)
                 try {
-                    val futures = (0 until 4).map {
-                        pool.submit { openConnect(relay, "static.cdn.example.net:443").use { } }
+                    val futures = (0 until 8).map { index ->
+                        pool.submit { openConnect(relay, "asset$index.cdn.test:443").use { } }
                     }
-                    futures.forEach { it.get(20, TimeUnit.SECONDS) }
+                    try {
+                        futures.forEach { it.get(15, TimeUnit.SECONDS) }
+                    } catch (error: Throwable) {
+                        tor.failure.get()?.printStackTrace()
+                        throw error
+                    }
                 } finally {
                     pool.shutdownNow()
                 }
-                awaitRecords(tor, 4)
+                awaitRecords(tor, 8)
                 assertEquals(1, tor.records.map { it.username }.distinct().size)
                 assertEquals(1, tor.records.map { it.password }.distinct().size)
             }
@@ -327,6 +432,7 @@ class GuestTorIsolationRelayTest {
                 }
                 assertProxyStatus(port, credentials, 400, target = "example.com:443/path")
                 assertProxyStatus(port, credentials, 400, target = "bad..example:443")
+                assertProxyStatus(port, credentials, 400, target = "example.com:+443")
                 assertEquals(0, tor.records.size)
             }
         }
@@ -380,11 +486,12 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
-    fun relayRejectsNewConnectionsWhenTorReadinessIsLost() {
+    fun relayRejectsRequestsUntilAWebSiteIsActiveAndTorIsReady() {
         FakeTorSocksServer().use { tor ->
             var ready = true
             GuestTorIsolationRelay(tor.port) { ready }.use { relay ->
                 val port = relay.start()
+                assertSocketClosed(port)
                 assertTrue(relay.activateSiteForUri("https://example.com"))
                 ready = false
                 assertSocketClosed(port)
@@ -483,14 +590,14 @@ class GuestTorIsolationRelayTest {
                 val pending = relay.beginSiteNavigation("https://second.example.net")
                 assertTrue(pending.allowed)
                 val token = requireNotNull(pending.token)
-                openConnect(relay, "second.example.net:443").use { }
-                awaitRecords(tor, 2)
-                assertNotEquals(previousIdentity, tor.records[1].username)
+                // Neither the old document nor the pending destination may use
+                // a Tor identity until Gecko commits or cancels the navigation.
+                assertSocketClosed(relay.localPort)
 
                 assertTrue(relay.cancelSiteNavigation(token))
                 openConnect(relay, "assets.first.example.com:443").use { }
-                awaitRecords(tor, 3)
-                assertEquals(previousIdentity, tor.records[2].username)
+                awaitRecords(tor, 2)
+                assertEquals(previousIdentity, tor.records[1].username)
             }
         }
     }
@@ -504,10 +611,11 @@ class GuestTorIsolationRelayTest {
                 val pending = relay.beginSiteNavigation("https://second.example.net")
                 assertTrue(pending.allowed)
                 val token = requireNotNull(pending.token)
+                assertSocketClosed(relay.localPort)
+                assertTrue(relay.commitSiteNavigation(token))
                 openConnect(relay, "second.example.net:443").use { }
                 awaitRecords(tor, 1)
                 val destinationIdentity = tor.records[0].username
-                assertTrue(relay.commitSiteNavigation(token))
                 openConnect(relay, "assets.second.example.net:443").use { }
                 awaitRecords(tor, 2)
                 assertEquals(destinationIdentity, tor.records[1].username)
@@ -526,8 +634,9 @@ class GuestTorIsolationRelayTest {
                 assertTrue(first.allowed)
                 assertTrue(redirect.allowed)
                 assertFalse(relay.cancelSiteNavigation(first.token))
-                assertEquals("redirect-two.com", relay.activeSiteForTests())
+                assertEquals("example.com", relay.activeSiteForTests())
                 assertTrue(relay.commitSiteNavigation(redirect.token))
+                assertEquals("redirect-two.com", relay.activeSiteForTests())
             }
         }
     }
@@ -576,12 +685,13 @@ class GuestTorIsolationRelayTest {
                 val firstIdentity = tor.records[0].username
                 val pending = relay.beginSiteNavigation("https://second.example.net")
                 assertTrue(pending.allowed)
-                openConnect(relay, "assets.first.example.com:443").use { }
-                openConnect(relay, "second.example.net:443").use { }
-                awaitRecords(tor, 3)
-                assertEquals(firstIdentity, tor.records[1].username)
-                assertNotEquals(firstIdentity, tor.records[2].username)
-                assertTrue(relay.cancelSiteNavigation(pending.token))
+                assertSocketClosed(relay.localPort)
+                assertSocketClosed(relay.localPort)
+                assertEquals("example.com", relay.activeSiteForTests())
+                assertTrue(relay.commitSiteNavigation(pending.token))
+                openConnect(relay, "assets.second.example.net:443").use { }
+                awaitRecords(tor, 2)
+                assertNotEquals(firstIdentity, tor.records[1].username)
             }
         }
     }
@@ -591,11 +701,18 @@ class GuestTorIsolationRelayTest {
         FakeTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 relay.start()
-                val idleClients = (1..2).map {
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val idleClients = (1..16).map {
                     Socket().apply { connect(InetSocketAddress("127.0.0.1", relay.localPort), 1_000) }
                 }
                 try {
                     Thread.sleep(100)
+                    idleClients.forEach { idle ->
+                        idle.soTimeout = 100
+                        assertThrows(SocketTimeoutException::class.java) {
+                            idle.getInputStream().read()
+                        }
+                    }
                     Socket().use { rejected ->
                         rejected.connect(InetSocketAddress("127.0.0.1", relay.localPort), 1_000)
                         rejected.soTimeout = 1_000
@@ -686,7 +803,12 @@ class GuestTorIsolationRelayTest {
         Socket().use { socket ->
             socket.connect(InetSocketAddress("127.0.0.1", port), 1_000)
             socket.soTimeout = 1_000
-            assertEquals(-1, socket.getInputStream().read())
+            val closedByPeer = try {
+                socket.getInputStream().read() == -1
+            } catch (_: java.net.SocketException) {
+                true
+            }
+            assertTrue("Relay must close the rejected local connection", closedByPeer)
         }
     }
 

@@ -329,6 +329,7 @@ class BrowserAgentTaskCoordinator(
     }
 
     /** Retry exactly once, and only when the engine guarantees that dispatch never began. */
+    @Suppress("ReturnCount") // Guard clauses keep unsafe retry paths explicit and fail-closed.
     fun retryFailedAction(taskId: String, context: BrowserAgentContext): BrowserAgentStepGate {
         val entry = tasks[taskId] ?: return missingTask()
         synchronized(entry) {

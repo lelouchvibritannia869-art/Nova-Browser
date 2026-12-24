@@ -3,6 +3,7 @@ package com.nova.browser.engine
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.nio.charset.StandardCharsets
@@ -29,14 +30,14 @@ class GuestTorControlCoordinatorTest {
 
     @Test(timeout = 5_000)
     fun silentTorAfterStartupCompletesNewCircuitWithFailureInsteadOfHanging() {
-        val input = StartupThenSilentInputStream()
-        val output = ByteArrayOutputStream()
+        val control = StartupThenSilentControl()
         val coordinator = GuestTorControlCoordinator(
-            TorControlConnection(input, output),
+            TorControlConnection(control.input, control.output),
             commandTimeoutMs = 200,
         )
         try {
             assertTrue("Control startup should complete from supplied baseline replies.", coordinator.start(timeoutMs = 1_500))
+            control.becomeSilent()
             val completed = CountDownLatch(1)
             val result = AtomicReference<Result<Unit>?>()
             assertTrue(coordinator.requestNewCircuit {
@@ -48,7 +49,7 @@ class GuestTorControlCoordinatorTest {
             assertFalse("Timed-out control channel must reject later work.", coordinator.requestNewCircuit())
         } finally {
             coordinator.close()
-            input.release()
+            control.close()
         }
     }
 
@@ -141,29 +142,55 @@ private class ReplyThenInterruptInputStream : InputStream() {
 
 }
 
-private class StartupThenSilentInputStream : InputStream() {
-    private val startupReplies = ("250 OK\r\n".repeat(7)).toByteArray(StandardCharsets.US_ASCII)
-    private var offset = 0
-    private val releaseSilence = CountDownLatch(1)
+private class StartupThenSilentControl : java.io.Closeable {
+    val input = PipedInputStream(64 * 1024)
+    private val replies = PipedOutputStream(input)
 
-    override fun read(): Int {
-        if (offset < startupReplies.size) return startupReplies[offset++].toInt() and 0xff
-        while (releaseSilence.count > 0) {
-            try { releaseSilence.await() } catch (_: InterruptedException) { /* emulate silent socket */ }
+    @Volatile
+    private var silent = false
+
+    val output = object : OutputStream() {
+        private val command = ByteArrayOutputStream()
+
+        override fun write(value: Int) {
+            if (value == '\n'.code) {
+                val line = String(command.toByteArray(), StandardCharsets.US_ASCII).trim()
+                command.reset()
+                if (!silent) respond(line)
+            } else {
+                command.write(value)
+            }
         }
-        return -1
+
+        override fun write(buffer: ByteArray, offset: Int, length: Int) {
+            for (index in offset until offset + length) write(buffer[index].toInt() and 0xff)
+        }
+
+        private fun respond(command: String) {
+            val response = when {
+                command.startsWith("GETINFO status/bootstrap-phase") ->
+                    "250-status/bootstrap-phase=NOTICE BOOTSTRAP PROGRESS=100 SUMMARY=Done\r\n250 OK\r\n"
+                command.startsWith("GETINFO status/circuit-established") ->
+                    "250-status/circuit-established=1\r\n250 OK\r\n"
+                command.startsWith("GETINFO circuit-status") ->
+                    "250+circuit-status=\r\n.\r\n250 OK\r\n"
+                command.startsWith("GETINFO stream-status") ->
+                    "250+stream-status=\r\n.\r\n250 OK\r\n"
+                command.startsWith("GETINFO orconn-status") ->
+                    "250+orconn-status=\r\n.\r\n250 OK\r\n"
+                else -> "250 OK\r\n"
+            }
+            replies.write(response.toByteArray(StandardCharsets.US_ASCII))
+            replies.flush()
+        }
     }
 
-    override fun read(buffer: ByteArray, start: Int, length: Int): Int {
-        if (length == 0) return 0
-        if (offset < startupReplies.size) {
-            val count = minOf(length, startupReplies.size - offset)
-            System.arraycopy(startupReplies, offset, buffer, start, count)
-            offset += count
-            return count
-        }
-        return read().let { if (it < 0) -1 else { buffer[start] = it.toByte(); 1 } }
+    fun becomeSilent() {
+        silent = true
     }
 
-    fun release() { releaseSilence.countDown() }
+    override fun close() {
+        replies.close()
+        input.close()
+    }
 }
