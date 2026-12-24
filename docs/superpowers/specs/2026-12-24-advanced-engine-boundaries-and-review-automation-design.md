@@ -34,3 +34,7 @@ Move the five Nova architecture workstreams from basic extraction toward enforce
 - Add an optional SonarQube Cloud scan after the Android build; skip with an explicit notice until `SONAR_TOKEN`, `SONAR_PROJECT_KEY`, and `SONAR_ORGANIZATION` are configured.
 - Keep KtLint/Detekt report-only until existing findings are resolved; a passing CI build is not a zero-finding assertion.
 - Verify workflow YAML parsing and inspect the resulting PR checks. Do not merge the GeckoView/Tor PRs until their overlapping Activity changes are reconciled and all required checks/reviews are current.
+
+## Maturity ladder
+
+Use `docs/ARCHITECTURE_MATURITY_ROADMAP.md` as the implementation contract. Basic means responsibilities are separated; Standard adds deterministic lifecycle/error handling and JVM coverage; Advanced adds enforceable security/resource limits and adversarial regression tests; Production-grade requires physical-device, performance, privacy-leak, recovery, and release evidence. Never promote a workstream based on compilation alone.
