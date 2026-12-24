@@ -43,7 +43,12 @@ internal class GuestTorIsolationRelay(
     private val isTorReady: () -> Boolean,
 ) : Closeable {
     private data class SiteContext(val site: String, val nonce: String, val generation: Long)
-    private data class PendingSiteNavigation(val token: Long, val previousSite: String?, val previousNonce: String)
+    private data class PendingSiteNavigation(
+        val token: Long,
+        val targetSite: String?,
+        val previousSite: String?,
+        val previousNonce: String,
+    )
     private data class SocksMessage(val commandOrReply: Int, val raw: ByteArray)
     private data class HttpRequest(val method: String, val target: String, val version: String, val headers: List<Pair<String, String>>)
     private data class HttpTarget(val host: String, val port: Int, val originForm: String)
@@ -163,13 +168,20 @@ internal class GuestTorIsolationRelay(
         val transition = synchronized(lock) {
             if (!running || closed || !safeTorReady()) return GuestTorNavigationStart(false, null)
             val pending = pendingSiteNavigation
-            if (activeSite == targetSite) return GuestTorNavigationStart(true, pending?.token)
+            if (pending == null && activeSite == targetSite) {
+                return GuestTorNavigationStart(true, null)
+            }
+            if (pending?.targetSite == targetSite) {
+                return GuestTorNavigationStart(true, pending.token)
+            }
+            // Freeze proxy admission while navigation is pending. The old page
+            // cannot accidentally use the destination site's identity, and the
+            // destination cannot use the old identity before Gecko commits it.
             val previousSite = pending?.previousSite ?: activeSite
             val previousNonce = pending?.previousNonce ?: identityNonce
-            activeSite = targetSite
             generation += 1L
             val token = generation
-            pendingSiteNavigation = PendingSiteNavigation(token, previousSite, previousNonce)
+            pendingSiteNavigation = PendingSiteNavigation(token, targetSite, previousSite, previousNonce)
             token to sockets.toList()
         }
         transition.second.forEach(::closeTracked)
@@ -182,6 +194,7 @@ internal class GuestTorIsolationRelay(
         return synchronized(lock) {
             val pending = pendingSiteNavigation ?: return@synchronized false
             if (pending.token != token) return@synchronized false
+            activeSite = pending.targetSite
             pendingSiteNavigation = null
             true
         }
@@ -277,10 +290,12 @@ internal class GuestTorIsolationRelay(
                 continue
             }
             val context = synchronized(lock) {
-                if (!running || !safeTorReady()) null
-                else {
+                val committedSite = activeSite
+                if (!running || !safeTorReady() || pendingSiteNavigation != null || committedSite == null) {
+                    null
+                } else {
                     sockets.add(client)
-                    SiteContext("", identityNonce, generation)
+                    SiteContext(committedSite, identityNonce, generation)
                 }
             }
             if (context == null) {
@@ -346,12 +361,10 @@ internal class GuestTorIsolationRelay(
                 writeHttpError(clientOutput, 400, "Bad Request")
                 return
             }
-            val requestContext = context.copy(
-                site = GuestTorSiteKey.fromHost(target.host) ?: run {
-                    writeHttpError(clientOutput, 400, "Bad Request")
-                    return
-                },
-            )
+            // Tor isolation follows the committed top-level site, not each
+            // third-party resource hostname. The destination is still sent to
+            // Tor as the SOCKS target, but never becomes the isolation identity.
+            val requestContext = context
             // Plain HTTP: forward only the first request's body. A reused connection would
             // otherwise send the next request, proxy credentials included, to this origin.
             var clientByteLimit: Long? = null
@@ -789,7 +802,8 @@ internal class GuestTorIsolationRelay(
     }
 
     private fun isCurrentLocked(context: SiteContext): Boolean =
-        running && generation == context.generation && identityNonce == context.nonce
+        running && pendingSiteNavigation == null && activeSite == context.site &&
+            generation == context.generation && identityNonce == context.nonce
 
     private fun isRunningAndReady(): Boolean = running && safeTorReady()
 

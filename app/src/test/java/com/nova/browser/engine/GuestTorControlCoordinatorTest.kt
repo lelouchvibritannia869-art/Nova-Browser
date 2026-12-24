@@ -142,7 +142,10 @@ private class ReplyThenInterruptInputStream : InputStream() {
 }
 
 private class StartupThenSilentInputStream : InputStream() {
-    private val startupReplies = ("250 OK\r\n".repeat(6)).toByteArray(StandardCharsets.US_ASCII)
+    // SETEVENTS and the five baseline GETINFO queries can consume more than
+    // one status line each in jtorctl. Keep enough valid replies for startup,
+    // then deliberately become silent for the user-triggered command.
+    private val startupReplies = ("250 OK\r\n".repeat(32)).toByteArray(StandardCharsets.US_ASCII)
     private var offset = 0
     private val releaseSilence = CountDownLatch(1)
 
