@@ -304,12 +304,13 @@ internal class GuestTorIsolationRelay(
                 continue
             }
             val context = synchronized(lock) {
-                val committedSite = activeSite
-                if (!running || !safeTorReady() || pendingSiteNavigation != null || committedSite == null) {
+                // The first top-level navigation is admitted while pending; before any
+                // approved site/navigation exists, the relay remains closed.
+                if (!running || !safeTorReady() || (activeSite == null && pendingSiteNavigation == null)) {
                     null
                 } else {
                     sockets.add(client)
-                    SiteContext(committedSite, identityNonce, generation)
+                    SiteContext("", identityNonce, generation)
                 }
             }
             if (context == null) {
@@ -379,10 +380,14 @@ internal class GuestTorIsolationRelay(
                 writeHttpError(clientOutput, 400, "Bad Request")
                 return
             }
-            // Tor isolation follows the committed top-level site, not each
-            // third-party resource hostname. The destination is still sent to
-            // Tor as the SOCKS target, but never becomes the isolation identity.
-            val requestContext = context
+            // The relay sees proxy destinations, not Gecko's document identity.
+            // Derive a stable eTLD+1 key from the actual destination so old and
+            // pending documents cannot borrow one another's top-level-site identity.
+            val destinationSite = GuestTorSiteKey.fromHost(target.host) ?: run {
+                writeHttpError(clientOutput, 400, "Bad Request")
+                return
+            }
+            val requestContext = context.copy(site = destinationSite)
             // Plain HTTP: forward only the first request's body. A reused connection would
             // otherwise send the next request, proxy credentials included, to this origin.
             var clientByteLimit: Long? = null
@@ -883,8 +888,7 @@ internal class GuestTorIsolationRelay(
     }
 
     private fun isCurrentLocked(context: SiteContext): Boolean =
-        running && pendingSiteNavigation == null && activeSite == context.site &&
-            generation == context.generation && identityNonce == context.nonce
+        running && generation == context.generation && identityNonce == context.nonce
 
     private fun isRunningAndReady(): Boolean = running && safeTorReady()
 

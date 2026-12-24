@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 class GuestTorIsolationRelayTest {
     @Test
-    fun authenticatedProxyUsesTopLevelSiteIdentityForThirdPartyResources() {
+    fun authenticatedProxyUsesDestinationSiteIdentityForThirdPartyResources() {
         FakeTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 relay.start()
@@ -36,12 +36,12 @@ class GuestTorIsolationRelayTest {
                 val second = tor.records[1]
                 val third = tor.records[2]
                 assertNotEquals("example.co.uk", first.username)
-                assertEquals(first.username, second.username)
+                assertNotEquals(first.username, second.username)
+                assertNotEquals(second.username, third.username)
                 assertEquals(first.password, second.password)
+                assertEquals(second.password, third.password)
                 assertEquals("cdn.unrelated-assets.net", first.destinationHost)
                 assertEquals("images.another-cdn.org", second.destinationHost)
-                assertNotEquals(first.username, third.username)
-                assertEquals(first.password, third.password)
             }
         }
     }
@@ -356,7 +356,7 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
-    fun concurrentConnectionsKeepTheSameActiveSiteIdentity() {
+    fun concurrentConnectionsToOneDestinationSiteKeepOneIdentity() {
         FakeTorSocksServer(holdOpen = true).use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 relay.start()
@@ -364,14 +364,9 @@ class GuestTorIsolationRelayTest {
                 val pool = Executors.newFixedThreadPool(8)
                 try {
                     val futures = (0 until 8).map { index ->
-                        pool.submit { openConnect(relay, "asset$index.cdn.test:443").use { } }
+                        pool.submit { openConnect(relay, "asset$index.cdn.example.com:443").use { } }
                     }
-                    try {
-                        futures.forEach { it.get(15, TimeUnit.SECONDS) }
-                    } catch (error: Throwable) {
-                        tor.failure.get()?.printStackTrace()
-                        throw error
-                    }
+                    futures.forEach { it.get(20, TimeUnit.SECONDS) }
                 } finally {
                     pool.shutdownNow()
                 }
@@ -486,13 +481,17 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
-    fun relayRejectsRequestsUntilAWebSiteIsActiveAndTorIsReady() {
+    fun relayAdmitsTheInitialPendingNavigationButRejectsWhenTorIsNotReady() {
         FakeTorSocksServer().use { tor ->
             var ready = true
             GuestTorIsolationRelay(tor.port) { ready }.use { relay ->
                 val port = relay.start()
                 assertSocketClosed(port)
-                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val pending = relay.beginSiteNavigation("https://example.com")
+                assertTrue(pending.allowed)
+                openConnect(relay, "example.com:443").use { }
+                awaitRecords(tor, 1)
+                assertTrue(relay.commitSiteNavigation(pending.token))
                 ready = false
                 assertSocketClosed(port)
             }
@@ -578,7 +577,7 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
-    fun failedSiteNavigationRestoresThePreviousTorIdentity() {
+    fun failedSiteNavigationDoesNotReassignTheOldDestinationIdentity() {
         FakeTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 relay.start()
@@ -590,14 +589,14 @@ class GuestTorIsolationRelayTest {
                 val pending = relay.beginSiteNavigation("https://second.example.net")
                 assertTrue(pending.allowed)
                 val token = requireNotNull(pending.token)
-                // Neither the old document nor the pending destination may use
-                // a Tor identity until Gecko commits or cancels the navigation.
-                assertSocketClosed(relay.localPort)
+                openConnect(relay, "second.example.net:443").use { }
+                awaitRecords(tor, 2)
+                assertNotEquals(previousIdentity, tor.records[1].username)
 
                 assertTrue(relay.cancelSiteNavigation(token))
                 openConnect(relay, "assets.first.example.com:443").use { }
-                awaitRecords(tor, 2)
-                assertEquals(previousIdentity, tor.records[1].username)
+                awaitRecords(tor, 3)
+                assertEquals(previousIdentity, tor.records[2].username)
             }
         }
     }
@@ -611,11 +610,10 @@ class GuestTorIsolationRelayTest {
                 val pending = relay.beginSiteNavigation("https://second.example.net")
                 assertTrue(pending.allowed)
                 val token = requireNotNull(pending.token)
-                assertSocketClosed(relay.localPort)
-                assertTrue(relay.commitSiteNavigation(token))
                 openConnect(relay, "second.example.net:443").use { }
                 awaitRecords(tor, 1)
                 val destinationIdentity = tor.records[0].username
+                assertTrue(relay.commitSiteNavigation(token))
                 openConnect(relay, "assets.second.example.net:443").use { }
                 awaitRecords(tor, 2)
                 assertEquals(destinationIdentity, tor.records[1].username)
