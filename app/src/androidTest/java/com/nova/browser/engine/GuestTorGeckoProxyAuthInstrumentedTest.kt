@@ -17,6 +17,7 @@ import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
@@ -27,9 +28,19 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(AndroidJUnit4::class)
 class GuestTorGeckoProxyAuthInstrumentedTest {
     @Test
-    fun geckoViewAnswersHttpProxyChallengeWithSessionCredentials() {
+    fun geckoViewAuthenticatesProxyAndDoesNotFallBackDirectly() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1")).apply { soTimeout = 20_000 }
+        val loopback = InetAddress.getByName("127.0.0.1")
+        val origin = ServerSocket(0, 8, loopback).apply { soTimeout = 5_000 }
+        val directAttempt = CountDownLatch(1)
+        val originThread = Thread({
+            try {
+                origin.accept().use { directAttempt.countDown() }
+            } catch (_: SocketTimeoutException) {
+                // No direct connection is the expected result.
+            }
+        }, "Nova-Gecko-Direct-Fallback-Canary").apply { isDaemon = true; start() }
+        val server = ServerSocket(0, 8, loopback).apply { soTimeout = 20_000 }
         val authenticated = CountDownLatch(1)
         val promptSeen = AtomicBoolean(false)
         val serverFailure = AtomicReference<Throwable?>()
@@ -48,7 +59,9 @@ class GuestTorGeckoProxyAuthInstrumentedTest {
                     server.accept().use { socket ->
                         socket.soTimeout = 5_000
                         val request = runCatching { readHeader(socket) }.getOrNull() ?: return@use
-                        val target = request.startsWith("CONNECT example.invalid:443 HTTP/1.1")
+                        val target = request.startsWith(
+                            "GET http://127.0.0.1:${origin.localPort}/direct-fallback-canary HTTP/1.1",
+                        )
                         val authorization = request.lineSequence().firstOrNull {
                             it.startsWith("Proxy-Authorization: Basic ", ignoreCase = true)
                         }
@@ -97,18 +110,25 @@ class GuestTorGeckoProxyAuthInstrumentedTest {
                     }
                 }
                 next.open(requireNotNull(runtime))
-                next.loadUri("https://example.invalid/")
+                next.loadUri("http://127.0.0.1:${origin.localPort}/direct-fallback-canary")
             }
             assertTrue("GeckoView did not retry after the proxy challenge", authenticated.await(20, TimeUnit.SECONDS))
             assertNull("Proxy test server failed", serverFailure.get())
             assertTrue("GeckoView did not invoke the proxy-auth prompt delegate", promptSeen.get())
+            assertTrue("Proxy challenge was not for the canary destination", authenticated.count == 0)
+            assertTrue(
+                "GeckoView fell back to a direct connection after proxy failure",
+                !directAttempt.await(2, TimeUnit.SECONDS),
+            )
         } finally {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 runCatching { session?.close() }
                 runCatching { runtime?.shutdown() }
             }
             runCatching { server.close() }
+            runCatching { origin.close() }
             runCatching { serverThread.join(1_000) }
+            runCatching { originThread.join(1_000) }
             runCatching { configFile.delete() }
         }
     }
