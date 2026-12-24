@@ -589,14 +589,21 @@ class GuestTorIsolationRelayTest {
                 val pending = relay.beginSiteNavigation("https://second.example.net")
                 assertTrue(pending.allowed)
                 val token = requireNotNull(pending.token)
-                openConnect(relay, "second.example.net:443").use { }
+
+                // Requests still owned by the old document keep the old destination identity.
+                openConnect(relay, "assets.first.example.com:443").use { }
                 awaitRecords(tor, 2)
-                assertNotEquals(previousIdentity, tor.records[1].username)
+                assertEquals(previousIdentity, tor.records[1].username)
+
+                // The pending destination gets its own identity before the navigation commits.
+                openConnect(relay, "second.example.net:443").use { }
+                awaitRecords(tor, 3)
+                assertNotEquals(previousIdentity, tor.records[2].username)
 
                 assertTrue(relay.cancelSiteNavigation(token))
                 openConnect(relay, "assets.first.example.com:443").use { }
-                awaitRecords(tor, 3)
-                assertEquals(previousIdentity, tor.records[2].username)
+                awaitRecords(tor, 4)
+                assertEquals(previousIdentity, tor.records[3].username)
             }
         }
     }
