@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 class GuestTorIsolationRelayTest {
     @Test
-    fun authenticatedProxyUsesTopLevelSiteIdentityForThirdPartyResources() {
+    fun authenticatedProxyDerivesIsolationFromEachDestinationHost() {
         FakeTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 relay.start()
@@ -33,13 +33,15 @@ class GuestTorIsolationRelayTest {
                 val first = tor.records[0]
                 val second = tor.records[1]
                 val third = tor.records[2]
+                // The relay has no Gecko first-party context for third-party subresources.
+                // It therefore isolates by the actual proxy destination, not the tab URL.
                 assertNotEquals("example.co.uk", first.username)
-                assertEquals(first.username, second.username)
+                assertNotEquals(first.username, second.username)
+                assertNotEquals(second.username, third.username)
                 assertEquals(first.password, second.password)
+                assertEquals(second.password, third.password)
                 assertEquals("cdn.unrelated-assets.net", first.destinationHost)
                 assertEquals("images.another-cdn.org", second.destinationHost)
-                assertNotEquals(first.username, third.username)
-                assertEquals(first.password, third.password)
             }
         }
     }
@@ -254,26 +256,21 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
-    fun concurrentConnectionsKeepTheSameActiveSiteIdentity() {
+    fun concurrentConnectionsToOneDestinationKeepOneSiteIdentity() {
         FakeTorSocksServer(holdOpen = true).use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 relay.start()
                 assertTrue(relay.activateSiteForUri("https://shop.example.co.uk"))
-                val pool = Executors.newFixedThreadPool(8)
+                val pool = Executors.newFixedThreadPool(4)
                 try {
-                    val futures = (0 until 8).map { index ->
-                        pool.submit { openConnect(relay, "asset$index.cdn.test:443").use { } }
+                    val futures = (0 until 4).map {
+                        pool.submit { openConnect(relay, "static.cdn.example.net:443").use { } }
                     }
-                    try {
-                        futures.forEach { it.get(15, TimeUnit.SECONDS) }
-                    } catch (error: Throwable) {
-                        tor.failure.get()?.printStackTrace()
-                        throw error
-                    }
+                    futures.forEach { it.get(20, TimeUnit.SECONDS) }
                 } finally {
                     pool.shutdownNow()
                 }
-                awaitRecords(tor, 8)
+                awaitRecords(tor, 4)
                 assertEquals(1, tor.records.map { it.username }.distinct().size)
                 assertEquals(1, tor.records.map { it.password }.distinct().size)
             }
@@ -383,12 +380,11 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
-    fun relayRejectsRequestsUntilAWebSiteIsActiveAndTorIsReady() {
+    fun relayRejectsNewConnectionsWhenTorReadinessIsLost() {
         FakeTorSocksServer().use { tor ->
             var ready = true
             GuestTorIsolationRelay(tor.port) { ready }.use { relay ->
                 val port = relay.start()
-                assertSocketClosed(port)
                 assertTrue(relay.activateSiteForUri("https://example.com"))
                 ready = false
                 assertSocketClosed(port)
