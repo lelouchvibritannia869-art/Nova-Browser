@@ -111,19 +111,29 @@ class GuestTorRsaAuthenticationTest {
     }
 
     @Test
-    fun relayKeyRotationInvalidatesPendingChallenge() {
+    fun relayKeyRotationInvalidatesAValidPendingChallenge() {
         val relay = GuestTorRsaRelayAuthenticator()
+        val controlRelay = GuestTorRsaRelayAuthenticator()
         val client = GuestTorRsaClientSession()
         try {
             val publicKey = client.publicKeyEncoded()
+
+            // Control: the exact proof shape used below is accepted before rotation.
+            val controlChallenge = requireNotNull(controlRelay.begin(publicKey))
+            val controlProof = client.createProof(controlChallenge, controlRelay.publicKeyEncoded())
+            assertNotNull(controlRelay.complete(publicKey, controlChallenge.challengeId, controlProof.signature))
+
+            // Generate a cryptographically valid proof, then rotate before submitting it.
             val challenge = requireNotNull(relay.begin(publicKey))
+            val proof = client.createProof(challenge, relay.publicKeyEncoded())
             val oldFingerprint = MessageDigest.getInstance("SHA-256").digest(relay.publicKeyEncoded())
             assertTrue(relay.rotateRelayIdentity())
             val newFingerprint = MessageDigest.getInstance("SHA-256").digest(relay.publicKeyEncoded())
             assertFalse(MessageDigest.isEqual(oldFingerprint, newFingerprint))
-            assertNull(relay.complete(publicKey, challenge.challengeId, ByteArray(384)))
+            assertNull(relay.complete(publicKey, challenge.challengeId, proof.signature))
         } finally {
             client.close()
+            controlRelay.close()
             relay.close()
         }
     }
