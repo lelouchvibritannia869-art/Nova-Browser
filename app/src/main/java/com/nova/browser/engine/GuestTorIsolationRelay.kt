@@ -684,7 +684,7 @@ internal class GuestTorIsolationRelay(
                 try {
                     tunnelWorkers.execute { pump(client, upstream, context, remainingDirections, closePair, releaseSlot, clientByteLimit) }
                     submitted += 1
-                    tunnelWorkers.execute { pump(upstream, client, context, remainingDirections, closePair) }
+                    tunnelWorkers.execute { pump(upstream, client, context, remainingDirections, closePair, releaseSlot) }
                     submitted += 1
                     true
                 } catch (_: RejectedExecutionException) {
