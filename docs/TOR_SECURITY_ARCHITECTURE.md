@@ -52,7 +52,7 @@ Handshake and tunnel-pump work use separate bounded executors. A semaphore reser
 
 ## Local relay exposure
 
-The relay requires per-session proxy credentials. Other local apps can still open TCP connections to it and occupy handshake workers before authenticating. A 3-second header deadline limits this but does not eliminate it.
+The relay requires per-session proxy credentials. It admits at most 16 concurrent unauthenticated loopback clients into a separate pre-authentication pool; each must provide its HTTP proxy headers within a 3-second deadline. A valid credential releases the pre-auth slot before the Tor tunnel is established, while excess idle clients are rejected. This supports normal parallel browser fetches without allowing local apps to occupy an unbounded number of handshake slots; it does not eliminate short-lived local denial-of-service attempts.
 
 ## Limitations and remaining work
 
