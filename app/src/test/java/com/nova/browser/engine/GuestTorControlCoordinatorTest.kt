@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import net.freehaven.tor.control.TorControlConnection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,6 +25,31 @@ class GuestTorControlCoordinatorTest {
         assertFalse(coordinator.start(timeoutMs = 300))
         coordinator.close()
         replies.close()
+    }
+
+    @Test(timeout = 5_000)
+    fun silentTorAfterStartupCompletesNewCircuitWithFailureInsteadOfHanging() {
+        val input = StartupThenSilentInputStream()
+        val output = ByteArrayOutputStream()
+        val coordinator = GuestTorControlCoordinator(
+            TorControlConnection(input, output),
+            commandTimeoutMs = 200,
+        )
+        try {
+            assertTrue("Control startup should complete from supplied baseline replies.", coordinator.start(timeoutMs = 1_500))
+            val completed = CountDownLatch(1)
+            val result = AtomicReference<Result<Unit>?>()
+            assertTrue(coordinator.requestNewCircuit {
+                result.set(it)
+                completed.countDown()
+            })
+            assertTrue("New Circuit did not report the silent control channel.", completed.await(1, TimeUnit.SECONDS))
+            assertTrue("A silent Tor control channel must report failure.", result.get()?.isFailure == true)
+            assertFalse("Timed-out control channel must reject later work.", coordinator.requestNewCircuit())
+        } finally {
+            coordinator.close()
+            input.release()
+        }
     }
 
     @Test fun torControlSnapshotsArePrivacyMinimalAndDoNotExposeTargets() {
@@ -113,4 +139,31 @@ private class ReplyThenInterruptInputStream : InputStream() {
         return -1
     }
 
+}
+
+private class StartupThenSilentInputStream : InputStream() {
+    private val startupReplies = ("250 OK\\r\\n".repeat(6)).toByteArray(StandardCharsets.US_ASCII)
+    private var offset = 0
+    private val releaseSilence = CountDownLatch(1)
+
+    override fun read(): Int {
+        if (offset < startupReplies.size) return startupReplies[offset++].toInt() and 0xff
+        while (releaseSilence.count > 0) {
+            try { releaseSilence.await() } catch (_: InterruptedException) { /* emulate silent socket */ }
+        }
+        return -1
+    }
+
+    override fun read(buffer: ByteArray, start: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (offset < startupReplies.size) {
+            val count = minOf(length, startupReplies.size - offset)
+            System.arraycopy(startupReplies, offset, buffer, start, count)
+            offset += count
+            return count
+        }
+        return read().let { if (it < 0) -1 else { buffer[start] = it.toByte(); 1 } }
+    }
+
+    fun release() { releaseSilence.countDown() }
 }

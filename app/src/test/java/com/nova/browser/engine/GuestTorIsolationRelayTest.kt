@@ -569,6 +569,51 @@ class GuestTorIsolationRelayTest {
         }
     }
 
+    @Test
+    fun pendingCrossSiteNavigationCannotAssignDestinationIdentityToOldDocumentRequests() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("https://first.example.com"))
+                openConnect(relay, "first.example.com:443").use { }
+                awaitRecords(tor, 1)
+                val firstIdentity = tor.records[0].username
+                val pending = relay.beginSiteNavigation("https://second.example.net")
+                assertTrue(pending.allowed)
+                openConnect(relay, "assets.first.example.com:443").use { }
+                openConnect(relay, "second.example.net:443").use { }
+                awaitRecords(tor, 3)
+                assertEquals(firstIdentity, tor.records[1].username)
+                assertNotEquals(firstIdentity, tor.records[2].username)
+                assertTrue(relay.cancelSiteNavigation(pending.token))
+            }
+        }
+    }
+
+    @Test
+    fun unauthenticatedLoopbackClientsCannotConsumeAuthenticatedTunnelCapacity() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                val idleClients = (1..2).map {
+                    Socket().apply { connect(InetSocketAddress("127.0.0.1", relay.localPort), 1_000) }
+                }
+                try {
+                    Thread.sleep(100)
+                    Socket().use { rejected ->
+                        rejected.connect(InetSocketAddress("127.0.0.1", relay.localPort), 1_000)
+                        rejected.soTimeout = 1_000
+                        assertEquals(-1, rejected.getInputStream().read())
+                    }
+                } finally {
+                    idleClients.forEach { runCatching { it.close() } }
+                }
+                openConnect(relay, "example.com:443").use { }
+                awaitRecords(tor, 1)
+            }
+        }
+    }
+
     private fun proxyHttpExchange(
         relay: GuestTorIsolationRelay,
         requestLine: String,

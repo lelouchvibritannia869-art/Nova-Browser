@@ -70,9 +70,12 @@ internal class GuestTorControlRefreshTracker {
  */
 internal class GuestTorControlCoordinator(
     private val connection: TorControlConnection,
+    private val commandTimeoutMs: Long = COMMAND_TIMEOUT_MS,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val started = AtomicBoolean(false)
+    private val commandChannelFailed = AtomicBoolean(false)
+    private val commandThread = AtomicReference<Thread?>()
     private val commands = Executors.newSingleThreadExecutor { task ->
         Thread(task, "Nova-Guest-Tor-Control").apply { isDaemon = true }
     }
@@ -175,13 +178,11 @@ internal class GuestTorControlCoordinator(
         // NEWNYM requests clean circuits for subsequent streams; it does not
         // promise that existing streams migrate immediately.
         connection.signal("NEWNYM")
-        refreshNow()
     }, onComplete)
 
     fun requestNewIdentity(onApplied: () -> Unit, onComplete: (Result<Unit>) -> Unit): Boolean = submit({
         connection.signal("NEWNYM")
         onApplied()
-        refreshNow()
     }, onComplete)
 
     fun refresh(): Boolean = submit({ refreshNow() })
@@ -190,13 +191,44 @@ internal class GuestTorControlCoordinator(
         if (!started.get() || closed.get()) return false
         return try {
             commands.execute {
-                val result = if (closed.get()) Result.failure(IllegalStateException("Tor control is closed."))
-                    else runCatching(action)
+                val result = when {
+                    closed.get() -> Result.failure(IllegalStateException("Tor control is closed."))
+                    commandChannelFailed.get() -> Result.failure(IllegalStateException("Tor control stopped responding; reconnect Guest Tor before retrying."))
+                    else -> executeCommandWithTimeout(action)
+                }
                 runCatching { onComplete(result) }
             }
             true
         } catch (_: RejectedExecutionException) {
             false
+        }
+    }
+
+    /**
+     * Bound user-triggered commands independently from bootstrap. A timeout
+     * poisons the line-oriented channel so later commands cannot queue forever.
+     */
+    private fun executeCommandWithTimeout(action: () -> Unit): Result<Unit> {
+        val task = FutureTask<Unit> { action(); Unit }
+        val worker = Thread(task, "Nova-Guest-Tor-Control-Command").apply { isDaemon = true }
+        commandThread.set(worker)
+        worker.start()
+        return try {
+            task.get(commandTimeoutMs.coerceAtLeast(1L), TimeUnit.MILLISECONDS)
+            Result.success(Unit)
+        } catch (error: TimeoutException) {
+            commandChannelFailed.set(true)
+            task.cancel(true)
+            Result.failure(TimeoutException("Tor control did not reply within " + commandTimeoutMs + "ms."))
+        } catch (error: InterruptedException) {
+            commandChannelFailed.set(true)
+            task.cancel(true)
+            Thread.currentThread().interrupt()
+            Result.failure(CancellationException("Tor control command was interrupted.").also { it.initCause(error) })
+        } catch (error: ExecutionException) {
+            Result.failure(error.cause ?: error)
+        } finally {
+            commandThread.compareAndSet(worker, null)
         }
     }
 
@@ -289,6 +321,7 @@ internal class GuestTorControlCoordinator(
         startupCancellation.getAndSet(null)?.set(true)
         val startupWorker = startupThread.getAndSet(null)
         startupWorker?.interrupt()
+        commandThread.getAndSet(null)?.interrupt()
         synchronized(stateLock) { refreshTracker.cancel() }
         // Interrupt a command stuck waiting for Tor, then fail the queued ones here.
         commands.shutdownNow().forEach { it.run() }
@@ -312,6 +345,7 @@ internal class GuestTorControlCoordinator(
 
     internal companion object {
         private const val START_TIMEOUT_MS = 10_000L
+        private const val COMMAND_TIMEOUT_MS = 8_000L
         private const val STARTUP_SHUTDOWN_WAIT_MS = 1_000L
         private val ACTIVE_STREAM_STATES = setOf("NEW", "NEWRESOLVE", "SENTCONNECT", "SENTRESOLVE", "SUCCEEDED", "DETACHED")
     }

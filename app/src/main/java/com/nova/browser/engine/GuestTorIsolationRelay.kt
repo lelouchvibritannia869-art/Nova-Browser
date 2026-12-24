@@ -52,6 +52,8 @@ internal class GuestTorIsolationRelay(
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val threadIds = AtomicInteger()
     private val tunnelSlots = java.util.concurrent.Semaphore(24)
+    // Unauthenticated loopback clients get a tiny, separate admission budget.
+    private val unauthenticatedSlots = java.util.concurrent.Semaphore(MAX_UNAUTHENTICATED_ADMISSIONS)
     private val handshakeSlots = java.util.concurrent.Semaphore(MAX_HANDSHAKE_ADMISSIONS)
 
     // Handshakes never share a pool with long-lived socket pumps. A busy set of
@@ -253,35 +255,44 @@ internal class GuestTorIsolationRelay(
                 if (running) close()
                 return
             }
+            if (!unauthenticatedSlots.tryAcquire()) {
+                runCatching { client.close() }
+                continue
+            }
             if (!handshakeSlots.tryAcquire()) {
+                unauthenticatedSlots.release()
                 runCatching { client.close() }
                 continue
             }
             val context = synchronized(lock) {
-                val site = activeSite
-                if (!running || site.isNullOrBlank() || !safeTorReady()) {
-                    null
-                } else {
+                if (!running || !safeTorReady()) null
+                else {
                     sockets.add(client)
-                    SiteContext(site, identityNonce, generation)
+                    SiteContext("", identityNonce, generation)
                 }
             }
             if (context == null) {
                 handshakeSlots.release()
+                unauthenticatedSlots.release()
                 runCatching { client.close() }
                 continue
             }
+            val preAuthReleased = AtomicBoolean(false)
+            val releasePreAuth = {
+                if (preAuthReleased.compareAndSet(false, true)) unauthenticatedSlots.release()
+            }
             try {
-                // The header deadline starts at accept, so queued idle clients expire quickly.
                 val headerDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HEADER_DEADLINE_MS)
                 handshakeWorkers.execute {
                     try {
-                        handleClient(client, context, headerDeadline)
+                        handleClient(client, context, headerDeadline, releasePreAuth)
                     } finally {
+                        releasePreAuth()
                         handshakeSlots.release()
                     }
                 }
             } catch (_: RejectedExecutionException) {
+                releasePreAuth()
                 handshakeSlots.release()
                 closeTracked(client)
             }
@@ -289,7 +300,12 @@ internal class GuestTorIsolationRelay(
     }
 
     @Suppress("ReturnCount", "TooGenericExceptionCaught")
-    private fun handleClient(client: Socket, context: SiteContext, headerDeadline: Long) {
+    private fun handleClient(
+        client: Socket,
+        context: SiteContext,
+        headerDeadline: Long,
+        releasePreAuth: () -> Unit,
+    ) {
         var upstream: Socket? = null
         var handedOff = false
         var tunnelSlotReserved = false
@@ -309,6 +325,7 @@ internal class GuestTorIsolationRelay(
                 writeProxyAuthRequired(clientOutput)
                 return
             }
+            releasePreAuth()
             if (!isCurrent(context)) {
                 writeHttpError(clientOutput, 503, "Service Unavailable")
                 return
@@ -317,6 +334,12 @@ internal class GuestTorIsolationRelay(
                 writeHttpError(clientOutput, 400, "Bad Request")
                 return
             }
+            val requestContext = context.copy(
+                site = GuestTorSiteKey.fromHost(target.host) ?: run {
+                    writeHttpError(clientOutput, 400, "Bad Request")
+                    return
+                },
+            )
             // Plain HTTP: forward only the first request's body. A reused connection would
             // otherwise send the next request, proxy credentials included, to this origin.
             var clientByteLimit: Long? = null
@@ -348,7 +371,7 @@ internal class GuestTorIsolationRelay(
                 return
             }
             tunnelSlotReserved = true
-            val establishedUpstream = openTorConnection(context, buildSocksConnectRequest(target.host, target.port))
+            val establishedUpstream = openTorConnection(requestContext, buildSocksConnectRequest(target.host, target.port))
             if (establishedUpstream == null) {
                 writeHttpError(clientOutput, 502, "Bad Gateway")
                 return
@@ -361,7 +384,7 @@ internal class GuestTorIsolationRelay(
                 establishedUpstream.getOutputStream().write(rewriteHttpRequest(request, target, websocketUpgrade))
                 establishedUpstream.getOutputStream().flush()
             }
-            if (!startTunnel(client, establishedUpstream, context, clientByteLimit, releaseSlot)) return
+            if (!startTunnel(client, establishedUpstream, requestContext, clientByteLimit, releaseSlot)) return
             handedOff = true
             tunnelSlotReserved = false
             upstream = null
@@ -754,7 +777,7 @@ internal class GuestTorIsolationRelay(
     }
 
     private fun isCurrentLocked(context: SiteContext): Boolean =
-        running && generation == context.generation && activeSite == context.site && identityNonce == context.nonce
+        running && generation == context.generation && identityNonce == context.nonce
 
     private fun isRunningAndReady(): Boolean = running && safeTorReady()
 
@@ -878,6 +901,7 @@ internal class GuestTorIsolationRelay(
         const val MAX_HANDSHAKE_THREADS = 8
         const val MAX_QUEUED_HANDSHAKES = 64
         const val MAX_HANDSHAKE_ADMISSIONS = MAX_HANDSHAKE_THREADS + MAX_QUEUED_HANDSHAKES
+        const val MAX_UNAUTHENTICATED_ADMISSIONS = 2
         const val MAX_TUNNEL_WORKER_THREADS = 48
         const val MAX_QUEUED_TUNNEL_PUMPS = 128
         const val HANDSHAKE_TIMEOUT_MS = 10_000
@@ -908,15 +932,15 @@ internal object GuestTorSiteKey {
         if (scheme != "http" && scheme != "https") return null
 
         val parsed = runCatching { URL(trimmedUri) }.getOrNull() ?: return null
-        val host = parsed.host.removePrefix("[").removeSuffix("]").trimEnd('.').lowercase(Locale.ROOT)
-        if (host.isEmpty()) return null
-        val asciiHost = if (host.contains(':')) {
-            host
-        } else {
-            runCatching { IDN.toASCII(host) }.getOrNull() ?: return null
-        }
-        if (asciiHost.isEmpty()) return null
+        return fromHost(parsed.host)
+    }
 
+    /** Derive isolation from the actual proxy destination, never the pending tab URL. */
+    fun fromHost(rawHost: String): String? {
+        val host = rawHost.removePrefix("[").removeSuffix("]").trimEnd('.').lowercase(Locale.ROOT)
+        if (host.isEmpty()) return null
+        val asciiHost = if (host.contains(':')) host else runCatching { IDN.toASCII(host) }.getOrNull() ?: return null
+        if (asciiHost.isEmpty()) return null
         return when {
             asciiHost.contains(':') -> asciiHost
             isIpv4Literal(asciiHost) -> asciiHost

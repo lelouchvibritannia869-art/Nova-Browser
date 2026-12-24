@@ -9,7 +9,8 @@ The relay opens a separate loopback connection to the Tor service's SOCKS5 endpo
 ## Admission and protocol limits
 
 - Listener binds only to `127.0.0.1` on an OS-assigned ephemeral port; it does not bind wildcard or LAN interfaces.
-- Active plus queued handshake admission is bounded; the header read has an absolute deadline, a 16 KiB header ceiling, and a 100-header ceiling.
+- Unauthenticated clients have a separate two-connection admission budget and a 3-second header deadline. They cannot occupy authenticated tunnel slots; after the per-relay secret is validated, their pre-auth slot is released before upstream work.
+- Authenticated handshake admission remains bounded; the header read has an absolute deadline, a 16 KiB header ceiling, and a 100-header ceiling.
 - Tunnel count and tunnel-worker queues are bounded. Partial worker submission is accounted for so capacity permits cannot leak.
 - HTTP parsing rejects folded headers, control characters, duplicate Host fields, ambiguous Content-Length, Transfer-Encoding, malformed authorities, and invalid numeric hosts.
 - Plain HTTP is converted from absolute-form to origin-form, its Host authority is rebuilt from the parsed destination, and proxy/hop-by-hop headers (including Connection-nominated headers) are stripped. Plain HTTP connections close after one request so proxy credentials or a second request cannot be forwarded to an origin.
@@ -25,10 +26,10 @@ This relay does not establish Tor Browser equivalence. It does not prove the phy
 
 ## Navigation, framing, and readiness guarantees
 
-- Guest top-level navigation begins a pending site-identity transaction. GeckoView `onLocationChange` commits it; failed/cancelled loads, external downloads, and load errors roll it back to the exact prior site and nonce. Redirects replace the pending destination while preserving the original pre-navigation identity. `about:blank` retains its inherited site identity.
+- Guest top-level navigation still tracks commit/rollback to close stale sockets, but it does not select the SOCKS identity used by new requests. The relay derives the Tor isolation key from each authenticated proxy destination host (eTLD+1 for public domains; full hostname for onion services). Thus a still-live old document cannot inherit a pending destination site's identity during cancellation, download, or redirect windows. This is destination-site isolation, not a claim that Gecko exposes the top-level first-party context for every third-party subresource.
 - The relay uses one strict WebSocket predicate in both request admission and request rewriting: `Connection` must nominate `Upgrade`, and there must be exactly one `Upgrade: websocket` header. Other protocol upgrades are stripped and remain subject to the ordinary `Content-Length` limit.
 - Plain HTTP forwarding reads at most the declared `Content-Length` bytes. Bytes coalesced after the body are never forwarded as a second request. WebSocket streams remain unbounded only after the validated WebSocket upgrade.
 - Active tunnel pumps poll the Tor-ready/generation predicate on a bounded socket-read interval and close both directions when readiness is lost or the site identity changes. The poll interval is one second; the Guest Tor loss handler still closes the relay immediately when the service reports loss.
-- Tor-control event IDs are retained only during an in-flight baseline refresh. Startup cancellation is checked between blocking `GETINFO` calls so an interrupted first query cannot start additional status queries.
+- Tor-control event IDs are retained only during an in-flight baseline refresh. Startup cancellation is checked between blocking `GETINFO` calls so an interrupted first query cannot start additional status queries. User-triggered control commands have an independent 8-second deadline; after a timeout the control channel is marked unusable and later commands fail immediately rather than queueing indefinitely.
 
 These are source-level guarantees and JVM regression tests. They do not replace physical-device checks for GeckoView callback ordering, TorService shutdown behavior, DNS/IPv6/UDP/QUIC/WebRTC traffic, process death, or real Tor exit verification.
