@@ -484,10 +484,10 @@ class GuestTorIsolationRelayTest {
                 awaitRecords(tor, 1)
                 val previousIdentity = tor.records[0].username
 
-                val pending = relay.beginSiteNavigation("https://second.example.com")
+                val pending = relay.beginSiteNavigation("https://second.example.net")
                 assertTrue(pending.allowed)
                 val token = requireNotNull(pending.token)
-                openConnect(relay, "second.example.com:443").use { }
+                openConnect(relay, "second.example.net:443").use { }
                 awaitRecords(tor, 2)
                 assertNotEquals(previousIdentity, tor.records[1].username)
 
@@ -505,14 +505,14 @@ class GuestTorIsolationRelayTest {
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 relay.start()
                 assertTrue(relay.activateSiteForUri("https://first.example.com"))
-                val pending = relay.beginSiteNavigation("https://second.example.com")
+                val pending = relay.beginSiteNavigation("https://second.example.net")
                 assertTrue(pending.allowed)
                 val token = requireNotNull(pending.token)
-                openConnect(relay, "second.example.com:443").use { }
+                openConnect(relay, "second.example.net:443").use { }
                 awaitRecords(tor, 1)
                 val destinationIdentity = tor.records[0].username
                 assertTrue(relay.commitSiteNavigation(token))
-                openConnect(relay, "assets.second.example.com:443").use { }
+                openConnect(relay, "assets.second.example.net:443").use { }
                 awaitRecords(tor, 2)
                 assertEquals(destinationIdentity, tor.records[1].username)
             }
@@ -542,7 +542,7 @@ class GuestTorIsolationRelayTest {
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 relay.start()
                 assertTrue(relay.activateSiteForUri("https://first.example.com"))
-                val pending = relay.beginSiteNavigation("https://second.example.com")
+                val pending = relay.beginSiteNavigation("https://second.example.net")
                 val blank = relay.beginSiteNavigation("about:blank")
                 assertTrue(blank.allowed)
                 assertEquals(pending.token, blank.token)
