@@ -399,6 +399,7 @@ class GuestTorIsolationRelayTest {
                 }
                 assertProxyStatus(port, credentials, 400, target = "example.com:443/path")
                 assertProxyStatus(port, credentials, 400, target = "bad..example:443")
+                assertProxyStatus(port, credentials, 400, target = "example.com:+443")
                 assertEquals(0, tor.records.size)
             }
         }
