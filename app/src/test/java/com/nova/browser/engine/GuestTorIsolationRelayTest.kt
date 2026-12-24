@@ -178,6 +178,39 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
+    fun connectHostHeaderMustIncludeTheSameExplicitPortAsTheTarget() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                val token = Base64.getEncoder().encodeToString(
+                    "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+                )
+                val requests = listOf(
+                    "Host: example.com",
+                    "Host: example.com:80",
+                    "Host: attacker.example:443",
+                )
+                requests.forEach { host ->
+                    Socket().use { socket ->
+                        socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+                        socket.soTimeout = 3_000
+                        socket.getOutputStream().write(
+                            ("CONNECT example.com:443 HTTP/1.1\\r\\n$host\\r\\n" +
+                                "Proxy-Authorization: Basic $token\\r\\n\\r\\n")
+                                .toByteArray(StandardCharsets.ISO_8859_1),
+                        )
+                        socket.getOutputStream().flush()
+                        assertTrue(readHttpHeader(socket.getInputStream()).startsWith("HTTP/1.1 400"))
+                    }
+                }
+                assertEquals(0, tor.records.size)
+            }
+        }
+    }
+
+    @Test
     fun websocketUpgradeIsOnlyUnboundedForGetHttp11Requests() {
         FakeTorSocksServer(holdOpen = true).use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
