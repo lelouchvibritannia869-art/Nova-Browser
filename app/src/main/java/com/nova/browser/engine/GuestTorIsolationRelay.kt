@@ -802,7 +802,6 @@ internal class GuestTorIsolationRelay(
         const val MAX_PROXY_HOST_CHARS = 253
         const val MAX_DNS_NAME_CHARS = 253
         const val MAX_DNS_LABEL_CHARS = 63
-        const val MAX_HANDSHAKE_ADMISSIONS = MAX_HANDSHAKE_THREADS + MAX_QUEUED_HANDSHAKES
         val CONTENT_LENGTH = Regex("[0-9]{1,19}")
         val HOP_BY_HOP_HEADERS = setOf("connection", "keep-alive", "te", "trailer", "transfer-encoding", "upgrade", "proxy-connection")
         const val HTTP_DEFAULT_PORT = 80
@@ -818,6 +817,7 @@ internal class GuestTorIsolationRelay(
         const val HANDSHAKE_CORE_THREADS = 2
         const val MAX_HANDSHAKE_THREADS = 8
         const val MAX_QUEUED_HANDSHAKES = 64
+        const val MAX_HANDSHAKE_ADMISSIONS = MAX_HANDSHAKE_THREADS + MAX_QUEUED_HANDSHAKES
         const val MAX_TUNNEL_WORKER_THREADS = 48
         const val MAX_QUEUED_TUNNEL_PUMPS = 128
         const val HANDSHAKE_TIMEOUT_MS = 10_000
