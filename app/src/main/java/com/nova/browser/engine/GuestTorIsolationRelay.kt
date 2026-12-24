@@ -537,7 +537,7 @@ internal class GuestTorIsolationRelay(
                 host = authority.substring(0, separator)
                 portText = authority.substring(separator + 1)
             }
-            val port = portText.toIntOrNull()?.takeIf { it in MIN_PORT..MAX_PORT } ?: return null
+            val port = parseProxyPort(portText) ?: return null
             val canonicalHost = canonicalizeProxyHost(host) ?: return null
             return HttpTarget(canonicalHost, port, "")
         }
@@ -555,6 +555,11 @@ internal class GuestTorIsolationRelay(
      * the field must identify the same authority as the request target; trusting
      * a contradictory Host value can route policy and origin handling differently.
      */
+    private fun parseProxyPort(value: String): Int? {
+        if (!PROXY_PORT.matches(value)) return null
+        return value.toIntOrNull()?.takeIf { it in MIN_PORT..MAX_PORT }
+    }
+
     private fun validateHostHeader(request: HttpRequest, target: HttpTarget): Boolean {
         val hostHeaders = request.headers.filter { it.first.equals("Host", ignoreCase = true) }
         if (hostHeaders.size > 1) return false
@@ -581,7 +586,7 @@ internal class GuestTorIsolationRelay(
             port = when {
                 suffix.isEmpty() -> defaultPort
                 suffix.startsWith(":") && suffix.length > 1 ->
-                    suffix.substring(1).toIntOrNull()?.takeIf { it in MIN_PORT..MAX_PORT } ?: return null
+                    parseProxyPort(suffix.substring(1)) ?: return null
                 else -> return null
             }
         } else {
@@ -592,7 +597,7 @@ internal class GuestTorIsolationRelay(
                 port = defaultPort
             } else {
                 host = value.substring(0, separator)
-                port = value.substring(separator + 1).toIntOrNull()?.takeIf { it in MIN_PORT..MAX_PORT } ?: return null
+                port = parseProxyPort(value.substring(separator + 1)) ?: return null
             }
         }
         val canonicalHost = canonicalizeProxyHost(host) ?: return null
@@ -983,6 +988,7 @@ internal class GuestTorIsolationRelay(
         const val MAX_DNS_NAME_CHARS = 253
         const val MAX_DNS_LABEL_CHARS = 63
         val CONTENT_LENGTH = Regex("[0-9]{1,19}")
+        val PROXY_PORT = Regex("[0-9]{1,5}")
         val HOP_BY_HOP_HEADERS = setOf("connection", "keep-alive", "te", "trailer", "transfer-encoding", "upgrade", "proxy-connection")
         const val HTTP_DEFAULT_PORT = 80
         const val CR = 13
