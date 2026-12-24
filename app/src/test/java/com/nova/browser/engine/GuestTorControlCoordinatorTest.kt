@@ -142,7 +142,7 @@ private class ReplyThenInterruptInputStream : InputStream() {
 }
 
 private class StartupThenSilentInputStream : InputStream() {
-    private val startupReplies = ("250 OK\\r\\n".repeat(6)).toByteArray(StandardCharsets.US_ASCII)
+    private val startupReplies = ("250 OK\r\n".repeat(6)).toByteArray(StandardCharsets.US_ASCII)
     private var offset = 0
     private val releaseSilence = CountDownLatch(1)
 
