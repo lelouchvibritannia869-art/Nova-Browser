@@ -35,10 +35,12 @@
 **Files:**
 - Create: app/src/main/java/com/nova/browser/engine/GuestTorRsaAuthentication.kt
 - Test: app/src/test/java/com/nova/browser/engine/GuestTorRsaAuthenticationTest.kt
+- Instrumented test: app/src/androidTest/java/com/nova/browser/engine/GuestTorRsaAuthenticationInstrumentedTest.kt
 
 - [x] Implement RSA-3072, RSA-PSS/SHA-256, RSA-OAEP/SHA-256 and AES-256-GCM.
 - [x] Bind single-use challenges to client public-key fingerprints and a 15-second expiry.
 - [x] Test successful proof, public-key-only rejection, expiry, replay, confidentiality, integrity and relay-key rotation.
+- [x] Add Android instrumentation coverage for the platform cryptographic providers.
 
 ### Task 2: Relay and GeckoView integration
 

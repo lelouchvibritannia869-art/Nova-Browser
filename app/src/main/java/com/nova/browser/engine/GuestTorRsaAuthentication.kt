@@ -45,7 +45,7 @@ internal data class GuestTorRsaEncryptedCredentials(
  * GeckoView keeps its supported Basic proxy prompt; RSA protects the credential bootstrap.
  */
 internal class GuestTorRsaRelayAuthenticator(
-    private val nowMillis: () -> Long = { System.currentTimeMillis() },
+    private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: SecureRandom = SecureRandom(),
 ) : Closeable {
     private data class Pending(
@@ -68,7 +68,7 @@ internal class GuestTorRsaRelayAuthenticator(
     @Synchronized
     fun begin(clientPublicKeyEncoded: ByteArray): GuestTorRsaChallenge? {
         if (closed) return null
-        val clientKey = runCatching { GuestTorRsaCrypto.decodePublicKey(clientPublicKeyEncoded) }.getOrNull() ?: return null
+        runCatching { GuestTorRsaCrypto.decodePublicKey(clientPublicKeyEncoded) }.getOrNull() ?: return null
         pending.entries.removeAll { it.value.expiresAt <= nowMillis() }
         if (pending.size >= MAX_PENDING) return null
         val relayPair = keyPair ?: return null
