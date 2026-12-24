@@ -567,7 +567,7 @@ internal class GuestTorIsolationRelay(
     private fun parseHostAuthority(value: String, defaultPort: Int): Pair<String, Int>? {
         if (value.isEmpty() || value.length > MAX_PROXY_HOST_CHARS + 8 ||
             value.any { it.isWhitespace() || it.code < 0x21 || it.code == 0x7f ||
-                it == '/' || it == '@' || it == '%' || it == '\\\\' || it == '?' || it == '#' || it == ',' }
+                it == '/' || it == '@' || it == '%' || it == '\\' || it == '?' || it == '#' || it == ',' }
         ) return null
 
         val host: String

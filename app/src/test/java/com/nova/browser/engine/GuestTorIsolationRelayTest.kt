@@ -157,15 +157,15 @@ class GuestTorIsolationRelayTest {
                     "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
                 )
                 val requests = listOf(
-                    "GET http://example.com/path HTTP/1.1\\r\\nHost: attacker.example\\r\\n",
-                    "GET http://example.com/path HTTP/1.1\\r\\n",
+                    "GET http://example.com/path HTTP/1.1\r\nHost: attacker.example\r\n",
+                    "GET http://example.com/path HTTP/1.1\r\n",
                 )
                 requests.forEach { headers ->
                     Socket().use { socket ->
                         socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
                         socket.soTimeout = 3_000
                         socket.getOutputStream().write(
-                            (headers + "Proxy-Authorization: Basic $token\\r\\n\\r\\n")
+                            (headers + "Proxy-Authorization: Basic $token\r\n\r\n")
                                 .toByteArray(StandardCharsets.ISO_8859_1),
                         )
                         socket.getOutputStream().flush()
@@ -186,7 +186,7 @@ class GuestTorIsolationRelayTest {
                 val echoed = proxyHttpExchange(
                     relay,
                     "POST http://example.com/socket HTTP/1.1",
-                    "Host: example.com\\r\\nContent-Length: 0\\r\\nConnection: Upgrade\\r\\nUpgrade: websocket",
+                    "Host: example.com\r\nContent-Length: 0\r\nConnection: Upgrade\r\nUpgrade: websocket",
                     "SECOND-REQUEST-MUST-NOT-FORWARD",
                 )
                 assertTrue(echoed.contains("Connection: close"))
