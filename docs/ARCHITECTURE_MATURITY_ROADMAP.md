@@ -50,11 +50,11 @@ This roadmap moves Nova from basic modular boundaries to advanced, testable, pro
 ### 5. Quality and review automation
 
 - **Basic:** Android build, unit tests, YAML validation, and GitHub Actions checks run on pull requests.
-- **Standard:** PR Agent reviews opened, reopened, synchronized, and explicitly requested PRs; CodeQL and existing Rust/web/structure checks remain active.
-- **Advanced:** SonarQube Cloud analyzes compiled Kotlin/Android sources and enforces a quality gate; Qodo performs an independent review; KtLint/Detekt become blocking only after the existing baseline is clean.
+- **Standard:** Qodo PR-Agent (the open-source `the-pr-agent/pr-agent` GitHub Action) reviews opened, reopened, synchronized, and explicitly requested PRs; CodeQL and existing Rust/web/structure checks remain active.
+- **Advanced:** SonarQube Cloud analyzes compiled Kotlin/Android sources and enforces a quality gate; a separate hosted Qodo review integration can be enabled when its app/account is installed and connected; KtLint/Detekt become blocking only after the existing baseline is clean.
 - **Production-grade:** signed release provenance, dependency/SBOM checks, fuzzing/security regression, device-matrix acceptance, and reproducible release verification.
 
-**Current evidence:** PR Agent synchronize/review-request triggers are merged in PR #216. SonarQube is configured but skips until `SONAR_TOKEN`, `SONAR_PROJECT_KEY`, and `SONAR_ORGANIZATION` exist. Qodo is not yet verified as connected. KtLint/Detekt remain report-only.
+**Current evidence:** Qodo PR-Agent synchronize/review-request triggers are merged in PR #216; the event-concurrency guard is merged in PR #220. SonarQube is configured but skips until `SONAR_TOKEN`, `SONAR_PROJECT_KEY`, and `SONAR_ORGANIZATION` exist. A separate hosted Qodo review integration is not yet verified as connected. KtLint/Detekt remain report-only.
 
 ## Integration order
 
