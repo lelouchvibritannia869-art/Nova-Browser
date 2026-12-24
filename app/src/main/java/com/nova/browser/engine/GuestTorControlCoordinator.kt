@@ -188,7 +188,7 @@ internal class GuestTorControlCoordinator(
     fun refresh(): Boolean = submit({ refreshNow() })
 
     private fun submit(action: () -> Unit, onComplete: (Result<Unit>) -> Unit = {}): Boolean {
-        if (!started.get() || closed.get()) return false
+        if (!started.get() || closed.get() || commandChannelFailed.get()) return false
         return try {
             commands.execute {
                 val result = when {
