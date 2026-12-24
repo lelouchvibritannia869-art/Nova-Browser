@@ -57,7 +57,9 @@ internal class GuestTorIsolationRelay(
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val threadIds = AtomicInteger()
     private val tunnelSlots = java.util.concurrent.Semaphore(24)
-    // Unauthenticated loopback clients get a tiny, separate admission budget.
+    // Unauthenticated loopback clients get a bounded, separate admission budget.
+    // Sixteen short-lived header slots support normal parallel browser fetches while
+    // the strict header deadline prevents unrelated local apps from holding them indefinitely.
     private val unauthenticatedSlots = java.util.concurrent.Semaphore(MAX_UNAUTHENTICATED_ADMISSIONS)
     private val handshakeSlots = java.util.concurrent.Semaphore(MAX_HANDSHAKE_ADMISSIONS)
 
@@ -940,7 +942,7 @@ internal class GuestTorIsolationRelay(
         const val MAX_HANDSHAKE_THREADS = 8
         const val MAX_QUEUED_HANDSHAKES = 64
         const val MAX_HANDSHAKE_ADMISSIONS = MAX_HANDSHAKE_THREADS + MAX_QUEUED_HANDSHAKES
-        const val MAX_UNAUTHENTICATED_ADMISSIONS = 2
+        const val MAX_UNAUTHENTICATED_ADMISSIONS = 16
         const val MAX_TUNNEL_WORKER_THREADS = 48
         const val MAX_QUEUED_TUNNEL_PUMPS = 128
         const val HANDSHAKE_TIMEOUT_MS = 10_000

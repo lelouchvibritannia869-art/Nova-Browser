@@ -11,6 +11,7 @@ import java.io.EOFException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
@@ -615,11 +616,18 @@ class GuestTorIsolationRelayTest {
         FakeTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 relay.start()
-                val idleClients = (1..2).map {
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val idleClients = (1..16).map {
                     Socket().apply { connect(InetSocketAddress("127.0.0.1", relay.localPort), 1_000) }
                 }
                 try {
                     Thread.sleep(100)
+                    idleClients.forEach { idle ->
+                        idle.soTimeout = 100
+                        assertThrows(SocketTimeoutException::class.java) {
+                            idle.getInputStream().read()
+                        }
+                    }
                     Socket().use { rejected ->
                         rejected.connect(InetSocketAddress("127.0.0.1", relay.localPort), 1_000)
                         rejected.soTimeout = 1_000
