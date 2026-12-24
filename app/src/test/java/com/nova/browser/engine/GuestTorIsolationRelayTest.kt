@@ -126,6 +126,31 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
+    fun reusedPlainHttpConnectionNeverForwardsASecondRequest() {
+        FakeTorSocksServer(holdOpen = true).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("http://example.com"))
+                val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                val token = Base64.getEncoder().encodeToString(
+                    "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+                )
+                val request = ("GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n" +
+                    "Proxy-Authorization: Basic $token\r\n\r\n").toByteArray(StandardCharsets.ISO_8859_1)
+                Socket().use { socket ->
+                    socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+                    socket.soTimeout = 3_000
+                    socket.getOutputStream().write(request)
+                    readHttpHeader(socket.getInputStream())
+                    socket.getOutputStream().write(request)
+                    val next = runCatching { socket.getInputStream().read() }
+                    assertTrue(next.getOrNull() == -1 || next.exceptionOrNull() is java.net.SocketException)
+                }
+            }
+        }
+    }
+
+    @Test
     fun websocketUpgradeHeadersArePreservedByTheHttpProxy() {
         FakeTorSocksServer(holdOpen = true).use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->

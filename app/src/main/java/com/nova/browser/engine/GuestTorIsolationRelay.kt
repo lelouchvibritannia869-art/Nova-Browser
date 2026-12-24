@@ -256,6 +256,20 @@ internal class GuestTorIsolationRelay(
                 writeHttpError(clientOutput, 400, "Bad Request")
                 return
             }
+            // Plain HTTP: forward only the first request's body. A reused connection would
+            // otherwise send the next request, proxy credentials included, to this origin.
+            var clientByteLimit: Long? = null
+            val plainHttp = !request.method.equals("CONNECT", ignoreCase = true)
+            if (plainHttp && request.headers.none { it.first.equals("Upgrade", ignoreCase = true) }) {
+                val lengths = request.headers.filter { it.first.equals("Content-Length", ignoreCase = true) }
+                val chunked = request.headers.any { it.first.equals("Transfer-Encoding", ignoreCase = true) }
+                val length = if (lengths.isEmpty()) 0L else lengths.singleOrNull()?.second?.toLongOrNull()
+                if (chunked || length == null || length < 0) {
+                    writeHttpError(clientOutput, 400, "Bad Request")
+                    return
+                }
+                clientByteLimit = length
+            }
             if (!tunnelSlots.tryAcquire()) {
                 writeHttpError(clientOutput, 503, "Service Unavailable")
                 return
@@ -274,7 +288,7 @@ internal class GuestTorIsolationRelay(
                 establishedUpstream.getOutputStream().write(rewriteHttpRequest(request, target))
                 establishedUpstream.getOutputStream().flush()
             }
-            if (!startTunnel(client, establishedUpstream, context, releaseSlot)) return
+            if (!startTunnel(client, establishedUpstream, context, clientByteLimit, releaseSlot)) return
             handedOff = true
             tunnelSlotReserved = false
             upstream = null
@@ -506,7 +520,13 @@ internal class GuestTorIsolationRelay(
         }
     }
 
-    private fun startTunnel(client: Socket, upstream: Socket, context: SiteContext, releaseSlot: () -> Unit): Boolean {
+    private fun startTunnel(
+        client: Socket,
+        upstream: Socket,
+        context: SiteContext,
+        clientByteLimit: Long?,
+        releaseSlot: () -> Unit,
+    ): Boolean {
         client.soTimeout = SOCKET_NO_TIMEOUT
         upstream.soTimeout = SOCKET_NO_TIMEOUT
         val remainingDirections = AtomicInteger(TUNNEL_DIRECTION_COUNT)
@@ -516,7 +536,7 @@ internal class GuestTorIsolationRelay(
         }
         val pumpsSubmitted = synchronized(lock) {
             if (!isCurrentLocked(context) || !safeTorReady()) false else try {
-                tunnelWorkers.execute { pump(client, upstream, remainingDirections, closePair, releaseSlot) }
+                tunnelWorkers.execute { pump(client, upstream, remainingDirections, closePair, releaseSlot, clientByteLimit) }
                 tunnelWorkers.execute { pump(upstream, client, remainingDirections, closePair, releaseSlot) }
                 true
             } catch (_: RejectedExecutionException) {
@@ -533,8 +553,10 @@ internal class GuestTorIsolationRelay(
         remainingDirections: AtomicInteger,
         closePair: () -> Unit,
         releaseSlot: () -> Unit,
+        byteLimit: Long? = null,
     ) {
         try {
+            var remaining = byteLimit
             val input = source.getInputStream()
             val output = destination.getOutputStream()
             val buffer = ByteArray(COPY_BUFFER_BYTES)
@@ -542,6 +564,13 @@ internal class GuestTorIsolationRelay(
                 val count = input.read(buffer)
                 if (count < 0) {
                     break
+                }
+                if (remaining != null) {
+                    if (count > remaining) {
+                        closePair()
+                        break
+                    }
+                    remaining -= count
                 }
                 output.write(buffer, 0, count)
                 output.flush()
