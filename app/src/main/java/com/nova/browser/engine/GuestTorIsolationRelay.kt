@@ -48,6 +48,7 @@ internal class GuestTorIsolationRelay(
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val threadIds = AtomicInteger()
     private val tunnelSlots = java.util.concurrent.Semaphore(24)
+    private val handshakeSlots = java.util.concurrent.Semaphore(MAX_HANDSHAKE_ADMISSIONS)
 
     // Handshakes never share a pool with long-lived socket pumps. A busy set of
     // tunnels therefore cannot starve the accept/handshake path.
@@ -205,6 +206,10 @@ internal class GuestTorIsolationRelay(
                 if (running) close()
                 return
             }
+            if (!handshakeSlots.tryAcquire()) {
+                runCatching { client.close() }
+                continue
+            }
             val context = synchronized(lock) {
                 val site = activeSite
                 if (!running || site.isNullOrBlank() || !safeTorReady()) {
@@ -215,14 +220,22 @@ internal class GuestTorIsolationRelay(
                 }
             }
             if (context == null) {
+                handshakeSlots.release()
                 runCatching { client.close() }
                 continue
             }
             try {
                 // The header deadline starts at accept, so queued idle clients expire quickly.
                 val headerDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HEADER_DEADLINE_MS)
-                handshakeWorkers.execute { handleClient(client, context, headerDeadline) }
+                handshakeWorkers.execute {
+                    try {
+                        handleClient(client, context, headerDeadline)
+                    } finally {
+                        handshakeSlots.release()
+                    }
+                }
             } catch (_: RejectedExecutionException) {
+                handshakeSlots.release()
                 closeTracked(client)
             }
         }
@@ -239,9 +252,10 @@ internal class GuestTorIsolationRelay(
             val clientInput = client.getInputStream()
             val clientOutput = client.getOutputStream()
             val request = readHttpRequest(clientInput) {
-                val left = TimeUnit.NANOSECONDS.toMillis(headerDeadline - System.nanoTime())
-                check(left > 0) { "HTTP proxy header deadline exceeded." }
-                client.soTimeout = left.toInt()
+                val remainingNanos = headerDeadline - System.nanoTime()
+                check(remainingNanos > 0) { "HTTP proxy header deadline exceeded." }
+                val leftMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(1L)
+                client.soTimeout = leftMillis.toInt()
             } ?: return
             client.soTimeout = HANDSHAKE_TIMEOUT_MS
             if (!hasValidProxyAuthorization(request.headers)) {
@@ -260,15 +274,30 @@ internal class GuestTorIsolationRelay(
             // otherwise send the next request, proxy credentials included, to this origin.
             var clientByteLimit: Long? = null
             val plainHttp = !request.method.equals("CONNECT", ignoreCase = true)
-            if (plainHttp && request.headers.none { it.first.equals("Upgrade", ignoreCase = true) }) {
-                val lengths = request.headers.filter { it.first.equals("Content-Length", ignoreCase = true) }
-                val chunked = request.headers.any { it.first.equals("Transfer-Encoding", ignoreCase = true) }
-                val length = if (lengths.isEmpty()) 0L else lengths.singleOrNull()?.second?.toLongOrNull()
-                if (chunked || length == null || length < 0) {
+            val contentLengths = request.headers.filter { it.first.equals("Content-Length", ignoreCase = true) }
+            val transferEncoded = request.headers.any { it.first.equals("Transfer-Encoding", ignoreCase = true) }
+            val websocketUpgrade = request.headers.any { (name, value) ->
+                name.equals("Connection", ignoreCase = true) &&
+                    value.split(',').any { it.trim().equals("Upgrade", ignoreCase = true) }
+            } && request.headers.any { it.first.equals("Upgrade", ignoreCase = true) }
+            if (!plainHttp && (contentLengths.isNotEmpty() || transferEncoded || request.headers.any {
+                    it.first.equals("Expect", ignoreCase = true) || it.first.equals("Upgrade", ignoreCase = true)
+                }) || (plainHttp && transferEncoded)) {
+                writeHttpError(clientOutput, 400, "Bad Request")
+                return
+            }
+            if (plainHttp) {
+                val length = when {
+                    contentLengths.isEmpty() -> 0L
+                    contentLengths.size != 1 -> null
+                    !CONTENT_LENGTH.matches(contentLengths.single().second) -> null
+                    else -> contentLengths.single().second.toLongOrNull()
+                }
+                if (length == null || length < 0 || (websocketUpgrade && length != 0L)) {
                     writeHttpError(clientOutput, 400, "Bad Request")
                     return
                 }
-                clientByteLimit = length
+                clientByteLimit = if (websocketUpgrade) null else length
             }
             if (!tunnelSlots.tryAcquire()) {
                 writeHttpError(clientOutput, 503, "Service Unavailable")
@@ -323,15 +352,26 @@ internal class GuestTorIsolationRelay(
         }
         if (!complete) throw IllegalStateException("HTTP proxy headers exceed the configured limit.")
         val lines = String(bytes.toByteArray(), StandardCharsets.ISO_8859_1).removeSuffix("\r\n\r\n").split("\r\n")
+        if (lines.size !in 1..(MAX_HTTP_HEADER_COUNT + 1)) throw IllegalStateException("Too many HTTP proxy headers.")
         val requestLine = lines.firstOrNull()?.split(' ', limit = 3) ?: return null
-        if (requestLine.size != 3 || !HTTP_TOKEN.matches(requestLine[0])) throw IllegalStateException("Invalid HTTP proxy request line.")
+        if (requestLine.size != 3 || !HTTP_TOKEN.matches(requestLine[0]) ||
+            requestLine[1].isEmpty() || requestLine[1].any { it.isWhitespace() || it.code < 0x21 || it.code == 0x7f }
+        ) throw IllegalStateException("Invalid HTTP proxy request line.")
         if (requestLine[2] != "HTTP/1.1" && requestLine[2] != "HTTP/1.0") throw IllegalStateException("Unsupported HTTP proxy version.")
         val headers = lines.drop(1).map { line ->
+            if (line.isEmpty() || line.first().isWhitespace()) throw IllegalStateException("Folded HTTP proxy headers are not accepted.")
             val separator = line.indexOf(':')
             if (separator <= 0) throw IllegalStateException("Malformed HTTP proxy header.")
-            val name = line.substring(0, separator).trim()
+            val name = line.substring(0, separator)
             if (!HTTP_TOKEN.matches(name)) throw IllegalStateException("Malformed HTTP proxy header name.")
-            name to line.substring(separator + 1).trim()
+            val rawValue = line.substring(separator + 1)
+            if (rawValue.any { (it.code < 0x20 && it != '\t') || it.code == 0x7f }) {
+                throw IllegalStateException("Malformed HTTP proxy header value.")
+            }
+            name to rawValue.trim(' ', '\t')
+        }
+        if (headers.count { it.first.equals("Host", ignoreCase = true) } > 1) {
+            throw IllegalStateException("Duplicate Host headers are not accepted.")
         }
         return HttpRequest(requestLine[0], requestLine[1], requestLine[2], headers)
     }
@@ -342,14 +382,21 @@ internal class GuestTorIsolationRelay(
         val value = values.single().second
         val separator = value.indexOf(' ')
         if (separator <= 0 || !value.substring(0, separator).equals("Basic", ignoreCase = true)) return false
-        val supplied = runCatching { Base64.getDecoder().decode(value.substring(separator + 1).trim()) }.getOrNull() ?: return false
+        val token = value.substring(separator + 1)
+        if (token.isEmpty() || token.length > MAX_PROXY_AUTHORIZATION_CHARS || token.any(Char::isWhitespace)) return false
+        val supplied = runCatching { Base64.getDecoder().decode(token) }.getOrNull() ?: return false
         val expected = synchronized(lock) {
             if (!running) return false
             val username = clientUsername ?: return false
             val password = clientPassword ?: return false
             username + byteArrayOf(COLON.toByte()) + password
         }
-        return MessageDigest.isEqual(expected, supplied)
+        return try {
+            supplied.size == expected.size && MessageDigest.isEqual(expected, supplied)
+        } finally {
+            supplied.fill(0)
+            expected.fill(0)
+        }
     }
 
     private fun writeProxyAuthRequired(output: java.io.OutputStream) {
@@ -381,21 +428,45 @@ internal class GuestTorIsolationRelay(
                 portText = authority.substring(separator + 1)
             }
             val port = portText.toIntOrNull()?.takeIf { it in MIN_PORT..MAX_PORT } ?: return null
-            if (host.isBlank() || host.any { it.isWhitespace() || it == '/' || it == '@' }) return null
-            return HttpTarget(host, port, "")
+            val canonicalHost = canonicalizeProxyHost(host) ?: return null
+            return HttpTarget(canonicalHost, port, "")
         }
         val uri = runCatching { URI(request.target) }.getOrNull() ?: return null
-        if (!uri.scheme.equals("http", ignoreCase = true) || uri.rawUserInfo != null) return null
+        if (!uri.scheme.equals("http", ignoreCase = true) || uri.rawUserInfo != null || uri.isOpaque || uri.rawFragment != null) return null
         val host = uri.host?.removePrefix("[")?.removeSuffix("]") ?: return null
+        val canonicalHost = canonicalizeProxyHost(host) ?: return null
         val port = (if (uri.port == -1) HTTP_DEFAULT_PORT else uri.port).takeIf { it in MIN_PORT..MAX_PORT } ?: return null
         val path = uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/"
-        return HttpTarget(host, port, path + (uri.rawQuery?.let { "?$it" } ?: ""))
+        return HttpTarget(canonicalHost, port, path + (uri.rawQuery?.let { "?$it" } ?: ""))
+    }
+
+    private fun canonicalizeProxyHost(host: String): String? {
+        if (host.isEmpty() || host.length > MAX_PROXY_HOST_CHARS || host.any { it.isWhitespace() || it == '%' || it == '/' || it == '@' || it == '\\' }) return null
+        if (host.contains(':')) {
+            // A colon makes this an IPv6 literal; InetAddress does not perform DNS in this branch.
+            val address = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return null
+            return address.takeIf { it.address.size == IPV6_ADDRESS_BYTES }?.hostAddress?.substringBefore('%')
+        }
+        if (host.all { it.isDigit() || it == '.' }) {
+            val parts = host.split('.')
+            if (parts.size != IPV4_PART_COUNT || parts.any { part ->
+                    val number = part.toIntOrNull()
+                    part.isEmpty() || part.length > 3 || !part.all(Char::isDigit) || number == null || number !in IPV4_MIN_VALUE..IPV4_MAX_VALUE
+                }
+            ) return null
+            return parts.joinToString(".") { it.toInt().toString() }
+        }
+        val ascii = runCatching { IDN.toASCII(host.removeSuffix("."), IDN.USE_STD3_ASCII_RULES).lowercase(Locale.ROOT) }.getOrNull() ?: return null
+        if (ascii.isEmpty() || ascii.length > MAX_DNS_NAME_CHARS || ascii.split('.').any { label ->
+                label.isEmpty() || label.length > MAX_DNS_LABEL_CHARS || label.startsWith('-') || label.endsWith('-')
+            }
+        ) return null
+        return ascii
     }
 
     private fun buildSocksConnectRequest(host: String, port: Int): ByteArray {
         require(port in MIN_PORT..MAX_PORT)
-        val normalized = host.trim().removeSuffix(".")
-        require(normalized.isNotEmpty())
+        val normalized = requireNotNull(canonicalizeProxyHost(host))
         val type: Int
         val address: ByteArray
         when {
@@ -410,7 +481,7 @@ internal class GuestTorIsolationRelay(
                 type = IPV4_ADDRESS
             }
             else -> {
-                address = IDN.toASCII(normalized, IDN.USE_STD3_ASCII_RULES).toByteArray(StandardCharsets.US_ASCII)
+                address = normalized.toByteArray(StandardCharsets.US_ASCII)
                 require(address.isNotEmpty() && address.size <= MAX_SOCKS_CREDENTIAL_BYTES)
                 type = DOMAIN_ADDRESS
             }
@@ -436,18 +507,30 @@ internal class GuestTorIsolationRelay(
         val websocketUpgrade = request.headers.any { (name, value) ->
             name.equals("Connection", ignoreCase = true) &&
                 value.split(',').any { it.trim().equals("Upgrade", ignoreCase = true) }
-        } && request.headers.any { it.first.equals("Upgrade", ignoreCase = true) }
-        var hasHost = false
+        } && request.headers.any { (name, value) ->
+            name.equals("Upgrade", ignoreCase = true) && value.equals("websocket", ignoreCase = true)
+        }
+        val connectionNominated = request.headers.filter { it.first.equals("Connection", ignoreCase = true) }
+            .flatMap { it.second.split(',') }
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .toSet()
         request.headers.forEach { (name, value) ->
-            if (name.equals("Proxy-Authorization", ignoreCase = true) ||
-                name.equals("Proxy-Connection", ignoreCase = true) ||
-                (name.equals("Connection", ignoreCase = true) && !websocketUpgrade)
+            val lower = name.lowercase(Locale.ROOT)
+            if (lower == "host") return@forEach
+            if (lower.startsWith("proxy-") || lower in connectionNominated ||
+                lower in HOP_BY_HOP_HEADERS || (lower == "connection" && !websocketUpgrade) ||
+                (lower == "upgrade" && !websocketUpgrade)
             ) return@forEach
-            if (name.equals("Host", ignoreCase = true)) hasHost = true
             output.append(name).append(": ").append(value).append("\r\n")
         }
-        if (!hasHost) output.append("Host: ").append(target.host).append(':').append(target.port).append("\r\n")
-        if (!websocketUpgrade) output.append("Connection: close\r\n")
+        val hostForHeader = if (target.host.contains(':')) "[${target.host}]" else target.host
+        val hostHeader = if (target.port == HTTP_DEFAULT_PORT) hostForHeader else "$hostForHeader:${target.port}"
+        output.append("Host: ").append(hostHeader).append("\r\n")
+        if (websocketUpgrade) {
+            output.append("Connection: Upgrade\r\nUpgrade: websocket\r\n")
+        } else {
+            output.append("Connection: close\r\n")
+        }
         output.append("\r\n")
         return output.toString().toByteArray(StandardCharsets.ISO_8859_1)
     }
@@ -535,14 +618,25 @@ internal class GuestTorIsolationRelay(
             closeTracked(upstream)
         }
         val pumpsSubmitted = synchronized(lock) {
-            if (!isCurrentLocked(context) || !safeTorReady()) false else try {
-                tunnelWorkers.execute { pump(client, upstream, remainingDirections, closePair, releaseSlot, clientByteLimit) }
-                tunnelWorkers.execute { pump(upstream, client, remainingDirections, closePair, releaseSlot) }
-                true
-            } catch (_: RejectedExecutionException) {
-                closePair()
-                releaseSlot()
+            if (!isCurrentLocked(context) || !safeTorReady()) {
                 false
+            } else {
+                var submitted = 0
+                try {
+                    tunnelWorkers.execute { pump(client, upstream, remainingDirections, closePair, releaseSlot, clientByteLimit) }
+                    submitted += 1
+                    tunnelWorkers.execute { pump(upstream, client, remainingDirections, closePair, releaseSlot) }
+                    submitted += 1
+                    true
+                } catch (_: RejectedExecutionException) {
+                    // Each direction owns one decrement. If submission fails, account for
+                    // every direction that will never run so the slot cannot leak forever.
+                    repeat(TUNNEL_DIRECTION_COUNT - submitted) {
+                        if (remainingDirections.decrementAndGet() == 0) releaseSlot()
+                    }
+                    closePair()
+                    false
+                }
             }
         }
         return pumpsSubmitted
@@ -703,6 +797,14 @@ internal class GuestTorIsolationRelay(
         const val IPV6_ADDRESS = 4
         const val ACCEPT_BACKLOG = 32
         const val MAX_HTTP_HEADER_BYTES = 16 * 1024
+        const val MAX_HTTP_HEADER_COUNT = 100
+        const val MAX_PROXY_AUTHORIZATION_CHARS = 512
+        const val MAX_PROXY_HOST_CHARS = 253
+        const val MAX_DNS_NAME_CHARS = 253
+        const val MAX_DNS_LABEL_CHARS = 63
+        const val MAX_HANDSHAKE_ADMISSIONS = MAX_HANDSHAKE_THREADS + MAX_QUEUED_HANDSHAKES
+        val CONTENT_LENGTH = Regex("[0-9]{1,19}")
+        val HOP_BY_HOP_HEADERS = setOf("connection", "keep-alive", "te", "trailer", "transfer-encoding", "upgrade", "proxy-connection")
         const val HTTP_DEFAULT_PORT = 80
         const val CR = 13
         const val LF = 10

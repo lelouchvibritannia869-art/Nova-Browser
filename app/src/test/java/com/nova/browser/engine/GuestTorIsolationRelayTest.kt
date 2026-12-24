@@ -107,7 +107,7 @@ class GuestTorIsolationRelayTest {
                         "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
                     )
                     socket.getOutputStream().write(
-                        ("GET http://example.com/path?q=1 HTTP/1.1\r\nHost: example.com\r\n" +
+                        ("GET http://example.com/path?q=1 HTTP/1.1\r\nHost: attacker.example\r\nConnection: X-Internal, keep-alive\r\nX-Internal: must-not-forward\r\n" +
                             "Proxy-Authorization: Basic $token\r\nProxy-Connection: keep-alive\r\n\r\n")
                             .toByteArray(StandardCharsets.ISO_8859_1),
                     )
@@ -115,8 +115,10 @@ class GuestTorIsolationRelayTest {
                     val forwarded = readHttpHeader(socket.getInputStream())
                     assertTrue(forwarded.startsWith("GET /path?q=1 HTTP/1.1\r\n"))
                     assertTrue(forwarded.contains("Host: example.com"))
+                    assertFalse(forwarded.contains("attacker.example"))
                     assertFalse(forwarded.contains("Proxy-Authorization"))
                     assertFalse(forwarded.contains("Proxy-Connection"))
+                    assertFalse(forwarded.contains("X-Internal"))
                     assertTrue(forwarded.contains("Connection: close"))
                 }
                 awaitRecords(tor, 1)
@@ -274,6 +276,61 @@ class GuestTorIsolationRelayTest {
                 awaitRecords(tor, 8)
                 assertEquals(1, tor.records.map { it.username }.distinct().size)
                 assertEquals(1, tor.records.map { it.password }.distinct().size)
+            }
+        }
+    }
+
+    @Test
+    fun ambiguousHttpFramingIsRejectedBeforeOpeningTor() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("http://example.com"))
+                val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                val token = Base64.getEncoder().encodeToString(
+                    "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+                )
+                val requests = listOf(
+                    "GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\nContent-Length: 0\r\nContent-Length: 0\r\nProxy-Authorization: Basic $token\r\n\r\n",
+                    "POST http://example.com/ HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\nProxy-Authorization: Basic $token\r\n\r\n",
+                )
+                requests.forEach { request ->
+                    Socket().use { socket ->
+                        socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+                        socket.soTimeout = 3_000
+                        socket.getOutputStream().write(request.toByteArray(StandardCharsets.ISO_8859_1))
+                        socket.getOutputStream().flush()
+                        assertTrue(readHttpHeader(socket.getInputStream()).startsWith("HTTP/1.1 400"))
+                    }
+                }
+                assertEquals(0, tor.records.size)
+            }
+        }
+    }
+
+    @Test
+    fun foldedHeadersAndInvalidConnectAuthoritiesAreRejected() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                val token = Base64.getEncoder().encodeToString(
+                    "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+                )
+                Socket().use { socket ->
+                    socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+                    socket.soTimeout = 2_000
+                    socket.getOutputStream().write(
+                        ("CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n X-Folded: yes\r\n" +
+                            "Proxy-Authorization: Basic $token\r\n\r\n").toByteArray(StandardCharsets.US_ASCII),
+                    )
+                    socket.getOutputStream().flush()
+                    assertEquals(-1, socket.getInputStream().read())
+                }
+                assertProxyStatus(port, credentials, 400, target = "example.com:443/path")
+                assertProxyStatus(port, credentials, 400, target = "bad..example:443")
+                assertEquals(0, tor.records.size)
             }
         }
     }
