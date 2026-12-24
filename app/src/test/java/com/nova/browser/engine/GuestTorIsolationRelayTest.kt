@@ -396,6 +396,61 @@ class GuestTorIsolationRelayTest {
         }
     }
 
+    @Test
+    fun plainHttpBodyForwardsExactlyContentLengthWhenClientCoalescesExtraBytes() {
+        FakeTorSocksServer(holdOpen = true).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("http://example.com"))
+                val echoed = proxyHttpExchange(
+                    relay,
+                    "POST http://example.com/upload HTTP/1.1",
+                    "Host: example.com\r\nContent-Length: 4",
+                    "DATAEXTRA",
+                )
+                assertTrue("Declared body bytes were not forwarded: $echoed", echoed.endsWith("DATA"))
+                assertFalse("Bytes beyond Content-Length leaked upstream: $echoed", echoed.contains("EXTRA"))
+            }
+        }
+    }
+
+    @Test
+    fun unsupportedUpgradeDoesNotDisableThePlainHttpByteLimit() {
+        FakeTorSocksServer(holdOpen = true).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("http://example.com"))
+                val echoed = proxyHttpExchange(
+                    relay,
+                    "GET http://example.com/ HTTP/1.1",
+                    "Host: example.com\r\nConnection: Upgrade\r\nUpgrade: h2c",
+                    "SECOND-REQUEST-MUST-NOT-FORWARD",
+                )
+                assertTrue(echoed.contains("Connection: close"))
+                assertFalse(echoed.contains("Upgrade: h2c"))
+                assertFalse("Unsupported upgrade forwarded bytes outside the declared body: $echoed", echoed.contains("SECOND-REQUEST-MUST-NOT-FORWARD"))
+            }
+        }
+    }
+
+    @Test
+    fun websocketUpgradeKeepsItsPostHeaderStreamUnbounded() {
+        FakeTorSocksServer(holdOpen = true).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("http://example.com"))
+                val echoed = proxyHttpExchange(
+                    relay,
+                    "GET http://example.com/socket HTTP/1.1",
+                    "Host: example.com\r\nConnection: keep-alive, Upgrade\r\nUpgrade: websocket",
+                    "FRAME-DATA",
+                )
+                assertTrue(echoed.contains("Upgrade: websocket"))
+                assertTrue("WebSocket frame bytes were truncated: $echoed", echoed.endsWith("FRAME-DATA"))
+            }
+        }
+    }
+
     private fun openConnect(relay: GuestTorIsolationRelay, authority: String): Socket {
         val credentials = requireNotNull(relay.clientCredentialsOrNull())
         val socket = Socket()
@@ -416,6 +471,36 @@ class GuestTorIsolationRelayTest {
         } catch (error: Throwable) {
             runCatching { socket.close() }
             throw error
+        }
+    }
+
+    private fun proxyHttpExchange(
+        relay: GuestTorIsolationRelay,
+        requestLine: String,
+        headers: String,
+        payload: String,
+    ): String {
+        val credentials = requireNotNull(relay.clientCredentialsOrNull())
+        val token = Base64.getEncoder().encodeToString(
+            "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+        )
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", relay.localPort), 2_000)
+            socket.soTimeout = 5_000
+            socket.getOutputStream().write(
+                ("$requestLine\r\n$headers\r\nProxy-Authorization: Basic $token\r\n\r\n$payload")
+                    .toByteArray(StandardCharsets.ISO_8859_1),
+            )
+            socket.getOutputStream().flush()
+            socket.shutdownOutput()
+            val echoed = ByteArrayOutputStream()
+            val buffer = ByteArray(1024)
+            while (true) {
+                val count = socket.getInputStream().read(buffer)
+                if (count < 0) break
+                echoed.write(buffer, 0, count)
+            }
+            return String(echoed.toByteArray(), StandardCharsets.ISO_8859_1)
         }
     }
 
