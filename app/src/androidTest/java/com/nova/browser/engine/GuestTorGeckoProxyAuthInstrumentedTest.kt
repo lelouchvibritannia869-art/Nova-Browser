@@ -66,18 +66,19 @@ class GuestTorGeckoProxyAuthInstrumentedTest {
                             it.startsWith("Proxy-Authorization: Basic ", ignoreCase = true)
                         }
                         val accepted = target && authorization?.trim()?.endsWith(expectedToken) == true
-                        if (accepted) assertTrue("Credentials were sent before any challenge", challenged)
-                        val status = if (accepted) {
-                            "502 Bad Gateway\r\n"
-                        } else {
-                            challenged = true
-                            "407 Proxy Authentication Required\r\n" +
-                                "Proxy-Authenticate: Basic realm=\"Nova Guest Tor Test\"\r\n"
+                        if (accepted) {
+                            assertTrue("Credentials were sent before any challenge", challenged)
+                            authenticated.countDown()
+                            // Simulate the local relay dying after Gecko authenticated. With
+                            // failover_direct disabled, Gecko must not connect to the origin.
+                            return@use
                         }
-                        val response = "HTTP/1.1 " + status + "Connection: close\r\nContent-Length: 0\r\n\r\n"
+                        challenged = true
+                        val response = "HTTP/1.1 407 Proxy Authentication Required\\r\\n" +
+                            "Proxy-Authenticate: Basic realm=\\\"Nova Guest Tor Test\\\"\\r\\n" +
+                            "Connection: close\\r\\nContent-Length: 0\\r\\n\\r\\n"
                         socket.getOutputStream().write(response.toByteArray(StandardCharsets.US_ASCII))
                         socket.getOutputStream().flush()
-                        if (accepted) authenticated.countDown()
                     }
                 }
             } catch (error: Throwable) {
@@ -118,7 +119,7 @@ class GuestTorGeckoProxyAuthInstrumentedTest {
             assertTrue("Proxy challenge was not for the canary destination", authenticated.count == 0)
             assertTrue(
                 "GeckoView fell back to a direct connection after proxy failure",
-                !directAttempt.await(2, TimeUnit.SECONDS),
+                !directAttempt.await(4, TimeUnit.SECONDS),
             )
         } finally {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
