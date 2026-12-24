@@ -54,6 +54,41 @@ class GuestTorControlCoordinatorTest {
     }
 
     @Test(timeout = 5_000)
+    fun successfulNewCircuitAndIdentityCommandsReportTheirResults() {
+        val control = StartupThenSilentControl()
+        val coordinator = GuestTorControlCoordinator(TorControlConnection(control.input, control.output))
+        try {
+            assertTrue(coordinator.start(timeoutMs = 1_500))
+
+            val circuitDone = CountDownLatch(1)
+            val circuitResult = AtomicReference<Result<Unit>?>()
+            assertTrue(coordinator.requestNewCircuit {
+                circuitResult.set(it)
+                circuitDone.countDown()
+            })
+            assertTrue("New Circuit did not complete", circuitDone.await(1, TimeUnit.SECONDS))
+            assertTrue("New Circuit should report the Tor control success reply", circuitResult.get()?.isSuccess == true)
+
+            val applied = java.util.concurrent.atomic.AtomicBoolean(false)
+            val identityDone = CountDownLatch(1)
+            val identityResult = AtomicReference<Result<Unit>?>()
+            assertTrue(coordinator.requestNewIdentity(
+                onApplied = { applied.set(true) },
+                onComplete = {
+                    identityResult.set(it)
+                    identityDone.countDown()
+                },
+            ))
+            assertTrue("New Identity did not complete", identityDone.await(1, TimeUnit.SECONDS))
+            assertTrue("New Identity should report the Tor control success reply", identityResult.get()?.isSuccess == true)
+            assertTrue("Identity rotation must run only after NEWNYM succeeds", applied.get())
+        } finally {
+            coordinator.close()
+            control.close()
+        }
+    }
+
+    @Test(timeout = 5_000)
     fun closeCompletesQueuedCommandsWithoutExecutingTorActionsOnTheClosingThread() {
         val control = StartupThenSilentControl()
         val coordinator = GuestTorControlCoordinator(
