@@ -1,19 +1,19 @@
 package com.nova.browser.engine
 
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import net.freehaven.tor.control.TorControlConnection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.ByteArrayOutputStream
-import java.io.PipedInputStream
-import java.io.PipedOutputStream
-import java.io.InputStream
-import java.io.IOException
-import java.nio.charset.StandardCharsets
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 class GuestTorControlCoordinatorTest {
     @Test(timeout = 5_000) fun silentTorCannotHangStartupOrShutdown() {
@@ -38,6 +38,7 @@ class GuestTorControlCoordinatorTest {
         assertEquals(5, snapshot.connectedRelays)
         assertEquals(true, snapshot.circuitEstablished)
     }
+
     @Test(timeout = 5_000)
     fun startupTimeoutDoesNotContinueIssuingStatusQueriesAfterInterruptedRead() {
         val input = ReplyThenInterruptInputStream()
@@ -48,46 +49,15 @@ class GuestTorControlCoordinatorTest {
         assertTrue("Tor control read never started", input.blocked.await(1, TimeUnit.SECONDS))
         Thread.sleep(100)
         val commands = String(output.toByteArray(), StandardCharsets.UTF_8)
-        assertEquals("Startup continued issuing GETINFO after cancellation: $commands", 1, Regex("GETINFO ").findAll(commands).count())
+        assertEquals(
+            "Startup continued issuing GETINFO after cancellation: $commands",
+            1,
+            Regex("GETINFO ").findAll(commands).count(),
+        )
         coordinator.close()
     }
 
-}
 
-
-private class ReplyThenInterruptInputStream : InputStream() {
-    private val reply = "250 OK\r\n".toByteArray(StandardCharsets.US_ASCII)
-    private var offset = 0
-    val blocked = CountDownLatch(1)
-    val blockedReads = AtomicInteger()
-
-    override fun read(): Int {
-        if (offset < reply.size) return reply[offset++].toInt() and 0xff
-        return blockUntilInterrupted()
-    }
-
-    override fun read(buffer: ByteArray, start: Int, length: Int): Int {
-        if (length == 0) return 0
-        if (offset < reply.size) {
-            val count = minOf(length, reply.size - offset)
-            System.arraycopy(reply, offset, buffer, start, count)
-            offset += count
-            return count
-        }
-        return blockUntilInterrupted()
-    }
-
-    private fun blockUntilInterrupted(): Int {
-        blockedReads.incrementAndGet()
-        blocked.countDown()
-        try {
-            CountDownLatch(1).await()
-        } catch (error: InterruptedException) {
-            Thread.interrupted()
-            throw IOException("Simulated control socket interruption", error)
-        }
-        return -1
-    }
     @Test
     fun refreshTrackerRetainsOnlyEventsDuringAnActiveBaselineRefresh() {
         val tracker = GuestTorControlRefreshTracker()
@@ -108,6 +78,39 @@ private class ReplyThenInterruptInputStream : InputStream() {
         assertEquals(setOf("circ-2"), second.circuits)
         assertEquals(emptySet<String>(), second.streams)
         assertEquals(emptySet<String>(), second.relays)
+    }
+}
+
+private class ReplyThenInterruptInputStream : InputStream() {
+    private val reply = "250 OK\r\n".toByteArray(StandardCharsets.US_ASCII)
+    private var offset = 0
+    val blocked = CountDownLatch(1)
+    val blockedReads = AtomicInteger()
+
+    override fun read(): Int =
+        if (offset < reply.size) reply[offset++].toInt() and 0xff else blockUntilInterrupted()
+
+    override fun read(buffer: ByteArray, start: Int, length: Int): Int = when {
+        length == 0 -> 0
+        offset >= reply.size -> blockUntilInterrupted()
+        else -> {
+            val count = minOf(length, reply.size - offset)
+            System.arraycopy(reply, offset, buffer, start, count)
+            offset += count
+            count
+        }
+    }
+
+    private fun blockUntilInterrupted(): Int {
+        blockedReads.incrementAndGet()
+        blocked.countDown()
+        try {
+            CountDownLatch(1).await()
+        } catch (error: InterruptedException) {
+            Thread.interrupted()
+            throw IOException("Simulated control socket interruption", error)
+        }
+        return -1
     }
 
 }
