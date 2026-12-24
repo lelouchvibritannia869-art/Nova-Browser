@@ -174,10 +174,16 @@ internal class GuestTorServiceController(
                         }
                         // Generation ownership and the state transition are atomic. A retired
                         // worker can never move a replacement binding into VERIFYING.
-                        if (!bindingGeneration.runIfCurrent(connectionGeneration) {
-                                runtimeState.beginVerification()
+                        val verifying = bindingGeneration.runIfCurrent(connectionGeneration) {
+                            runtimeState.beginVerification()
+                        }
+                        if (!verifying) {
+                            synchronized(this@GuestTorServiceController) {
+                                if (controlCoordinator === control) controlCoordinator = null
                             }
-                        ) return@execute
+                            control.close()
+                            return@execute
+                        }
 
                         val socksIsolationAuthReady = TorProxyAvailability.supportsSocksUsernamePassword(port)
                         val verified = socksIsolationAuthReady && TorProxyAvailability.verifiesTorExit(port, 20_000)
@@ -224,14 +230,21 @@ internal class GuestTorServiceController(
 
             private fun handleDisconnect(reason: String) {
                 if (!started || connection !== this || isClosing()) return
-                val wasUsable = isReady || isRuntimeStarted()
-                val disconnectGeneration = bindingGeneration.advance()
-                currentService = null
-                verifiedExit = null
-                controlCoordinator?.close()
-                controlCoordinator = null
-                IsolatedGeckoProcessState.torBootstrapped = false
-                val shouldNotify = runtimeState.markFailed()
+                // Same lock as publication and stop(): a retired worker cannot publish
+                // a control coordinator after this cleanup has run.
+                var wasUsable = false
+                var shouldNotify = false
+                var disconnectGeneration = 0L
+                synchronized(this@GuestTorServiceController) {
+                    wasUsable = isReady || isRuntimeStarted()
+                    disconnectGeneration = bindingGeneration.advance()
+                    currentService = null
+                    verifiedExit = null
+                    controlCoordinator?.close()
+                    controlCoordinator = null
+                    IsolatedGeckoProcessState.torBootstrapped = false
+                    shouldNotify = runtimeState.markFailed()
+                }
                 mainHandler.post {
                     if (isClosing() || !started || !shouldNotify ||
                         !bindingGeneration.isCurrent(disconnectGeneration)

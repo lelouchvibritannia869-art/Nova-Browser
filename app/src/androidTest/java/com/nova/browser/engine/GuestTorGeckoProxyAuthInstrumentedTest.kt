@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,36 +38,34 @@ class GuestTorGeckoProxyAuthInstrumentedTest {
 
         val serverThread = Thread({
             try {
-                server.accept().use { first ->
-                    first.soTimeout = 5_000
-                    val request = readHeader(first)
-                    assertTrue("Expected HTTPS to use HTTP CONNECT", request.startsWith("CONNECT example.invalid:443 HTTP/1.1"))
-                    assertFalse("Gecko should challenge before sending credentials", request.contains("Proxy-Authorization:", ignoreCase = true))
-                    first.getOutputStream().write(
-                        ("HTTP/1.1 407 Proxy Authentication Required\r\n" +
-                            "Proxy-Authenticate: Basic realm=\"Nova Guest Tor Test\"\r\n" +
-                            "Connection: close\r\nContent-Length: 0\r\n\r\n")
-                            .toByteArray(StandardCharsets.US_ASCII),
-                    )
-                    first.getOutputStream().flush()
-                }
-                server.accept().use { authenticatedSocket ->
-                    authenticatedSocket.soTimeout = 5_000
-                    val request = readHeader(authenticatedSocket)
-                    val authorization = request.lineSequence().firstOrNull {
-                        it.startsWith("Proxy-Authorization: Basic ", ignoreCase = true)
+                // Gecko may open unrelated or unauthenticated connections first. Challenge
+                // each one and pass only when the test host arrives with the exact token.
+                val expectedToken = Base64.getEncoder().encodeToString(
+                    "$expectedUser:$expectedPassword".toByteArray(StandardCharsets.US_ASCII),
+                )
+                var challenged = false
+                while (authenticated.count > 0) {
+                    server.accept().use { socket ->
+                        socket.soTimeout = 5_000
+                        val request = runCatching { readHeader(socket) }.getOrNull() ?: return@use
+                        val target = request.startsWith("CONNECT example.invalid:443 HTTP/1.1")
+                        val authorization = request.lineSequence().firstOrNull {
+                            it.startsWith("Proxy-Authorization: Basic ", ignoreCase = true)
+                        }
+                        val accepted = target && authorization?.trim()?.endsWith(expectedToken) == true
+                        if (accepted) assertTrue("Credentials were sent before any challenge", challenged)
+                        val status = if (accepted) {
+                            "502 Bad Gateway\r\n"
+                        } else {
+                            challenged = true
+                            "407 Proxy Authentication Required\r\n" +
+                                "Proxy-Authenticate: Basic realm=\"Nova Guest Tor Test\"\r\n"
+                        }
+                        val response = "HTTP/1.1 " + status + "Connection: close\r\nContent-Length: 0\r\n\r\n"
+                        socket.getOutputStream().write(response.toByteArray(StandardCharsets.US_ASCII))
+                        socket.getOutputStream().flush()
+                        if (accepted) authenticated.countDown()
                     }
-                    assertTrue("Gecko did not resend proxy credentials", authorization != null)
-                    val expectedToken = Base64.getEncoder().encodeToString(
-                        "$expectedUser:$expectedPassword".toByteArray(StandardCharsets.US_ASCII),
-                    )
-                    assertTrue("Gecko sent unexpected proxy credentials", requireNotNull(authorization).endsWith(expectedToken))
-                    authenticatedSocket.getOutputStream().write(
-                        "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-                            .toByteArray(StandardCharsets.US_ASCII),
-                    )
-                    authenticatedSocket.getOutputStream().flush()
-                    authenticated.countDown()
                 }
             } catch (error: Throwable) {
                 serverFailure.set(error)
