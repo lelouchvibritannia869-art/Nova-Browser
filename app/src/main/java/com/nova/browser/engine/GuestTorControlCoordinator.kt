@@ -287,16 +287,22 @@ internal class GuestTorControlCoordinator(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         startupCancellation.getAndSet(null)?.set(true)
-        startupThread.getAndSet(null)?.interrupt()
+        val startupWorker = startupThread.getAndSet(null)
+        startupWorker?.interrupt()
         synchronized(stateLock) { refreshTracker.cancel() }
         // Interrupt a command stuck waiting for Tor, then fail the queued ones here.
         commands.shutdownNow().forEach { it.run() }
-        // TorService owns the connection. Restore its required event subscription
-        // and detach only Nova's handler; never close or shut down Tor itself here.
+        // TorService owns the connection. Restore its event subscription only after
+        // Nova's startup worker exits; concurrent control commands would corrupt the
+        // line-oriented control protocol. Never close or shut down Tor itself here.
         runCatching { connection.setEventHandler(null) }
-        // close() runs on the main thread and setEvents can block forever.
         Thread(
-            { runCatching { connection.setEvents(listOf("STATUS_CLIENT")) } },
+            {
+                if (startupWorker != null) runCatching { startupWorker.join(STARTUP_SHUTDOWN_WAIT_MS) }
+                if (startupWorker?.isAlive != true) {
+                    runCatching { connection.setEvents(listOf("STATUS_CLIENT")) }
+                }
+            },
             "Nova-Guest-Tor-Control-Restore",
         ).apply { isDaemon = true }.start()
         circuits.clear()
@@ -306,6 +312,7 @@ internal class GuestTorControlCoordinator(
 
     internal companion object {
         private const val START_TIMEOUT_MS = 10_000L
+        private const val STARTUP_SHUTDOWN_WAIT_MS = 1_000L
         private val ACTIVE_STREAM_STATES = setOf("NEW", "NEWRESOLVE", "SENTCONNECT", "SENTRESOLVE", "SUCCEEDED", "DETACHED")
     }
 }

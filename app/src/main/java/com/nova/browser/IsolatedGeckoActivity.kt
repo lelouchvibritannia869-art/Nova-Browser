@@ -73,6 +73,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private var torController: GuestTorServiceController? = null
     private var guestTorRelay: GuestTorIsolationRelay? = null
     private var pendingGuestSiteNavigationToken: Long? = null
+    private var pendingGuestSiteNavigationUri: String? = null
     private val isolatedDownloadClient by lazy {
         IsolatedAgentDownloadClient(
             isGuest = { guest },
@@ -309,7 +310,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
                 }
                 override fun onPageStop(session: GeckoSession, success: Boolean) {
                     if (guest) {
-                        if (success) commitPendingGuestSiteNavigation() else cancelPendingGuestSiteNavigation()
+                        if (success) commitPendingGuestSiteNavigation(loadedPageUrl) else cancelPendingGuestSiteNavigation(loadedPageUrl)
                     }
                     pageLoading = false
                     val finishedUrl = loadedPageUrl
@@ -367,6 +368,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
                             return GeckoResult.fromValue(AllowOrDeny.DENY)
                         }
                         pendingGuestSiteNavigationToken = navigation.token
+                        pendingGuestSiteNavigationUri = navigation.token?.let { request.uri }
                     }
                     return GeckoResult.fromValue(AllowOrDeny.ALLOW)
                 }
@@ -377,7 +379,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
                     hasUserGesture: Boolean,
                 ) {
-                    if (guest) commitPendingGuestSiteNavigation()
+                    if (guest) commitPendingGuestSiteNavigation(url)
                 }
 
                 override fun onLoadError(
@@ -385,7 +387,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     uri: String?,
                     error: WebRequestError,
                 ): GeckoResult<String>? {
-                    if (guest) cancelPendingGuestSiteNavigation()
+                    if (guest) cancelPendingGuestSiteNavigation(uri)
                     return null
                 }
             }
@@ -450,16 +452,27 @@ class IsolatedGeckoActivity : ComponentActivity() {
             NovaHomePage.dataUri(saved.searchProvider, saved.homePageTheme, NovaHomePage.bestScore(this), NovaHomePage.isOffline(this)) else saved.homePage
     }
 
-    private fun commitPendingGuestSiteNavigation() {
+    private fun commitPendingGuestSiteNavigation(committedUrl: String? = null) {
         val token = pendingGuestSiteNavigationToken ?: return
+        if (committedUrl != null && !matchesPendingGuestSiteNavigation(committedUrl)) return
         guestTorRelay?.commitSiteNavigation(token)
         pendingGuestSiteNavigationToken = null
+        pendingGuestSiteNavigationUri = null
     }
 
-    private fun cancelPendingGuestSiteNavigation() {
+    private fun cancelPendingGuestSiteNavigation(failedUrl: String? = null) {
         val token = pendingGuestSiteNavigationToken ?: return
+        if (failedUrl != null && !matchesPendingGuestSiteNavigation(failedUrl)) return
         guestTorRelay?.cancelSiteNavigation(token)
         pendingGuestSiteNavigationToken = null
+        pendingGuestSiteNavigationUri = null
+    }
+
+    private fun matchesPendingGuestSiteNavigation(uri: String): Boolean {
+        val expected = pendingGuestSiteNavigationUri ?: return false
+        if (expected.equals(uri, ignoreCase = true)) return true
+        val expectedSite = GuestTorSiteKey.fromUri(expected) ?: return false
+        return expectedSite == GuestTorSiteKey.fromUri(uri)
     }
 
     private fun navigate(input: String) {

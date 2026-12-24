@@ -537,6 +537,22 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
+    fun aboutBlankDuringPendingNavigationKeepsThePendingIdentityTransaction() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("https://first.example.com"))
+                val pending = relay.beginSiteNavigation("https://second.example.com")
+                val blank = relay.beginSiteNavigation("about:blank")
+                assertTrue(blank.allowed)
+                assertEquals(pending.token, blank.token)
+                assertTrue(relay.cancelSiteNavigation(blank.token))
+                assertEquals("first.example.com", relay.activeSiteForTests())
+            }
+        }
+    }
+
+    @Test
     fun activeTunnelsCloseWhenTorReadinessIsLost() {
         FakeTorSocksServer(holdOpen = true).use { tor ->
             var ready = true
