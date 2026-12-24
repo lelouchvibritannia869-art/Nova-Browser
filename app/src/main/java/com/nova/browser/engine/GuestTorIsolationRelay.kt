@@ -241,17 +241,6 @@ internal class GuestTorIsolationRelay(
 
     internal fun activeSiteForTests(): String? = synchronized(lock) { activeSite }
 
-    private fun clearActiveSite() {
-        val staleSockets = synchronized(lock) {
-            if (!running || activeSite == null) {
-                return
-            }
-            activeSite = null
-            generation += 1L
-            sockets.toList()
-        }
-        staleSockets.forEach(::closeTracked)
-    }
 
     private fun acceptLoop(server: ServerSocket) {
         while (running) {

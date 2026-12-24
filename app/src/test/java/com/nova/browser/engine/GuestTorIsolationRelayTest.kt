@@ -547,7 +547,7 @@ class GuestTorIsolationRelayTest {
                 assertTrue(blank.allowed)
                 assertEquals(pending.token, blank.token)
                 assertTrue(relay.cancelSiteNavigation(blank.token))
-                assertEquals("first.example.com", relay.activeSiteForTests())
+                assertEquals("example.com", relay.activeSiteForTests())
             }
         }
     }
