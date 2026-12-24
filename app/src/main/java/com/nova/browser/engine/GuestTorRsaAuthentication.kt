@@ -228,6 +228,7 @@ private object GuestTorRsaCrypto {
     private val PSS = PSSParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, 32, 1)
     private val OAEP = OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT)
     private val TOKEN = Regex("[0-9a-f]{64}")
+    private val PSS_SIGNATURE_ALGORITHMS = listOf("SHA256withRSA/PSS", "RSASSA-PSS")
 
     fun generateKeyPair(random: SecureRandom): KeyPair = KeyPairGenerator.getInstance("RSA").run {
         initialize(RSA_BITS, random)
@@ -242,17 +243,36 @@ private object GuestTorRsaCrypto {
         return key
     }
 
+    /**
+     * Android 10's Conscrypt exposes the SHA-256 PSS implementation under
+     * SHA256withRSA/PSS; the generic RSASSA-PSS name is not consistently
+     * registered by API 29 providers. Keep the generic name as a JVM/provider
+     * fallback, while always applying the explicit SHA-256/MGF1 parameters.
+     */
+    private fun pssSignature(): Signature {
+        var lastFailure: Exception? = null
+        for (algorithm in PSS_SIGNATURE_ALGORITHMS) {
+            try {
+                return Signature.getInstance(algorithm).apply { setParameter(PSS) }
+            } catch (error: Exception) {
+                lastFailure = error
+            }
+        }
+        throw java.security.GeneralSecurityException(
+            "No SHA-256 RSA-PSS signature provider is available.",
+            lastFailure,
+        )
+    }
+
     fun sign(privateKey: PrivateKey, data: ByteArray, random: SecureRandom): ByteArray {
-        val signer = Signature.getInstance("RSASSA-PSS")
-        signer.setParameter(PSS)
+        val signer = pssSignature()
         signer.initSign(privateKey, random)
         signer.update(data)
         return signer.sign()
     }
 
     fun verify(publicKey: PublicKey, data: ByteArray, signature: ByteArray): Boolean = runCatching {
-        val verifier = Signature.getInstance("RSASSA-PSS")
-        verifier.setParameter(PSS)
+        val verifier = pssSignature()
         verifier.initVerify(publicKey)
         verifier.update(data)
         verifier.verify(signature)
