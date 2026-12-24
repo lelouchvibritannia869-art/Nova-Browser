@@ -41,3 +41,7 @@ This document describes which automated checks are actually wired into the repos
 - Do not merge while required checks are queued, running, failed, or blocked.
 - Reconcile PR #209 and PR #215 before merging either because both modify `IsolatedGeckoActivity.kt`.
 - Keep physical-device acceptance separate: real DNS/IPv6/UDP/QUIC/WebRTC/background traffic, process-death cleanup, and real Tor exit verification remain device-level evidence.
+
+### Review-run concurrency
+
+PR Agent concurrency is scoped by pull request, sender class, and event class. A new human `synchronize` or explicit `/review` request replaces an older human review for that PR. Bot-generated `review_requested` events and ordinary non-command comments use separate groups, so they cannot cancel an active human review. This avoids the self-cancellation race where a bot event queued behind the review cancelled the review that created it.
