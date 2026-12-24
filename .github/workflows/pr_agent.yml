@@ -11,7 +11,7 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: pr-agent-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
+  group: pr-agent-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}-${{ github.event.sender.type == 'Bot' && 'bot' || 'human' }}-${{ github.event_name == 'issue_comment' && !startsWith(github.event.comment.body, '/') && 'comment' || 'review' }}
   cancel-in-progress: true
 
 jobs:
