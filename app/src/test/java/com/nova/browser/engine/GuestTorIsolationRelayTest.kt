@@ -197,8 +197,8 @@ class GuestTorIsolationRelayTest {
                         socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
                         socket.soTimeout = 3_000
                         socket.getOutputStream().write(
-                            ("CONNECT example.com:443 HTTP/1.1\\r\\n$host\\r\\n" +
-                                "Proxy-Authorization: Basic $token\\r\\n\\r\\n")
+                            ("CONNECT example.com:443 HTTP/1.1\r\n$host\r\n" +
+                                "Proxy-Authorization: Basic $token\r\n\r\n")
                                 .toByteArray(StandardCharsets.ISO_8859_1),
                         )
                         socket.getOutputStream().flush()

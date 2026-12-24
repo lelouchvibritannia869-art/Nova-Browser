@@ -564,12 +564,17 @@ internal class GuestTorIsolationRelay(
         val hostHeaders = request.headers.filter { it.first.equals("Host", ignoreCase = true) }
         if (hostHeaders.size > 1) return false
         if (hostHeaders.isEmpty()) return request.version == "HTTP/1.0"
-        val defaultPort = if (request.method.equals("CONNECT", ignoreCase = true)) target.port else HTTP_DEFAULT_PORT
-        val authority = parseHostAuthority(hostHeaders.single().second, defaultPort) ?: return false
+        val isConnect = request.method.equals("CONNECT", ignoreCase = true)
+        val defaultPort = if (isConnect) target.port else HTTP_DEFAULT_PORT
+        val authority = parseHostAuthority(hostHeaders.single().second, defaultPort, requireExplicitPort = isConnect) ?: return false
         return authority.first == target.host && authority.second == target.port
     }
 
-    private fun parseHostAuthority(value: String, defaultPort: Int): Pair<String, Int>? {
+    private fun parseHostAuthority(
+        value: String,
+        defaultPort: Int,
+        requireExplicitPort: Boolean,
+    ): Pair<String, Int>? {
         if (value.isEmpty() || value.length > MAX_PROXY_HOST_CHARS + 8 ||
             value.any { it.isWhitespace() || it.code < 0x21 || it.code == 0x7f ||
                 it == '/' || it == '@' || it == '%' || it == '\\' || it == '?' || it == '#' || it == ',' }
@@ -584,7 +589,7 @@ internal class GuestTorIsolationRelay(
             if (!host.contains(':')) return null
             val suffix = value.substring(closingBracket + 1)
             port = when {
-                suffix.isEmpty() -> defaultPort
+                suffix.isEmpty() -> if (requireExplicitPort) return null else defaultPort
                 suffix.startsWith(":") && suffix.length > 1 ->
                     parseProxyPort(suffix.substring(1)) ?: return null
                 else -> return null
@@ -593,6 +598,7 @@ internal class GuestTorIsolationRelay(
             val separator = value.indexOf(':')
             if (separator >= 0 && value.indexOf(':', separator + 1) >= 0) return null
             if (separator < 0) {
+                if (requireExplicitPort) return null
                 host = value
                 port = defaultPort
             } else {
