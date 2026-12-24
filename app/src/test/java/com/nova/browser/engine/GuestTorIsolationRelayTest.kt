@@ -58,6 +58,23 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
+    fun newIdentityRotatesRsaBootstrapAndInvalidatesOldProxyCredentials() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val oldCredentials = requireNotNull(relay.clientCredentialsOrNull())
+                assertTrue(relay.rotateIdentity())
+                val newCredentials = requireNotNull(relay.clientCredentialsOrNull())
+                assertNotEquals(oldCredentials.username, newCredentials.username)
+                assertNotEquals(oldCredentials.password, newCredentials.password)
+                assertProxyRejected(port, oldCredentials)
+                assertEquals(0, tor.records.size)
+            }
+        }
+    }
+
+    @Test
     fun proxyCredentialsAreUniquePerGuestSessionAndUnavailableAfterClose() {
         FakeTorSocksServer().use { tor ->
             val first = GuestTorIsolationRelay(tor.port) { true }

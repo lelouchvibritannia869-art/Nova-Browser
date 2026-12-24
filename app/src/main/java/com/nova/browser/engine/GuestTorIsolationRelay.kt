@@ -91,8 +91,9 @@ internal class GuestTorIsolationRelay(
     private var closed = false
     private var identityNonce: String = randomToken()
     private var generation = 0L
-    private var clientUsername: ByteArray? = randomToken().toByteArray(StandardCharsets.US_ASCII)
-    private var clientPassword: ByteArray? = randomToken().toByteArray(StandardCharsets.US_ASCII)
+    private val rsaAuthenticator = GuestTorRsaRelayAuthenticator()
+    private var clientUsername: ByteArray? = null
+    private var clientPassword: ByteArray? = null
 
     @Volatile
     private var running = false
@@ -106,6 +107,9 @@ internal class GuestTorIsolationRelay(
         check(!running) { "Guest Tor isolation relay is already running." }
         require(torPort in MIN_PORT..MAX_PORT) { "Tor SOCKS port is invalid." }
         check(safeTorReady()) { "Tor is not verified and ready." }
+        val credentials = GuestTorRsaClientSession().use { it.authenticate(rsaAuthenticator) }
+        clientUsername = credentials.username.toByteArray(StandardCharsets.US_ASCII)
+        clientPassword = credentials.password.toByteArray(StandardCharsets.US_ASCII)
         val server = ServerSocket()
         server.reuseAddress = false
         server.bind(InetSocketAddress(LOOPBACK, 0), ACCEPT_BACKLOG)
@@ -231,7 +235,15 @@ internal class GuestTorIsolationRelay(
     /** Rotates all site credentials atomically and terminates streams on old circuits. */
     fun rotateIdentity(): Boolean {
         val staleSockets = synchronized(lock) {
-            if (!running) return false
+            if (!running || closed) return false
+            if (!rsaAuthenticator.rotateRelayIdentity()) return false
+            val credentials = runCatching {
+                GuestTorRsaClientSession().use { it.authenticate(rsaAuthenticator) }
+            }.getOrNull() ?: return false
+            clientUsername?.fill(0)
+            clientPassword?.fill(0)
+            clientUsername = credentials.username.toByteArray(StandardCharsets.US_ASCII)
+            clientPassword = credentials.password.toByteArray(StandardCharsets.US_ASCII)
             pendingSiteNavigation = null
             identityNonce = randomToken()
             generation += 1L
@@ -853,6 +865,7 @@ internal class GuestTorIsolationRelay(
         staleSockets.forEach { runCatching { it.close() } }
         handshakeWorkers.shutdownNow()
         tunnelWorkers.shutdownNow()
+        rsaAuthenticator.close()
     }
 
     private fun randomToken(): String {

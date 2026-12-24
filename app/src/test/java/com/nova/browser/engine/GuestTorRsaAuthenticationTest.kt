@@ -1,0 +1,113 @@
+package com.nova.browser.engine
+
+import java.security.GeneralSecurityException
+import java.security.MessageDigest
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GuestTorRsaAuthenticationTest {
+    @Test
+    fun validPrivateKeyProofUnlocksEncryptedProxyCredentials() {
+        val relay = GuestTorRsaRelayAuthenticator()
+        val client = GuestTorRsaClientSession()
+        try {
+            val publicKey = client.publicKeyEncoded()
+            val challenge = requireNotNull(relay.begin(publicKey))
+            val proof = client.createProof(challenge, relay.publicKeyEncoded())
+            val encrypted = requireNotNull(relay.complete(publicKey, challenge.challengeId, proof.signature))
+            val credentials = client.decryptCredentials(encrypted, proof)
+            assertTrue(credentials.username.matches(Regex("[0-9a-f]{64}")))
+            assertTrue(credentials.password.matches(Regex("[0-9a-f]{64}")))
+        } finally {
+            client.close()
+            relay.close()
+        }
+    }
+
+    @Test
+    fun publicKeyAloneCannotCompleteChallenge() {
+        val relay = GuestTorRsaRelayAuthenticator()
+        val client = GuestTorRsaClientSession()
+        try {
+            val publicKey = client.publicKeyEncoded()
+            val challenge = requireNotNull(relay.begin(publicKey))
+            assertNull(relay.complete(publicKey, challenge.challengeId, ByteArray(384)))
+        } finally {
+            client.close()
+            relay.close()
+        }
+    }
+
+    @Test
+    fun expiredChallengeIsRejected() {
+        var now = 1_000L
+        val relay = GuestTorRsaRelayAuthenticator(nowMillis = { now })
+        val client = GuestTorRsaClientSession()
+        try {
+            val publicKey = client.publicKeyEncoded()
+            val challenge = requireNotNull(relay.begin(publicKey))
+            val proof = client.createProof(challenge, relay.publicKeyEncoded())
+            now = challenge.expiresAtMillis + 1
+            assertNull(relay.complete(publicKey, challenge.challengeId, proof.signature))
+        } finally {
+            client.close()
+            relay.close()
+        }
+    }
+
+    @Test
+    fun challengeIsSingleUse() {
+        val relay = GuestTorRsaRelayAuthenticator()
+        val client = GuestTorRsaClientSession()
+        try {
+            val publicKey = client.publicKeyEncoded()
+            val challenge = requireNotNull(relay.begin(publicKey))
+            val proof = client.createProof(challenge, relay.publicKeyEncoded())
+            assertNotNull(relay.complete(publicKey, challenge.challengeId, proof.signature))
+            assertNull(relay.complete(publicKey, challenge.challengeId, proof.signature))
+        } finally {
+            client.close()
+            relay.close()
+        }
+    }
+
+    @Test
+    fun anotherPrivateKeyCannotDecryptCredentialPayload() {
+        val relay = GuestTorRsaRelayAuthenticator()
+        val owner = GuestTorRsaClientSession()
+        val other = GuestTorRsaClientSession()
+        try {
+            val publicKey = owner.publicKeyEncoded()
+            val challenge = requireNotNull(relay.begin(publicKey))
+            val proof = owner.createProof(challenge, relay.publicKeyEncoded())
+            val encrypted = requireNotNull(relay.complete(publicKey, challenge.challengeId, proof.signature))
+            assertThrows(GeneralSecurityException::class.java) { other.decryptCredentials(encrypted, proof) }
+        } finally {
+            owner.close()
+            other.close()
+            relay.close()
+        }
+    }
+
+    @Test
+    fun relayKeyRotationInvalidatesPendingChallenge() {
+        val relay = GuestTorRsaRelayAuthenticator()
+        val client = GuestTorRsaClientSession()
+        try {
+            val publicKey = client.publicKeyEncoded()
+            val challenge = requireNotNull(relay.begin(publicKey))
+            val oldFingerprint = MessageDigest.getInstance("SHA-256").digest(relay.publicKeyEncoded())
+            assertTrue(relay.rotateRelayIdentity())
+            val newFingerprint = MessageDigest.getInstance("SHA-256").digest(relay.publicKeyEncoded())
+            assertFalse(MessageDigest.isEqual(oldFingerprint, newFingerprint))
+            assertNull(relay.complete(publicKey, challenge.challengeId, ByteArray(384)))
+        } finally {
+            client.close()
+            relay.close()
+        }
+    }
+}

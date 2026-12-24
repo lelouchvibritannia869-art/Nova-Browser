@@ -87,6 +87,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private val torBound get() = torController?.isBound == true
     private val torReady get() = torController?.isReady == true
     private val guestTorIsolationState = GuestTorLifecycleCoordinator()
+    @Volatile private var guestRelayPreparing = false
     private var runtimeStarted = false
     @Volatile private var loadedPageUrl = ""
     @Volatile private var pageLoading = false
@@ -238,6 +239,54 @@ class IsolatedGeckoActivity : ComponentActivity() {
             fail("Guest Tor connection is no longer ready. Direct fallback is disabled.", retry = { stopTor(); startTor() })
             return
         }
+        if (!guest) {
+            startGeckoInternal(port, null, null)
+            return
+        }
+        if (guestRelayPreparing) return
+        guestRelayPreparing = true
+        val torPort = requireNotNull(port)
+        try {
+            executor.execute {
+                val relay = GuestTorIsolationRelay(torPort) {
+                    torReady && torBound && torService?.socksPort == torPort && !guestTorIsolationState.torLost
+                }
+                try {
+                    val localPort = relay.start()
+                    runOnUiThread {
+                        guestRelayPreparing = false
+                        if (closing || isFinishing || isDestroyed || !torReady || torService?.socksPort != torPort) {
+                            relay.close()
+                            return@runOnUiThread
+                        }
+                        startGeckoInternal(torPort, relay, localPort)
+                    }
+                } catch (error: Throwable) {
+                    relay.close()
+                    runOnUiThread {
+                        guestRelayPreparing = false
+                        if (!closing && !isFinishing && !isDestroyed) {
+                            fail(error.message ?: "Guest Tor RSA authentication could not be established.", retry = { stopTor(); startTor() })
+                        }
+                    }
+                }
+            }
+        } catch (error: RuntimeException) {
+            guestRelayPreparing = false
+            fail(error.message ?: "Guest Tor relay startup could not be scheduled.", retry = { stopTor(); startTor() })
+        }
+    }
+
+    private fun startGeckoInternal(port: Int?, preparedRelay: GuestTorIsolationRelay?, preparedRelayPort: Int?) {
+        if (runtimeStarted || closing) {
+            preparedRelay?.close()
+            return
+        }
+        if (guest && (port !in 1..65535 || !torReady || torService?.socksPort != port)) {
+            preparedRelay?.close()
+            fail("Guest Tor connection is no longer ready. Direct fallback is disabled.", retry = { stopTor(); startTor() })
+            return
+        }
         var ownedRuntime: GeckoRuntime? = null
         var createdSession: GeckoSession? = null
         var configFile: File? = null
@@ -245,14 +294,10 @@ class IsolatedGeckoActivity : ComponentActivity() {
         var createdRelay: GuestTorIsolationRelay? = null
         try {
             val guestProxyPort = if (guest) {
-                val torPort = requireNotNull(port) { "Guest Tor SOCKS port is missing." }
-                val relay = GuestTorIsolationRelay(torPort) {
-                    torReady && torBound && torService?.socksPort == torPort && !guestTorIsolationState.torLost
-                }
+                val relay = requireNotNull(preparedRelay) { "Guest Tor RSA relay was not prepared." }
                 createdRelay = relay
-                val localPort = relay.start()
                 guestTorRelay = relay
-                localPort
+                requireNotNull(preparedRelayPort) { "Guest Tor proxy port is missing." }
             } else port
             val saved = settings.read()
             val resources = geckoRuntimeOwner.create(
