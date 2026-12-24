@@ -706,7 +706,7 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
-    fun pendingCrossSiteNavigationCannotAssignDestinationIdentityToOldDocumentRequests() {
+    fun pendingCrossSiteNavigationKeepsOldAndNewDestinationIdentitiesSeparate() {
         FakeTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 relay.start()
@@ -714,15 +714,24 @@ class GuestTorIsolationRelayTest {
                 openConnect(relay, "first.example.com:443").use { }
                 awaitRecords(tor, 1)
                 val firstIdentity = tor.records[0].username
+
                 val pending = relay.beginSiteNavigation("https://second.example.net")
                 assertTrue(pending.allowed)
-                assertSocketClosed(relay.localPort)
-                assertSocketClosed(relay.localPort)
                 assertEquals("example.com", relay.activeSiteForTests())
+
+                openConnect(relay, "assets.first.example.com:443").use { }
+                awaitRecords(tor, 2)
+                assertEquals(firstIdentity, tor.records[1].username)
+
+                openConnect(relay, "second.example.net:443").use { }
+                awaitRecords(tor, 3)
+                val secondIdentity = tor.records[2].username
+                assertNotEquals(firstIdentity, secondIdentity)
+
                 assertTrue(relay.commitSiteNavigation(pending.token))
                 openConnect(relay, "assets.second.example.net:443").use { }
-                awaitRecords(tor, 2)
-                assertNotEquals(firstIdentity, tor.records[1].username)
+                awaitRecords(tor, 4)
+                assertEquals(secondIdentity, tor.records[3].username)
             }
         }
     }
