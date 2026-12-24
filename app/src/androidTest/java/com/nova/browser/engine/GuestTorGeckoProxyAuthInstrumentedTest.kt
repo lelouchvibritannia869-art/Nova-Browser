@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -74,9 +75,9 @@ class GuestTorGeckoProxyAuthInstrumentedTest {
                             return@use
                         }
                         challenged = true
-                        val response = "HTTP/1.1 407 Proxy Authentication Required\\r\\n" +
-                            "Proxy-Authenticate: Basic realm=\\\"Nova Guest Tor Test\\\"\\r\\n" +
-                            "Connection: close\\r\\nContent-Length: 0\\r\\n\\r\\n"
+                        val response = "HTTP/1.1 407 Proxy Authentication Required\r\n" +
+                            "Proxy-Authenticate: Basic realm=\"Nova Guest Tor Test\"\r\n" +
+                            "Connection: close\r\nContent-Length: 0\r\n\r\n"
                         socket.getOutputStream().write(response.toByteArray(StandardCharsets.US_ASCII))
                         socket.getOutputStream().flush()
                     }
@@ -116,10 +117,9 @@ class GuestTorGeckoProxyAuthInstrumentedTest {
             assertTrue("GeckoView did not retry after the proxy challenge", authenticated.await(20, TimeUnit.SECONDS))
             assertNull("Proxy test server failed", serverFailure.get())
             assertTrue("GeckoView did not invoke the proxy-auth prompt delegate", promptSeen.get())
-            assertTrue("Proxy challenge was not for the canary destination", authenticated.count == 0)
-            assertTrue(
+            assertFalse(
                 "GeckoView fell back to a direct connection after proxy failure",
-                !directAttempt.await(4, TimeUnit.SECONDS),
+                directAttempt.await(4, TimeUnit.SECONDS),
             )
         } finally {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
