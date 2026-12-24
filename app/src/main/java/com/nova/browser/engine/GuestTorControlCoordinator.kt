@@ -133,6 +133,7 @@ internal class GuestTorControlCoordinator(
             connection.setEventHandler(object : EventHandler {
                 override fun circuitStatus(status: String, circID: String, path: String) {
                     synchronized(stateLock) {
+                        if (closed.get()) return@synchronized
                         if (status == "CLOSED" || status == "FAILED") circuits.remove(circID)
                         else circuits[circID] = status
                         refreshTracker.recordCircuit(circID)
@@ -141,6 +142,7 @@ internal class GuestTorControlCoordinator(
                 }
                 override fun streamStatus(status: String, streamID: String, target: String) {
                     synchronized(stateLock) {
+                        if (closed.get()) return@synchronized
                         if (status == "CLOSED" || status == "FAILED") streams.remove(streamID)
                         else streams[streamID] = status
                         refreshTracker.recordStream(streamID)
@@ -149,6 +151,7 @@ internal class GuestTorControlCoordinator(
                 }
                 override fun orConnStatus(status: String, orName: String) {
                     synchronized(stateLock) {
+                        if (closed.get()) return@synchronized
                         if (status == "CLOSED" || status == "FAILED") relays.remove(orName)
                         else relays[orName] = status
                         refreshTracker.recordRelay(orName)
