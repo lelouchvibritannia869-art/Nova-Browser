@@ -375,6 +375,10 @@ internal class GuestTorIsolationRelay(
                 writeHttpError(clientOutput, 400, "Bad Request")
                 return
             }
+            if (!validateHostHeader(request, target)) {
+                writeHttpError(clientOutput, 400, "Bad Request")
+                return
+            }
             // Tor isolation follows the committed top-level site, not each
             // third-party resource hostname. The destination is still sent to
             // Tor as the SOCKS target, but never becomes the isolation identity.
@@ -385,7 +389,7 @@ internal class GuestTorIsolationRelay(
             val plainHttp = !request.method.equals("CONNECT", ignoreCase = true)
             val contentLengths = request.headers.filter { it.first.equals("Content-Length", ignoreCase = true) }
             val transferEncoded = request.headers.any { it.first.equals("Transfer-Encoding", ignoreCase = true) }
-            val websocketUpgrade = isWebSocketUpgrade(request.headers)
+            val websocketUpgrade = isWebSocketUpgrade(request)
             if (!plainHttp && (contentLengths.isNotEmpty() || transferEncoded || request.headers.any {
                     it.first.equals("Expect", ignoreCase = true) || it.first.equals("Upgrade", ignoreCase = true)
                 }) || (plainHttp && transferEncoded)) {
@@ -546,6 +550,55 @@ internal class GuestTorIsolationRelay(
         return HttpTarget(canonicalHost, port, path + (uri.rawQuery?.let { "?$it" } ?: ""))
     }
 
+    /**
+     * HTTP/1.1 requires exactly one Host field. For absolute-form proxy requests,
+     * the field must identify the same authority as the request target; trusting
+     * a contradictory Host value can route policy and origin handling differently.
+     */
+    private fun validateHostHeader(request: HttpRequest, target: HttpTarget): Boolean {
+        val hostHeaders = request.headers.filter { it.first.equals("Host", ignoreCase = true) }
+        if (hostHeaders.size > 1) return false
+        if (hostHeaders.isEmpty()) return request.version == "HTTP/1.0"
+        val defaultPort = if (request.method.equals("CONNECT", ignoreCase = true)) target.port else HTTP_DEFAULT_PORT
+        val authority = parseHostAuthority(hostHeaders.single().second, defaultPort) ?: return false
+        return authority.first == target.host && authority.second == target.port
+    }
+
+    private fun parseHostAuthority(value: String, defaultPort: Int): Pair<String, Int>? {
+        if (value.isEmpty() || value.length > MAX_PROXY_HOST_CHARS + 8 ||
+            value.any { it.isWhitespace() || it.code < 0x21 || it.code == 0x7f ||
+                it == '/' || it == '@' || it == '%' || it == '\\\\' || it == '?' || it == '#' || it == ',' }
+        ) return null
+
+        val host: String
+        val port: Int
+        if (value.startsWith("[")) {
+            val closingBracket = value.indexOf(']')
+            if (closingBracket <= 1) return null
+            host = value.substring(1, closingBracket)
+            if (!host.contains(':')) return null
+            val suffix = value.substring(closingBracket + 1)
+            port = when {
+                suffix.isEmpty() -> defaultPort
+                suffix.startsWith(":") && suffix.length > 1 ->
+                    suffix.substring(1).toIntOrNull()?.takeIf { it in MIN_PORT..MAX_PORT } ?: return null
+                else -> return null
+            }
+        } else {
+            val separator = value.indexOf(':')
+            if (separator >= 0 && value.indexOf(':', separator + 1) >= 0) return null
+            if (separator < 0) {
+                host = value
+                port = defaultPort
+            } else {
+                host = value.substring(0, separator)
+                port = value.substring(separator + 1).toIntOrNull()?.takeIf { it in MIN_PORT..MAX_PORT } ?: return null
+            }
+        }
+        val canonicalHost = canonicalizeProxyHost(host) ?: return null
+        return canonicalHost to port
+    }
+
     private fun canonicalizeProxyHost(host: String): String? {
         if (host.isEmpty() || host.length > MAX_PROXY_HOST_CHARS || host.any { it.isWhitespace() || it == '%' || it == '/' || it == '@' || it == '\\' }) return null
         if (host.contains(':')) {
@@ -606,6 +659,9 @@ internal class GuestTorIsolationRelay(
             part.isNotEmpty() && part.all(Char::isDigit) && value != null && value in IPV4_MIN_VALUE..IPV4_MAX_VALUE
         }
     }
+
+    private fun isWebSocketUpgrade(request: HttpRequest): Boolean =
+        request.method == "GET" && request.version == "HTTP/1.1" && isWebSocketUpgrade(request.headers)
 
     private fun isWebSocketUpgrade(headers: List<Pair<String, String>>): Boolean {
         val connectionRequestsUpgrade = headers.any { (name, value) ->
