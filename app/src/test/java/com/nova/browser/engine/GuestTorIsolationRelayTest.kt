@@ -126,7 +126,7 @@ class GuestTorIsolationRelayTest {
                         "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
                     )
                     socket.getOutputStream().write(
-                        ("GET http://example.com/path?q=1 HTTP/1.1\r\nHost: attacker.example\r\nConnection: X-Internal, keep-alive\r\nX-Internal: must-not-forward\r\n" +
+                        ("GET http://example.com/path?q=1 HTTP/1.1\r\nHost: example.com\r\nConnection: X-Internal, keep-alive\r\nX-Internal: must-not-forward\r\n" +
                             "Proxy-Authorization: Basic $token\r\nProxy-Connection: keep-alive\r\n\r\n")
                             .toByteArray(StandardCharsets.ISO_8859_1),
                     )
@@ -134,7 +134,6 @@ class GuestTorIsolationRelayTest {
                     val forwarded = readHttpHeader(socket.getInputStream())
                     assertTrue(forwarded.startsWith("GET /path?q=1 HTTP/1.1\r\n"))
                     assertTrue(forwarded.contains("Host: example.com"))
-                    assertFalse(forwarded.contains("attacker.example"))
                     assertFalse(forwarded.contains("Proxy-Authorization"))
                     assertFalse(forwarded.contains("Proxy-Connection"))
                     assertFalse(forwarded.contains("X-Internal"))
@@ -142,6 +141,57 @@ class GuestTorIsolationRelayTest {
                 }
                 awaitRecords(tor, 1)
                 assertEquals("example.com", tor.records.single().destinationHost)
+            }
+        }
+    }
+
+
+    @Test
+    fun absoluteFormHostMustMatchTargetAndHttp11MustIncludeHost() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("http://example.com"))
+                val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                val token = Base64.getEncoder().encodeToString(
+                    "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+                )
+                val requests = listOf(
+                    "GET http://example.com/path HTTP/1.1\\r\\nHost: attacker.example\\r\\n",
+                    "GET http://example.com/path HTTP/1.1\\r\\n",
+                )
+                requests.forEach { headers ->
+                    Socket().use { socket ->
+                        socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+                        socket.soTimeout = 3_000
+                        socket.getOutputStream().write(
+                            (headers + "Proxy-Authorization: Basic $token\\r\\n\\r\\n")
+                                .toByteArray(StandardCharsets.ISO_8859_1),
+                        )
+                        socket.getOutputStream().flush()
+                        assertTrue(readHttpHeader(socket.getInputStream()).startsWith("HTTP/1.1 400"))
+                    }
+                }
+                assertEquals(0, tor.records.size)
+            }
+        }
+    }
+
+    @Test
+    fun websocketUpgradeIsOnlyUnboundedForGetHttp11Requests() {
+        FakeTorSocksServer(holdOpen = true).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("http://example.com"))
+                val echoed = proxyHttpExchange(
+                    relay,
+                    "POST http://example.com/socket HTTP/1.1",
+                    "Host: example.com\\r\\nContent-Length: 0\\r\\nConnection: Upgrade\\r\\nUpgrade: websocket",
+                    "SECOND-REQUEST-MUST-NOT-FORWARD",
+                )
+                assertTrue(echoed.contains("Connection: close"))
+                assertFalse(echoed.contains("Upgrade: websocket"))
+                assertFalse("Non-GET upgrade must not forward unbounded bytes: $echoed", echoed.contains("SECOND-REQUEST-MUST-NOT-FORWARD"))
             }
         }
     }
