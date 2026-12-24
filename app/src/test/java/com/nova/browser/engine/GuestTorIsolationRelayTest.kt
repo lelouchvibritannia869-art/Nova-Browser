@@ -504,14 +504,14 @@ class GuestTorIsolationRelayTest {
                 val pending = relay.beginSiteNavigation("https://second.example.net")
                 assertTrue(pending.allowed)
                 val token = requireNotNull(pending.token)
-                openConnect(relay, "second.example.net:443").use { }
-                awaitRecords(tor, 2)
-                assertNotEquals(previousIdentity, tor.records[1].username)
+                // Neither the old document nor the pending destination may use
+                // a Tor identity until Gecko commits or cancels the navigation.
+                assertSocketClosed(relay.localPort)
 
                 assertTrue(relay.cancelSiteNavigation(token))
                 openConnect(relay, "assets.first.example.com:443").use { }
-                awaitRecords(tor, 3)
-                assertEquals(previousIdentity, tor.records[2].username)
+                awaitRecords(tor, 2)
+                assertEquals(previousIdentity, tor.records[1].username)
             }
         }
     }
@@ -525,10 +525,11 @@ class GuestTorIsolationRelayTest {
                 val pending = relay.beginSiteNavigation("https://second.example.net")
                 assertTrue(pending.allowed)
                 val token = requireNotNull(pending.token)
+                assertSocketClosed(relay.localPort)
+                assertTrue(relay.commitSiteNavigation(token))
                 openConnect(relay, "second.example.net:443").use { }
                 awaitRecords(tor, 1)
                 val destinationIdentity = tor.records[0].username
-                assertTrue(relay.commitSiteNavigation(token))
                 openConnect(relay, "assets.second.example.net:443").use { }
                 awaitRecords(tor, 2)
                 assertEquals(destinationIdentity, tor.records[1].username)
@@ -547,8 +548,9 @@ class GuestTorIsolationRelayTest {
                 assertTrue(first.allowed)
                 assertTrue(redirect.allowed)
                 assertFalse(relay.cancelSiteNavigation(first.token))
-                assertEquals("redirect-two.com", relay.activeSiteForTests())
+                assertEquals("example.com", relay.activeSiteForTests())
                 assertTrue(relay.commitSiteNavigation(redirect.token))
+                assertEquals("redirect-two.com", relay.activeSiteForTests())
             }
         }
     }
@@ -597,12 +599,13 @@ class GuestTorIsolationRelayTest {
                 val firstIdentity = tor.records[0].username
                 val pending = relay.beginSiteNavigation("https://second.example.net")
                 assertTrue(pending.allowed)
-                openConnect(relay, "assets.first.example.com:443").use { }
-                openConnect(relay, "second.example.net:443").use { }
-                awaitRecords(tor, 3)
-                assertEquals(firstIdentity, tor.records[1].username)
-                assertNotEquals(firstIdentity, tor.records[2].username)
-                assertTrue(relay.cancelSiteNavigation(pending.token))
+                assertSocketClosed(relay.localPort)
+                assertSocketClosed(relay.localPort)
+                assertEquals("example.com", relay.activeSiteForTests())
+                assertTrue(relay.commitSiteNavigation(pending.token))
+                openConnect(relay, "assets.second.example.net:443").use { }
+                awaitRecords(tor, 2)
+                assertNotEquals(firstIdentity, tor.records[1].username)
             }
         }
     }

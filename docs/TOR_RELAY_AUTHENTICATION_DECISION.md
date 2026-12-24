@@ -65,3 +65,8 @@ The loopback HTTP proxy continues to use GeckoView's supported Basic proxy-auth 
 This is an in-process bootstrap protecting the local relay credential handoff. It is not a certificate authority, does not defend against a rooted/compromised Nova process, and does not encrypt all browser traffic. The HTTP Basic token remains Base64-encoded on the loopback hop; HTTPS page traffic retains its normal TLS protection. Tor SOCKS HMAC-SHA256 per-site isolation remains unchanged.
 
 Automated coverage exercises valid proof, public-key-only rejection, expiry, replay, wrong-private-key decryption, ciphertext tampering, relay-key rotation and New Identity credential invalidation. Android CI must validate cryptographic-provider compatibility on the project's minSdk 29 runtime. Physical-device cross-app and leak acceptance remain separate.
+
+
+## Navigation admission invariant
+
+A top-level navigation freezes new proxy admission until Gecko commits or cancels it. During the pending interval, neither requests from the previous document nor requests for the destination are allowed to open Tor streams. On commit, the destination becomes the active isolation site; on cancellation, the prior site is restored. All third-party resource requests use the committed top-level site's Tor isolation credentials rather than each resource hostname. This prevents a stale document from inheriting a destination site's identity and prevents a destination from opening streams before its navigation commits.

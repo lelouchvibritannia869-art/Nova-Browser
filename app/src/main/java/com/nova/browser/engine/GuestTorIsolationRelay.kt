@@ -247,23 +247,35 @@ internal class GuestTorIsolationRelay(
 
     /** Rotates all site credentials atomically and terminates streams on old circuits. */
     fun rotateIdentity(): Boolean {
+        var replacementCredentials: GuestTorProxyCredentials? = null
         val staleSockets = synchronized(lock) {
             if (!running || closed) return false
-            if (!rsaAuthenticator.rotateRelayIdentity()) return false
-            val credentials = runCatching {
-                GuestTorRsaClientSession().use { it.authenticate(rsaAuthenticator) }
-            }.getOrNull() ?: return false
+
+            // Revoke the previous credentials before doing any fallible crypto.
+            // If RSA rotation or the new handshake fails, the relay has no valid
+            // credentials and therefore cannot continue accepting authenticated traffic.
             clientUsername?.fill(0)
             clientPassword?.fill(0)
-            clientUsername = credentials.username.toByteArray(StandardCharsets.US_ASCII)
-            clientPassword = credentials.password.toByteArray(StandardCharsets.US_ASCII)
+            clientUsername = null
+            clientPassword = null
             pendingSiteNavigation = null
             identityNonce = randomToken()
             generation += 1L
-            sockets.toList()
+            val stale = sockets.toList()
+
+            if (rsaAuthenticator.rotateRelayIdentity()) {
+                replacementCredentials = runCatching {
+                    GuestTorRsaClientSession().use { it.authenticate(rsaAuthenticator) }
+                }.getOrNull()
+            }
+            replacementCredentials?.let { credentials ->
+                clientUsername = credentials.username.toByteArray(StandardCharsets.US_ASCII)
+                clientPassword = credentials.password.toByteArray(StandardCharsets.US_ASCII)
+            }
+            stale
         }
         staleSockets.forEach(::closeTracked)
-        return true
+        return replacementCredentials != null
     }
 
     internal fun activeSiteForTests(): String? = synchronized(lock) { activeSite }
