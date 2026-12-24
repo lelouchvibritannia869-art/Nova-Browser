@@ -171,7 +171,7 @@ internal class GuestTorIsolationRelay(
             if (pending == null && activeSite == targetSite) {
                 return GuestTorNavigationStart(true, null)
             }
-            if (pending?.targetSite == targetSite) {
+            if (pending != null && pending.targetSite == targetSite) {
                 return GuestTorNavigationStart(true, pending.token)
             }
             // Freeze proxy admission while navigation is pending. The old page
