@@ -87,4 +87,26 @@ private class ReplyThenInterruptInputStream : InputStream() {
         }
         return -1
     }
+    @Test
+    fun refreshTrackerRetainsOnlyEventsDuringAnActiveBaselineRefresh() {
+        val tracker = GuestTorControlRefreshTracker()
+        tracker.recordCircuit("outside-refresh")
+        tracker.begin()
+        tracker.recordCircuit("circ-1")
+        tracker.recordStream("stream-1")
+        tracker.recordRelay("relay-1")
+        val first = tracker.finish()
+        assertEquals(setOf("circ-1"), first.circuits)
+        assertEquals(setOf("stream-1"), first.streams)
+        assertEquals(setOf("relay-1"), first.relays)
+
+        tracker.recordCircuit("outside-second-refresh")
+        tracker.begin()
+        tracker.recordCircuit("circ-2")
+        val second = tracker.finish()
+        assertEquals(setOf("circ-2"), second.circuits)
+        assertEquals(emptySet<String>(), second.streams)
+        assertEquals(emptySet<String>(), second.relays)
+    }
+
 }

@@ -474,6 +474,85 @@ class GuestTorIsolationRelayTest {
         }
     }
 
+    @Test
+    fun failedSiteNavigationRestoresThePreviousTorIdentity() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("https://first.example.com"))
+                openConnect(relay, "first.example.com:443").use { }
+                awaitRecords(tor, 1)
+                val previousIdentity = tor.records[0].username
+
+                val pending = relay.beginSiteNavigation("https://second.example.com")
+                assertTrue(pending.allowed)
+                val token = requireNotNull(pending.token)
+                openConnect(relay, "second.example.com:443").use { }
+                awaitRecords(tor, 2)
+                assertNotEquals(previousIdentity, tor.records[1].username)
+
+                assertTrue(relay.cancelSiteNavigation(token))
+                openConnect(relay, "assets.first.example.com:443").use { }
+                awaitRecords(tor, 3)
+                assertEquals(previousIdentity, tor.records[2].username)
+            }
+        }
+    }
+
+    @Test
+    fun committedSiteNavigationKeepsTheDestinationIdentity() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("https://first.example.com"))
+                val pending = relay.beginSiteNavigation("https://second.example.com")
+                assertTrue(pending.allowed)
+                val token = requireNotNull(pending.token)
+                openConnect(relay, "second.example.com:443").use { }
+                awaitRecords(tor, 1)
+                val destinationIdentity = tor.records[0].username
+                assertTrue(relay.commitSiteNavigation(token))
+                openConnect(relay, "assets.second.example.com:443").use { }
+                awaitRecords(tor, 2)
+                assertEquals(destinationIdentity, tor.records[1].username)
+            }
+        }
+    }
+
+    @Test
+    fun staleNavigationCancellationCannotUndoANewerRedirect() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("https://first.example.com"))
+                val first = relay.beginSiteNavigation("https://redirect-one.com")
+                val redirect = relay.beginSiteNavigation("https://redirect-two.com")
+                assertTrue(first.allowed)
+                assertTrue(redirect.allowed)
+                assertFalse(relay.cancelSiteNavigation(first.token))
+                assertEquals("redirect-two.com", relay.activeSiteForTests())
+                assertTrue(relay.commitSiteNavigation(redirect.token))
+            }
+        }
+    }
+
+    @Test
+    fun activeTunnelsCloseWhenTorReadinessIsLost() {
+        FakeTorSocksServer(holdOpen = true).use { tor ->
+            var ready = true
+            GuestTorIsolationRelay(tor.port) { ready }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                openConnect(relay, "example.com:443").use { tunnel ->
+                    awaitRecords(tor, 1)
+                    ready = false
+                    tunnel.soTimeout = 2_500
+                    assertEquals(-1, tunnel.getInputStream().read())
+                }
+            }
+        }
+    }
+
     private fun proxyHttpExchange(
         relay: GuestTorIsolationRelay,
         requestLine: String,

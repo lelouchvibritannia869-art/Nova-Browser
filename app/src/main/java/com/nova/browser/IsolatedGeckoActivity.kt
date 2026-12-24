@@ -72,6 +72,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     @Volatile private var closing = false
     private var torController: GuestTorServiceController? = null
     private var guestTorRelay: GuestTorIsolationRelay? = null
+    private var pendingGuestSiteNavigationToken: Long? = null
     private val isolatedDownloadClient by lazy {
         IsolatedAgentDownloadClient(
             isGuest = { guest },
@@ -307,6 +308,9 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     }
                 }
                 override fun onPageStop(session: GeckoSession, success: Boolean) {
+                    if (guest) {
+                        if (success) commitPendingGuestSiteNavigation() else cancelPendingGuestSiteNavigation()
+                    }
                     pageLoading = false
                     val finishedUrl = loadedPageUrl
                     if (success) agentEngineAdapter?.onPageFinished?.invoke(finishedUrl)
@@ -315,6 +319,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
             }
             next.contentDelegate = object : GeckoSession.ContentDelegate {
                 override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
+                    if (guest) cancelPendingGuestSiteNavigation()
                     handleExternalResponse(response)
                 }
 
@@ -355,11 +360,33 @@ class IsolatedGeckoActivity : ComponentActivity() {
                         BrowserFirewallRuntimeState.recordCustomRuleBlock(this@IsolatedGeckoActivity)
                         return GeckoResult.fromValue(AllowOrDeny.DENY)
                     }
-                    if (guest && guestTorRelay?.activateSiteForUri(request.uri) != true) {
-                        runOnUiThread { status.text = "Guest · Tor isolation unavailable" }
-                        return GeckoResult.fromValue(AllowOrDeny.DENY)
+                    if (guest) {
+                        val navigation = guestTorRelay?.beginSiteNavigation(request.uri)
+                        if (navigation?.allowed != true) {
+                            runOnUiThread { status.text = "Guest · Tor isolation unavailable" }
+                            return GeckoResult.fromValue(AllowOrDeny.DENY)
+                        }
+                        pendingGuestSiteNavigationToken = navigation.token
                     }
                     return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+                }
+
+                override fun onLocationChange(
+                    session: GeckoSession,
+                    url: String?,
+                    perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
+                    hasUserGesture: Boolean,
+                ) {
+                    if (guest) commitPendingGuestSiteNavigation()
+                }
+
+                override fun onLoadError(
+                    session: GeckoSession,
+                    uri: String?,
+                    error: WebRequestError,
+                ): GeckoResult<String>? {
+                    if (guest) cancelPendingGuestSiteNavigation()
+                    return null
                 }
             }
             GeckoPageReaderBridge.registerSession(next, pageReaderOwnerId)
@@ -381,6 +408,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
                         GeckoPageReaderBridge.unregisterSession(next)
                         runCatching { web.releaseSession() }
                         runCatching { next.close() }
+                        cancelPendingGuestSiteNavigation()
                         guestTorRelay?.close()
                         guestTorRelay = null
                         geckoRuntimeOwner.release(created, isolatedProfileDir, torConfigFile)
@@ -420,6 +448,18 @@ class IsolatedGeckoActivity : ComponentActivity() {
         val saved = settings.read()
         return if (saved.homePage.isBlank() || saved.homePage == "nova://home" || saved.homePage == "about:home")
             NovaHomePage.dataUri(saved.searchProvider, saved.homePageTheme, NovaHomePage.bestScore(this), NovaHomePage.isOffline(this)) else saved.homePage
+    }
+
+    private fun commitPendingGuestSiteNavigation() {
+        val token = pendingGuestSiteNavigationToken ?: return
+        guestTorRelay?.commitSiteNavigation(token)
+        pendingGuestSiteNavigationToken = null
+    }
+
+    private fun cancelPendingGuestSiteNavigation() {
+        val token = pendingGuestSiteNavigationToken ?: return
+        guestTorRelay?.cancelSiteNavigation(token)
+        pendingGuestSiteNavigationToken = null
     }
 
     private fun navigate(input: String) {
@@ -491,6 +531,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         if (!guestTorIsolationState.beginLoss(closing)) return
         // Stop accepting new SOCKS connections and tear down every existing site
         // stream before the Gecko session is suspended.
+        cancelPendingGuestSiteNavigation()
         guestTorRelay?.close()
         guestTorRelay = null
 
@@ -1187,6 +1228,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
             GeckoPageReaderBridge.unregisterSession(currentSession)
             runCatching { currentSession.close() }
         }; session = null
+        cancelPendingGuestSiteNavigation()
         guestTorRelay?.close()
         guestTorRelay = null
         geckoRuntimeOwner.release(runtime, isolatedProfileDir, torConfigFile)

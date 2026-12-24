@@ -11,6 +11,7 @@ import java.net.ServerSocket
 import java.net.URI
 import java.net.Socket
 import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
@@ -35,11 +36,14 @@ import javax.crypto.spec.SecretKeySpec
  * Tor as SOCKS domain addresses so DNS resolution remains remote.
  */
 @Suppress("TooManyFunctions", "MagicNumber")
+internal data class GuestTorNavigationStart(val allowed: Boolean, val token: Long?)
+
 internal class GuestTorIsolationRelay(
     private val torPort: Int,
     private val isTorReady: () -> Boolean,
 ) : Closeable {
     private data class SiteContext(val site: String, val nonce: String, val generation: Long)
+    private data class PendingSiteNavigation(val token: Long, val previousSite: String?, val previousNonce: String)
     private data class SocksMessage(val commandOrReply: Int, val raw: ByteArray)
     private data class HttpRequest(val method: String, val target: String, val version: String, val headers: List<Pair<String, String>>)
     private data class HttpTarget(val host: String, val port: Int, val originForm: String)
@@ -81,6 +85,7 @@ internal class GuestTorIsolationRelay(
     }
     private var listener: ServerSocket? = null
     private var activeSite: String? = null
+    private var pendingSiteNavigation: PendingSiteNavigation? = null
     private var closed = false
     private var identityNonce: String = randomToken()
     private var generation = 0L
@@ -128,24 +133,75 @@ internal class GuestTorIsolationRelay(
     }
 
     /**
-     * Called synchronously from Gecko's top-level onLoadRequest callback. A site
-     * change invalidates and closes old sockets before Gecko is allowed to load
-     * the new document. Non-network internal pages clear the active site.
+     * Begin a top-level navigation without losing the prior site's identity if
+     * Gecko later cancels, fails, redirects, or turns the request into a download.
+     * Redirects replace the pending destination while preserving the original
+     * pre-navigation identity. The caller must commit on location change or roll
+     * back on failure/download.
      */
     @Suppress("ReturnCount")
-    fun activateSiteForUri(uri: String): Boolean {
+    fun beginSiteNavigation(uri: String): GuestTorNavigationStart {
         val scheme = uri.substringBefore(':', "").lowercase(Locale.ROOT)
         val aboutPage = uri.substringAfter(':', "").substringBefore('#').substringBefore('?')
         if (scheme == "about" && aboutPage.equals("blank", ignoreCase = true)) {
-            // about:blank inherits the creator's origin; retain the current site key.
-            return isRunningAndReady()
+            return synchronized(lock) {
+                if (!running || closed || !safeTorReady()) GuestTorNavigationStart(false, null)
+                else GuestTorNavigationStart(true, pendingSiteNavigation?.token)
+            }
         }
-        if (scheme != "http" && scheme != "https" && scheme != "blob") {
-            clearActiveSite()
-            return isRunningAndReady()
+        val targetSite = if (scheme == "http" || scheme == "https" || scheme == "blob") {
+            GuestTorSiteKey.fromUri(uri) ?: return GuestTorNavigationStart(false, null)
+        } else {
+            null
         }
-        val site = GuestTorSiteKey.fromUri(uri) ?: return false
-        return activateSite(site)
+        val transition = synchronized(lock) {
+            if (!running || closed || !safeTorReady()) return GuestTorNavigationStart(false, null)
+            val pending = pendingSiteNavigation
+            if (activeSite == targetSite) return GuestTorNavigationStart(true, pending?.token)
+            val previousSite = pending?.previousSite ?: activeSite
+            val previousNonce = pending?.previousNonce ?: identityNonce
+            activeSite = targetSite
+            generation += 1L
+            val token = generation
+            pendingSiteNavigation = PendingSiteNavigation(token, previousSite, previousNonce)
+            token to sockets.toList()
+        }
+        transition.second.forEach(::closeTracked)
+        return GuestTorNavigationStart(true, transition.first)
+    }
+
+    /** Commit the pending site identity after Gecko commits the location. */
+    internal fun commitSiteNavigation(token: Long?): Boolean {
+        if (token == null) return true
+        return synchronized(lock) {
+            val pending = pendingSiteNavigation ?: return@synchronized false
+            if (pending.token != token) return@synchronized false
+            pendingSiteNavigation = null
+            true
+        }
+    }
+
+    /** Restore the exact previous site identity if the navigation did not commit. */
+    internal fun cancelSiteNavigation(token: Long?): Boolean {
+        if (token == null) return false
+        val staleSockets = synchronized(lock) {
+            val pending = pendingSiteNavigation ?: return false
+            if (pending.token != token) return false
+            activeSite = pending.previousSite
+            identityNonce = pending.previousNonce
+            generation += 1L
+            pendingSiteNavigation = null
+            sockets.toList()
+        }
+        staleSockets.forEach(::closeTracked)
+        return true
+    }
+
+    /** Immediate activation helper for tests and non-Gecko callers. */
+    fun activateSiteForUri(uri: String): Boolean {
+        val navigation = beginSiteNavigation(uri)
+        if (!navigation.allowed) return false
+        return navigation.token?.let(::commitSiteNavigation) ?: true
     }
 
     @Suppress("ReturnCount")
@@ -161,6 +217,7 @@ internal class GuestTorIsolationRelay(
             if (activeSite == normalized) {
                 return isRunningAndReady()
             }
+            pendingSiteNavigation = null
             activeSite = normalized
             generation += 1L
             sockets.toList()
@@ -173,6 +230,7 @@ internal class GuestTorIsolationRelay(
     fun rotateIdentity(): Boolean {
         val staleSockets = synchronized(lock) {
             if (!running) return false
+            pendingSiteNavigation = null
             identityNonce = randomToken()
             generation += 1L
             sockets.toList()
@@ -276,10 +334,7 @@ internal class GuestTorIsolationRelay(
             val plainHttp = !request.method.equals("CONNECT", ignoreCase = true)
             val contentLengths = request.headers.filter { it.first.equals("Content-Length", ignoreCase = true) }
             val transferEncoded = request.headers.any { it.first.equals("Transfer-Encoding", ignoreCase = true) }
-            val websocketUpgrade = request.headers.any { (name, value) ->
-                name.equals("Connection", ignoreCase = true) &&
-                    value.split(',').any { it.trim().equals("Upgrade", ignoreCase = true) }
-            } && request.headers.any { it.first.equals("Upgrade", ignoreCase = true) }
+            val websocketUpgrade = isWebSocketUpgrade(request.headers)
             if (!plainHttp && (contentLengths.isNotEmpty() || transferEncoded || request.headers.any {
                     it.first.equals("Expect", ignoreCase = true) || it.first.equals("Upgrade", ignoreCase = true)
                 }) || (plainHttp && transferEncoded)) {
@@ -314,7 +369,7 @@ internal class GuestTorIsolationRelay(
                 clientOutput.write("HTTP/1.1 200 Connection Established\r\nProxy-Agent: Nova\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
                 clientOutput.flush()
             } else {
-                establishedUpstream.getOutputStream().write(rewriteHttpRequest(request, target))
+                establishedUpstream.getOutputStream().write(rewriteHttpRequest(request, target, websocketUpgrade))
                 establishedUpstream.getOutputStream().flush()
             }
             if (!startTunnel(client, establishedUpstream, context, clientByteLimit, releaseSlot)) return
@@ -501,15 +556,19 @@ internal class GuestTorIsolationRelay(
         }
     }
 
-    private fun rewriteHttpRequest(request: HttpRequest, target: HttpTarget): ByteArray {
-        val output = StringBuilder()
-        output.append(request.method).append(' ').append(target.originForm).append(' ').append(request.version).append("\r\n")
-        val websocketUpgrade = request.headers.any { (name, value) ->
+    private fun isWebSocketUpgrade(headers: List<Pair<String, String>>): Boolean {
+        val connectionRequestsUpgrade = headers.any { (name, value) ->
             name.equals("Connection", ignoreCase = true) &&
                 value.split(',').any { it.trim().equals("Upgrade", ignoreCase = true) }
-        } && request.headers.any { (name, value) ->
-            name.equals("Upgrade", ignoreCase = true) && value.equals("websocket", ignoreCase = true)
         }
+        val upgradeHeaders = headers.filter { it.first.equals("Upgrade", ignoreCase = true) }
+        return connectionRequestsUpgrade && upgradeHeaders.size == 1 &&
+            upgradeHeaders.single().second.trim().equals("websocket", ignoreCase = true)
+    }
+
+    private fun rewriteHttpRequest(request: HttpRequest, target: HttpTarget, websocketUpgrade: Boolean): ByteArray {
+        val output = StringBuilder()
+        output.append(request.method).append(' ').append(target.originForm).append(' ').append(request.version).append("\r\n")
         val connectionNominated = request.headers.filter { it.first.equals("Connection", ignoreCase = true) }
             .flatMap { it.second.split(',') }
             .map { it.trim().lowercase(Locale.ROOT) }
@@ -610,8 +669,8 @@ internal class GuestTorIsolationRelay(
         clientByteLimit: Long?,
         releaseSlot: () -> Unit,
     ): Boolean {
-        client.soTimeout = SOCKET_NO_TIMEOUT
-        upstream.soTimeout = SOCKET_NO_TIMEOUT
+        client.soTimeout = TUNNEL_READINESS_POLL_MS
+        upstream.soTimeout = TUNNEL_READINESS_POLL_MS
         val remainingDirections = AtomicInteger(TUNNEL_DIRECTION_COUNT)
         val closePair = {
             closeTracked(client)
@@ -623,9 +682,9 @@ internal class GuestTorIsolationRelay(
             } else {
                 var submitted = 0
                 try {
-                    tunnelWorkers.execute { pump(client, upstream, remainingDirections, closePair, releaseSlot, clientByteLimit) }
+                    tunnelWorkers.execute { pump(client, upstream, context, remainingDirections, closePair, releaseSlot, clientByteLimit) }
                     submitted += 1
-                    tunnelWorkers.execute { pump(upstream, client, remainingDirections, closePair, releaseSlot) }
+                    tunnelWorkers.execute { pump(upstream, client, context, remainingDirections, closePair) }
                     submitted += 1
                     true
                 } catch (_: RejectedExecutionException) {
@@ -642,8 +701,10 @@ internal class GuestTorIsolationRelay(
         return pumpsSubmitted
     }
 
-    private fun pump(source: Socket,
+    private fun pump(
+        source: Socket,
         destination: Socket,
+        context: SiteContext,
         remainingDirections: AtomicInteger,
         closePair: () -> Unit,
         releaseSlot: () -> Unit,
@@ -655,17 +716,26 @@ internal class GuestTorIsolationRelay(
             val output = destination.getOutputStream()
             val buffer = ByteArray(COPY_BUFFER_BYTES)
             while (true) {
-                val count = input.read(buffer)
-                if (count < 0) {
+                if (!isCurrent(context) || remaining == 0L) {
+                    if (!isCurrent(context)) closePair()
                     break
                 }
-                if (remaining != null) {
-                    if (count > remaining) {
+                val readLimit = remaining?.let { minOf(buffer.size.toLong(), it).toInt() } ?: buffer.size
+                val count = try {
+                    input.read(buffer, 0, readLimit)
+                } catch (_: SocketTimeoutException) {
+                    if (!isCurrent(context)) {
                         closePair()
                         break
                     }
-                    remaining -= count
+                    continue
                 }
+                if (!isCurrent(context)) {
+                    closePair()
+                    break
+                }
+                if (count < 0) break
+                if (remaining != null) remaining -= count
                 output.write(buffer, 0, count)
                 output.flush()
             }
@@ -754,6 +824,7 @@ internal class GuestTorIsolationRelay(
             closed = true
             running = false
             activeSite = null
+            pendingSiteNavigation = null
             generation += 1L
             staleSockets = sockets.toList()
             sockets.clear()
@@ -786,8 +857,8 @@ internal class GuestTorIsolationRelay(
         const val SINGLE_AUTH_METHOD_COUNT = 1
         const val MAX_SOCKS_CREDENTIAL_BYTES = 255
         const val SOCKS_AUTH_SUCCESS = 0
-        const val SOCKET_NO_TIMEOUT = 0
         const val TUNNEL_DIRECTION_COUNT = 2
+        const val TUNNEL_READINESS_POLL_MS = 1_000
         const val RFC1929_VERSION = 1
         const val USERNAME_PASSWORD_METHOD = 2
         const val CONNECT_COMMAND = 1

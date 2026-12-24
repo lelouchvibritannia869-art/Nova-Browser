@@ -4,6 +4,7 @@ import net.freehaven.tor.control.EventHandler
 import net.freehaven.tor.control.TorControlConnection
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 import java.util.concurrent.RejectedExecutionException
@@ -22,6 +23,47 @@ internal data class GuestTorControlSnapshot(
     val circuitEstablished: Boolean = false,
 )
 
+internal data class GuestTorControlRefreshSnapshot(
+    val circuits: Set<String>,
+    val streams: Set<String>,
+    val relays: Set<String>,
+)
+
+/** Tracks event IDs only while a baseline refresh is in flight. */
+internal class GuestTorControlRefreshTracker {
+    private var refreshing = false
+    private val circuits = HashSet<String>()
+    private val streams = HashSet<String>()
+    private val relays = HashSet<String>()
+
+    fun begin() {
+        refreshing = true
+        clear()
+    }
+
+    fun recordCircuit(id: String) { if (refreshing) circuits.add(id) }
+    fun recordStream(id: String) { if (refreshing) streams.add(id) }
+    fun recordRelay(id: String) { if (refreshing) relays.add(id) }
+
+    fun finish(): GuestTorControlRefreshSnapshot {
+        val result = GuestTorControlRefreshSnapshot(circuits.toSet(), streams.toSet(), relays.toSet())
+        refreshing = false
+        clear()
+        return result
+    }
+
+    fun cancel() {
+        refreshing = false
+        clear()
+    }
+
+    private fun clear() {
+        circuits.clear()
+        streams.clear()
+        relays.clear()
+    }
+}
+
 /**
  * Uses the authenticated control connection owned by Guardian Project TorService.
  * It never creates a second Tor daemon or exposes the control socket outside the app.
@@ -39,10 +81,9 @@ internal class GuestTorControlCoordinator(
     private val relays = ConcurrentHashMap<String, String>()
     private val current = AtomicReference(GuestTorControlSnapshot())
     private val stateLock = Any()
-    // IDs changed by events while a baseline query is in flight.
-    private val touchedCircuits = HashSet<String>()
-    private val touchedStreams = HashSet<String>()
-    private val touchedRelays = HashSet<String>()
+    private val refreshTracker = GuestTorControlRefreshTracker()
+    private val startupCancellation = AtomicReference<AtomicBoolean?>()
+    private val startupThread = AtomicReference<Thread?>()
 
     val snapshot: GuestTorControlSnapshot get() = current.get()
 
@@ -51,31 +92,47 @@ internal class GuestTorControlCoordinator(
      * thread and is interrupted if Tor does not answer in time.
      */
     fun start(timeoutMs: Long = START_TIMEOUT_MS): Boolean {
-        val task = FutureTask { startBlocking() }
-        Thread(task, "Nova-Guest-Tor-Control-Start").apply { isDaemon = true }.start()
+        if (closed.get() || startupThread.get()?.isAlive == true) return false
+        val cancelled = AtomicBoolean(false)
+        startupCancellation.set(cancelled)
+        val task = FutureTask { startBlocking(cancelled) }
+        val worker = Thread({
+            try {
+                task.run()
+            } finally {
+                startupThread.compareAndSet(Thread.currentThread(), null)
+                startupCancellation.compareAndSet(cancelled, null)
+            }
+        }, "Nova-Guest-Tor-Control-Start").apply { isDaemon = true }
+        startupThread.set(worker)
+        worker.start()
         return try {
             task.get(timeoutMs, TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
+            cancelled.set(true)
             task.cancel(true)
+            worker.interrupt()
             false
         } catch (_: ExecutionException) {
             false
         } catch (_: InterruptedException) {
+            cancelled.set(true)
             task.cancel(true)
+            worker.interrupt()
             Thread.currentThread().interrupt()
             false
         }
     }
 
-    private fun startBlocking(): Boolean {
-        if (closed.get() || !started.compareAndSet(false, true)) return false
+    private fun startBlocking(cancelled: AtomicBoolean): Boolean {
+        if (closed.get() || cancelled.get() || !started.compareAndSet(false, true)) return false
         return try {
             connection.setEventHandler(object : EventHandler {
                 override fun circuitStatus(status: String, circID: String, path: String) {
                     synchronized(stateLock) {
                         if (status == "CLOSED" || status == "FAILED") circuits.remove(circID)
                         else circuits[circID] = status
-                        touchedCircuits.add(circID)
+                        refreshTracker.recordCircuit(circID)
                         publishCountsLocked()
                     }
                 }
@@ -83,7 +140,7 @@ internal class GuestTorControlCoordinator(
                     synchronized(stateLock) {
                         if (status == "CLOSED" || status == "FAILED") streams.remove(streamID)
                         else streams[streamID] = status
-                        touchedStreams.add(streamID)
+                        refreshTracker.recordStream(streamID)
                         publishCountsLocked()
                     }
                 }
@@ -91,7 +148,7 @@ internal class GuestTorControlCoordinator(
                     synchronized(stateLock) {
                         if (status == "CLOSED" || status == "FAILED") relays.remove(orName)
                         else relays[orName] = status
-                        touchedRelays.add(orName)
+                        refreshTracker.recordRelay(orName)
                         publishCountsLocked()
                     }
                 }
@@ -102,8 +159,10 @@ internal class GuestTorControlCoordinator(
             })
             // TorService depends on STATUS_CLIENT for its own lifecycle. Preserve it
             // while subscribing to the circuit and stream events Nova needs.
+            ensureStartupActive(cancelled)
             connection.setEvents(listOf("STATUS_CLIENT", "CIRC", "STREAM", "ORCONN"))
-            refreshNow()
+            ensureStartupActive(cancelled)
+            refreshNow(cancelled)
             true
         } catch (_: Exception) {
             runCatching { connection.setEventHandler(null) }
@@ -142,35 +201,62 @@ internal class GuestTorControlCoordinator(
     }
 
     @Synchronized
-    private fun refreshNow() {
+    private fun refreshNow(startup: AtomicBoolean? = null) {
         if (closed.get()) return
-        synchronized(stateLock) {
-            touchedCircuits.clear()
-            touchedStreams.clear()
-            touchedRelays.clear()
+        synchronized(stateLock) { refreshTracker.begin() }
+        var reconciled = false
+        try {
+            val bootstrap = readInfo("status/bootstrap-phase", startup).orEmpty()
+            val established = readInfo("status/circuit-established", startup) == "1"
+            val circuitStatus = readInfo("circuit-status", startup).orEmpty()
+            val streamStatus = readInfo("stream-status", startup).orEmpty()
+            val relayStatus = readInfo("orconn-status", startup).orEmpty()
+            val summary = bootstrap.substringAfter("SUMMARY=", bootstrap.ifBlank { "Tor control connected" })
+                .substringBefore('\n').take(120)
+            synchronized(stateLock) {
+                val touched = refreshTracker.finish()
+                reconciled = true
+                replaceStates(circuits, circuitStatus, touched.circuits)
+                replaceStates(streams, streamStatus, touched.streams)
+                replaceStates(relays, relayStatus, touched.relays)
+                current.set(
+                    GuestTorControlSnapshot(
+                        bootstrapSummary = summary,
+                        circuitCount = circuits.size,
+                        builtCircuits = circuits.values.count { it == "BUILT" },
+                        activeStreams = streams.values.count { it in ACTIVE_STREAM_STATES },
+                        connectedRelays = relays.values.count { it == "CONNECTED" },
+                        circuitEstablished = established,
+                    ),
+                )
+            }
+        } finally {
+            if (!reconciled) synchronized(stateLock) { refreshTracker.cancel() }
         }
-        val bootstrap = runCatching { connection.getInfo("status/bootstrap-phase") }.getOrNull().orEmpty()
-        val established = runCatching { connection.getInfo("status/circuit-established") }.getOrNull() == "1"
-        val circuitStatus = runCatching { connection.getInfo("circuit-status") }.getOrNull().orEmpty()
-        val streamStatus = runCatching { connection.getInfo("stream-status") }.getOrNull().orEmpty()
-        val relayStatus = runCatching { connection.getInfo("orconn-status") }.getOrNull().orEmpty()
-        val summary = bootstrap.substringAfter("SUMMARY=", bootstrap.ifBlank { "Tor control connected" })
-            .substringBefore('\n').take(120)
-        synchronized(stateLock) {
-            replaceStates(circuits, circuitStatus, touchedCircuits)
-            replaceStates(streams, streamStatus, touchedStreams)
-            replaceStates(relays, relayStatus, touchedRelays)
-            current.set(
-                GuestTorControlSnapshot(
-                    bootstrapSummary = summary,
-                    circuitCount = circuits.size,
-                    builtCircuits = circuits.values.count { it == "BUILT" },
-                    activeStreams = streams.values.count { it in ACTIVE_STREAM_STATES },
-                    connectedRelays = relays.values.count { it == "CONNECTED" },
-                    circuitEstablished = established,
-                ),
-            )
+    }
+
+    private fun ensureStartupActive(cancelled: AtomicBoolean) {
+        if (closed.get() || cancelled.get() || Thread.currentThread().isInterrupted) {
+            throw CancellationException("Tor control startup was cancelled.")
         }
+    }
+
+    private fun readInfo(key: String, startup: AtomicBoolean? = null): String? {
+        if (closed.get() || startup?.get() == true || Thread.currentThread().isInterrupted) {
+            throw CancellationException("Tor control query was cancelled.")
+        }
+        val result = try {
+            connection.getInfo(key)
+        } catch (error: Exception) {
+            if (closed.get() || startup?.get() == true || Thread.currentThread().isInterrupted) {
+                throw CancellationException("Tor control query was cancelled.").also { it.initCause(error) }
+            }
+            null
+        }
+        if (closed.get() || startup?.get() == true || Thread.currentThread().isInterrupted) {
+            throw CancellationException("Tor control query was cancelled.")
+        }
+        return result
     }
 
     private fun replaceStates(target: ConcurrentHashMap<String, String>, raw: String, newer: Set<String>) {
@@ -200,6 +286,9 @@ internal class GuestTorControlCoordinator(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        startupCancellation.getAndSet(null)?.set(true)
+        startupThread.getAndSet(null)?.interrupt()
+        synchronized(stateLock) { refreshTracker.cancel() }
         // Interrupt a command stuck waiting for Tor, then fail the queued ones here.
         commands.shutdownNow().forEach { it.run() }
         // TorService owns the connection. Restore its required event subscription

@@ -22,3 +22,13 @@ The relay opens a separate loopback connection to the Tor service's SOCKS5 endpo
 Basic proxy authentication is used only across the app-local loopback boundary, with high-entropy credentials that are regenerated for each relay instance. It is not a general-purpose remote HTTP proxy authentication scheme and must never be exposed on a wildcard/LAN address. Android app sandboxing is part of this boundary; a compromised process with same-UID access or device root can inspect process memory and is outside this relay's protection.
 
 This relay does not establish Tor Browser equivalence. It does not prove the physical device's DNS, IPv6, UDP/QUIC, WebRTC, background traffic, process-death, or real onion-service behavior. Those require emulator/device and network-level acceptance tests. Tor readiness is an operational gate, not proof of anonymity or a guarantee that every application-layer request is leak-free.
+
+## Navigation, framing, and readiness guarantees
+
+- Guest top-level navigation begins a pending site-identity transaction. GeckoView `onLocationChange` commits it; failed/cancelled loads, external downloads, and load errors roll it back to the exact prior site and nonce. Redirects replace the pending destination while preserving the original pre-navigation identity. `about:blank` retains its inherited site identity.
+- The relay uses one strict WebSocket predicate in both request admission and request rewriting: `Connection` must nominate `Upgrade`, and there must be exactly one `Upgrade: websocket` header. Other protocol upgrades are stripped and remain subject to the ordinary `Content-Length` limit.
+- Plain HTTP forwarding reads at most the declared `Content-Length` bytes. Bytes coalesced after the body are never forwarded as a second request. WebSocket streams remain unbounded only after the validated WebSocket upgrade.
+- Active tunnel pumps poll the Tor-ready/generation predicate on a bounded socket-read interval and close both directions when readiness is lost or the site identity changes. The poll interval is one second; the Guest Tor loss handler still closes the relay immediately when the service reports loss.
+- Tor-control event IDs are retained only during an in-flight baseline refresh. Startup cancellation is checked between blocking `GETINFO` calls so an interrupted first query cannot start additional status queries.
+
+These are source-level guarantees and JVM regression tests. They do not replace physical-device checks for GeckoView callback ordering, TorService shutdown behavior, DNS/IPv6/UDP/QUIC/WebRTC traffic, process death, or real Tor exit verification.
