@@ -355,8 +355,10 @@ internal class GuestTorControlCoordinator(
             {
                 if (startupWorker != null) runCatching { startupWorker.join(STARTUP_SHUTDOWN_WAIT_MS) }
                 if (commandWorker != null) runCatching { commandWorker.join(STARTUP_SHUTDOWN_WAIT_MS) }
+                // Handler removal may wait on the shared control lock, so keep it
+                // on this daemon cleanup thread rather than Activity teardown.
+                runCatching { connection.setEventHandler(null) }
                 if (startupWorker?.isAlive != true && commandWorker?.isAlive != true) {
-                    runCatching { connection.setEventHandler(null) }
                     runCatching { connection.setEvents(listOf("STATUS_CLIENT")) }
                 }
             },
