@@ -769,7 +769,12 @@ class GuestTorIsolationRelayTest {
         Socket().use { socket ->
             socket.connect(InetSocketAddress("127.0.0.1", port), 1_000)
             socket.soTimeout = 1_000
-            assertEquals(-1, socket.getInputStream().read())
+            val closedByPeer = try {
+                socket.getInputStream().read() == -1
+            } catch (_: java.net.SocketException) {
+                true
+            }
+            assertTrue("Relay must close the rejected local connection", closedByPeer)
         }
     }
 
