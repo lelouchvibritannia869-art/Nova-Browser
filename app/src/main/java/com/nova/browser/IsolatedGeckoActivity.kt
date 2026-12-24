@@ -248,21 +248,23 @@ class IsolatedGeckoActivity : ComponentActivity() {
         val torPort = requireNotNull(port)
         try {
             executor.execute {
-                val relay = GuestTorIsolationRelay(torPort) {
-                    torReady && torBound && torService?.socksPort == torPort && !guestTorIsolationState.torLost
-                }
+                var relay: GuestTorIsolationRelay? = null
                 try {
-                    val localPort = relay.start()
+                    val preparedRelay = GuestTorIsolationRelay(torPort) {
+                        torReady && torBound && torService?.socksPort == torPort && !guestTorIsolationState.torLost
+                    }
+                    relay = preparedRelay
+                    val localPort = preparedRelay.start()
                     runOnUiThread {
                         guestRelayPreparing = false
                         if (closing || isFinishing || isDestroyed || !torReady || torService?.socksPort != torPort) {
-                            relay.close()
+                            preparedRelay.close()
                             return@runOnUiThread
                         }
-                        startGeckoInternal(torPort, relay, localPort)
+                        startGeckoInternal(torPort, preparedRelay, localPort)
                     }
                 } catch (error: Throwable) {
-                    relay.close()
+                    relay?.close()
                     runOnUiThread {
                         guestRelayPreparing = false
                         if (!closing && !isFinishing && !isDestroyed) {

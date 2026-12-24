@@ -49,3 +49,19 @@ Physical-device tests must confirm an unrelated Android app cannot authenticate 
 ## Merge decision (2026-12-24)
 
 The repository owner chose to merge PR #215 before physical-device testing. This overrides the merge gate above and in `TOR_SECURITY_ARCHITECTURE.md`. It is not release approval: real Tor browsing, leak behavior and cross-app access remain unverified on a device.
+
+
+## Phase 2 — RSA/SHA-256 session bootstrap
+
+The loopback HTTP proxy continues to use GeckoView's supported Basic proxy-auth callback. RSA runs before the listener is exposed and again when New Identity rotates credentials; it is not inserted into GeckoView's HTTP proxy protocol.
+
+- Each Guest relay instance owns an ephemeral RSA-3072 relay key pair. The client creates a separate ephemeral RSA-3072 key pair for the current Guest identity.
+- The relay issues a 256-bit random, 15-second, single-use challenge bound to the SHA-256 fingerprint of the client's X.509 public key. The relay signs the canonical challenge using RSA-PSS/SHA-256.
+- The client pins the relay public key obtained from the in-process relay object, verifies the relay signature, and signs the challenge transcript with its private key using RSA-PSS/SHA-256. The relay verifies the signature using the client's registered public key.
+- After successful proof, the relay wraps a fresh AES-256 key to the client public key using RSA-OAEP/SHA-256 and encrypts the short-lived proxy credential payload using AES-256-GCM with the signed transcript as associated data. Only the matching client private key can unwrap and read that payload.
+- Public keys may be shared. Private keys are never transmitted or persisted. New Identity rotates both RSA key pairs and replaces the Basic proxy credentials.
+- The client private-key reference is dropped after bootstrap. Java provider key objects cannot be guaranteed to be physically zeroized; references are released and temporary byte arrays are wiped on a best-effort basis.
+
+This is an in-process bootstrap protecting the local relay credential handoff. It is not a certificate authority, does not defend against a rooted/compromised Nova process, and does not encrypt all browser traffic. The HTTP Basic token remains Base64-encoded on the loopback hop; HTTPS page traffic retains its normal TLS protection. Tor SOCKS HMAC-SHA256 per-site isolation remains unchanged.
+
+Automated coverage exercises valid proof, public-key-only rejection, expiry, replay, wrong-private-key decryption, ciphertext tampering, relay-key rotation and New Identity credential invalidation. Android CI must validate cryptographic-provider compatibility on the project's minSdk 29 runtime. Physical-device cross-app and leak acceptance remain separate.

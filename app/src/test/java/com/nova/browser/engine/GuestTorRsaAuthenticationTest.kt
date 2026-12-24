@@ -94,6 +94,23 @@ class GuestTorRsaAuthenticationTest {
     }
 
     @Test
+    fun tamperedEncryptedCredentialPayloadFailsAuthentication() {
+        val relay = GuestTorRsaRelayAuthenticator()
+        val client = GuestTorRsaClientSession()
+        try {
+            val publicKey = client.publicKeyEncoded()
+            val challenge = requireNotNull(relay.begin(publicKey))
+            val proof = client.createProof(challenge, relay.publicKeyEncoded())
+            val encrypted = requireNotNull(relay.complete(publicKey, challenge.challengeId, proof.signature))
+            val tampered = encrypted.copy(ciphertext = encrypted.ciphertext.copyOf().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() })
+            assertThrows(GeneralSecurityException::class.java) { client.decryptCredentials(tampered, proof) }
+        } finally {
+            client.close()
+            relay.close()
+        }
+    }
+
+    @Test
     fun relayKeyRotationInvalidatesPendingChallenge() {
         val relay = GuestTorRsaRelayAuthenticator()
         val client = GuestTorRsaClientSession()

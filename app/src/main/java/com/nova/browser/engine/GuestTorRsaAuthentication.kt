@@ -313,7 +313,13 @@ private object GuestTorRsaCrypto {
 
     fun sha256(value: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(value)
     fun randomBytes(size: Int, random: SecureRandom): ByteArray = ByteArray(size).also(random::nextBytes)
-    fun randomHex(size: Int, random: SecureRandom): String =
-        randomBytes(size, random).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    fun randomHex(size: Int, random: SecureRandom): String {
+        val bytes = randomBytes(size, random)
+        return try {
+            bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        } finally {
+            bytes.fill(0)
+        }
+    }
     fun isCredentialToken(value: String): Boolean = TOKEN.matches(value)
 }

@@ -71,3 +71,10 @@ The HTTP proxy supports CONNECT and absolute-form HTTP requests. For ordinary HT
 This removes the unauthenticated SOCKS endpoint from the Guest GeckoView path, but **does not by itself complete release acceptance**. JVM tests exercise missing/wrong credentials, successful credentials, per-session credential uniqueness, HTTP request rewriting, Tor-side site isolation, destination forwarding, saturation and shutdown. CI and an end-to-end test against the exact pinned GeckoView artifact are still required to establish that GeckoView issues the proxy challenge and supplies credentials as expected. Physical-device cross-app attempts remain part of Phase 2 acceptance.
 
 See `docs/TOR_RELAY_AUTHENTICATION_DECISION.md`. Keep PR #215 unmerged until the physical-device gate passes.
+
+
+## RSA/SHA-256 Guest relay bootstrap
+
+Before the loopback HTTP proxy starts listening, GuestTorIsolationRelay performs an in-process RSA challenge-response with GuestTorRsaRelayAuthenticator and a one-use GuestTorRsaClientSession. Both sides use ephemeral RSA-3072 key pairs. The relay signs a nonce/session/client-key-fingerprint transcript with RSA-PSS/SHA-256; the client verifies the relay signature and signs the transcript; the relay verifies the client's proof. Challenges expire after 15 seconds and are consumed on the first completion attempt.
+
+After proof, the relay wraps a fresh AES-256 key to the client public key with RSA-OAEP/SHA-256 and encrypts the temporary proxy credentials with AES-256-GCM using the signed transcript as associated data. The client private key is required to unwrap the AES key and read the credentials. GeckoView still uses its supported Basic proxy-auth prompt with the resulting short-lived credentials; RSA is not a custom GeckoView proxy protocol. New Identity rotates the relay and client RSA key pairs, replaces proxy credentials, and closes old relay streams. Public keys are shareable; private keys are not sent or persisted. This bootstrap protects only the in-process local credential handoff, not all browser traffic or a rooted/compromised Nova process. Physical-device verification remains outstanding.
