@@ -112,6 +112,9 @@ jobs:
           # instrumentation invocation, then run the rest of the suite in a fresh process.
           script: |
             ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nova.browser.engine.GuestTorGeckoProxyAuthInstrumentedTest --stacktrace --info
+            mkdir -p app/build/proxy-auth/report app/build/proxy-auth/results
+            cp -r app/build/reports/androidTests/connected/debug/. app/build/proxy-auth/report/
+            cp -r app/build/outputs/androidTest-results/connected/debug/. app/build/proxy-auth/results/
             ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notClass=com.nova.browser.engine.GuestTorGeckoProxyAuthInstrumentedTest --stacktrace --info
       - name: Upload Android instrumentation test reports
         if: always()
@@ -121,6 +124,7 @@ jobs:
           path: |
             app/build/reports/androidTests/connected/debug
             app/build/outputs/androidTest-results/connected/debug
+            app/build/proxy-auth
           if-no-files-found: warn
       - name: Upload debug APK artifact
         if: always()

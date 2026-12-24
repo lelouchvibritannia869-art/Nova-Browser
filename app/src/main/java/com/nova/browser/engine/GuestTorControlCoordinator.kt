@@ -35,7 +35,10 @@ internal class GuestTorControlCoordinator(
     private val relays = ConcurrentHashMap<String, String>()
     private val current = AtomicReference(GuestTorControlSnapshot())
     private val stateLock = Any()
-    private var stateVersion = 0L
+    // IDs changed by events while a baseline query is in flight.
+    private val touchedCircuits = HashSet<String>()
+    private val touchedStreams = HashSet<String>()
+    private val touchedRelays = HashSet<String>()
 
     val snapshot: GuestTorControlSnapshot get() = current.get()
 
@@ -47,7 +50,7 @@ internal class GuestTorControlCoordinator(
                     synchronized(stateLock) {
                         if (status == "CLOSED" || status == "FAILED") circuits.remove(circID)
                         else circuits[circID] = status
-                        stateVersion += 1L
+                        touchedCircuits.add(circID)
                         publishCountsLocked()
                     }
                 }
@@ -55,7 +58,7 @@ internal class GuestTorControlCoordinator(
                     synchronized(stateLock) {
                         if (status == "CLOSED" || status == "FAILED") streams.remove(streamID)
                         else streams[streamID] = status
-                        stateVersion += 1L
+                        touchedStreams.add(streamID)
                         publishCountsLocked()
                     }
                 }
@@ -63,7 +66,7 @@ internal class GuestTorControlCoordinator(
                     synchronized(stateLock) {
                         if (status == "CLOSED" || status == "FAILED") relays.remove(orName)
                         else relays[orName] = status
-                        stateVersion += 1L
+                        touchedRelays.add(orName)
                         publishCountsLocked()
                     }
                 }
@@ -113,9 +116,14 @@ internal class GuestTorControlCoordinator(
         }
     }
 
+    @Synchronized
     private fun refreshNow() {
         if (closed.get()) return
-        val versionAtQueryStart = synchronized(stateLock) { stateVersion }
+        synchronized(stateLock) {
+            touchedCircuits.clear()
+            touchedStreams.clear()
+            touchedRelays.clear()
+        }
         val bootstrap = runCatching { connection.getInfo("status/bootstrap-phase") }.getOrNull().orEmpty()
         val established = runCatching { connection.getInfo("status/circuit-established") }.getOrNull() == "1"
         val circuitStatus = runCatching { connection.getInfo("circuit-status") }.getOrNull().orEmpty()
@@ -124,11 +132,9 @@ internal class GuestTorControlCoordinator(
         val summary = bootstrap.substringAfter("SUMMARY=", bootstrap.ifBlank { "Tor control connected" })
             .substringBefore('\n').take(120)
         synchronized(stateLock) {
-            if (stateVersion == versionAtQueryStart) {
-                replaceStates(circuits, circuitStatus)
-                replaceStates(streams, streamStatus)
-                replaceStates(relays, relayStatus)
-            }
+            replaceStates(circuits, circuitStatus, touchedCircuits)
+            replaceStates(streams, streamStatus, touchedStreams)
+            replaceStates(relays, relayStatus, touchedRelays)
             current.set(
                 GuestTorControlSnapshot(
                     bootstrapSummary = summary,
@@ -142,11 +148,12 @@ internal class GuestTorControlCoordinator(
         }
     }
 
-    private fun replaceStates(target: ConcurrentHashMap<String, String>, raw: String) {
-        target.clear()
+    private fun replaceStates(target: ConcurrentHashMap<String, String>, raw: String, newer: Set<String>) {
+        // Entries changed by newer events win over the queried baseline.
+        target.keys.retainAll(newer)
         raw.lineSequence().map(String::trim).filter(String::isNotEmpty).forEach { line ->
             val parts = line.split(' ', limit = 3)
-            if (parts.size >= 2) {
+            if (parts.size >= 2 && parts[0] !in newer) {
                 val status = parts[1].substringBefore(' ')
                 if (status == "CLOSED" || status == "FAILED") target.remove(parts[0])
                 else target[parts[0]] = status
@@ -168,7 +175,8 @@ internal class GuestTorControlCoordinator(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        commands.shutdownNow()
+        // shutdown(), not shutdownNow(): queued requests still run and report failure.
+        commands.shutdown()
         // TorService owns the connection. Restore its required event subscription
         // and detach only Nova's handler; never close or shut down Tor itself here.
         runCatching { connection.setEvents(listOf("STATUS_CLIENT")) }

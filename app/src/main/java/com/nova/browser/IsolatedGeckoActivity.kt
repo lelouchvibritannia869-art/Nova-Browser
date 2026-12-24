@@ -177,8 +177,12 @@ class IsolatedGeckoActivity : ComponentActivity() {
             .setTitle("Guest Tor status")
             .setMessage(message)
             .setPositiveButton("New Circuit") { _, _ ->
-                val accepted = torController?.requestNewCircuit { result ->
+                val controllerForRequest = torController
+                val relayForRequest = guestTorRelay
+                val accepted = controllerForRequest?.requestNewCircuit { result ->
                     runOnUiThread {
+                        val retired = closing || isFinishing || isDestroyed
+                        if (retired || guestTorRelay !== relayForRequest) return@runOnUiThread
                         val message = if (result.isSuccess) "Requested fresh Tor circuits. Tor may rate-limit this request."
                             else "Tor rejected the new-circuit request."
                         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
@@ -192,6 +196,8 @@ class IsolatedGeckoActivity : ComponentActivity() {
                     onApplied = { check(relayForRequest?.rotateIdentity() == true) { "Guest Tor relay is not active." } },
                     onComplete = { result ->
                         runOnUiThread {
+                            val retired = closing || isFinishing || isDestroyed
+                            if (retired || guestTorRelay !== relayForRequest) return@runOnUiThread
                             val message = if (result.isSuccess) {
                                 "New identity applied locally; old site streams were closed. Tor circuit changes may be delayed or rate-limited."
                             } else {

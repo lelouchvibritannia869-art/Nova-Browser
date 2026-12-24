@@ -1,6 +1,6 @@
 # Guest Tor relay client authentication decision
 
-Status: **Phase 1 implementation committed; end-to-end validation pending**.
+Status: **Phase 1 implementation committed; proxy-auth test passes in CI; real Tor browsing and device checks pending**.
 
 ## Chosen architecture
 
@@ -34,7 +34,7 @@ Mozilla's GeckoView API has a dedicated `AuthOptions.Flags.PROXY` flag (present 
 
 ## GeckoView integration test added
 
-`app/src/androidTest/java/com/nova/browser/engine/GuestTorGeckoProxyAuthInstrumentedTest.kt` starts the pinned GeckoView runtime with the HTTP proxy config, sends a real 407 Basic challenge from a loopback fake proxy, requires `AuthOptions.Flags.PROXY`, and verifies that Gecko retries with the exact session credential token. This test is committed but has not yet been observed passing in CI.
+`app/src/androidTest/java/com/nova/browser/engine/GuestTorGeckoProxyAuthInstrumentedTest.kt` starts the pinned GeckoView runtime with the HTTP proxy config, sends a real 407 Basic challenge from a loopback fake proxy, requires `AuthOptions.Flags.PROXY`, and verifies that Gecko retries with the exact session credential token. This test passed in Android CI on commit 121df58.
 
 ## Remaining Phase 1 verification
 

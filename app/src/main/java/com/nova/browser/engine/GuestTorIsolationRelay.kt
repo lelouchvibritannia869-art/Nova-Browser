@@ -162,7 +162,6 @@ internal class GuestTorIsolationRelay(
             }
             activeSite = normalized
             generation += 1L
-            tunnelWorkers.queue.clear()
             sockets.toList()
         }
         staleSockets.forEach(::closeTracked)
@@ -175,7 +174,6 @@ internal class GuestTorIsolationRelay(
             if (!running) return false
             identityNonce = randomToken()
             generation += 1L
-            tunnelWorkers.queue.clear()
             sockets.toList()
         }
         staleSockets.forEach(::closeTracked)
@@ -191,7 +189,6 @@ internal class GuestTorIsolationRelay(
             }
             activeSite = null
             generation += 1L
-            tunnelWorkers.queue.clear()
             sockets.toList()
         }
         staleSockets.forEach(::closeTracked)
@@ -222,7 +219,9 @@ internal class GuestTorIsolationRelay(
                 continue
             }
             try {
-                handshakeWorkers.execute { handleClient(client, context) }
+                // The header deadline starts at accept, so queued idle clients expire quickly.
+                val headerDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HEADER_DEADLINE_MS)
+                handshakeWorkers.execute { handleClient(client, context, headerDeadline) }
             } catch (_: RejectedExecutionException) {
                 closeTracked(client)
             }
@@ -230,17 +229,21 @@ internal class GuestTorIsolationRelay(
     }
 
     @Suppress("ReturnCount", "TooGenericExceptionCaught")
-    private fun handleClient(client: Socket, context: SiteContext) {
+    private fun handleClient(client: Socket, context: SiteContext, headerDeadline: Long) {
         var upstream: Socket? = null
         var handedOff = false
         var tunnelSlotReserved = false
         val slotReleased = AtomicBoolean(false)
         val releaseSlot = { if (slotReleased.compareAndSet(false, true)) tunnelSlots.release() }
         try {
-            client.soTimeout = HANDSHAKE_TIMEOUT_MS
             val clientInput = client.getInputStream()
             val clientOutput = client.getOutputStream()
-            val request = readHttpRequest(clientInput) ?: return
+            val request = readHttpRequest(clientInput) {
+                val left = TimeUnit.NANOSECONDS.toMillis(headerDeadline - System.nanoTime())
+                check(left > 0) { "HTTP proxy header deadline exceeded." }
+                client.soTimeout = left.toInt()
+            } ?: return
+            client.soTimeout = HANDSHAKE_TIMEOUT_MS
             if (!hasValidProxyAuthorization(request.headers)) {
                 writeProxyAuthRequired(clientOutput)
                 return
@@ -284,11 +287,12 @@ internal class GuestTorIsolationRelay(
         }
     }
 
-    private fun readHttpRequest(input: java.io.InputStream): HttpRequest? {
+    private fun readHttpRequest(input: java.io.InputStream, beforeRead: () -> Unit): HttpRequest? {
         val bytes = ByteArrayOutputStream()
         var state = 0
         var complete = false
         while (bytes.size() < MAX_HTTP_HEADER_BYTES) {
+            beforeRead()
             val next = input.read()
             if (next < 0) {
                 if (bytes.size() == 0) return null
@@ -686,6 +690,7 @@ internal class GuestTorIsolationRelay(
         const val MAX_TUNNEL_WORKER_THREADS = 48
         const val MAX_QUEUED_TUNNEL_PUMPS = 128
         const val HANDSHAKE_TIMEOUT_MS = 10_000
+        const val HEADER_DEADLINE_MS = 3_000L
         const val UPSTREAM_CONNECT_TIMEOUT_MS = 5_000
         const val COPY_BUFFER_BYTES = 16 * 1024
         val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
