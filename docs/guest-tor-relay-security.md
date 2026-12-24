@@ -15,7 +15,7 @@ The relay opens a separate loopback connection to the Tor service's SOCKS5 endpo
 - Plain HTTP is converted from absolute-form to origin-form, its Host authority is rebuilt from the parsed destination, and proxy/hop-by-hop headers (including Connection-nominated headers) are stripped. Plain HTTP connections close after one request so proxy credentials or a second request cannot be forwarded to an origin.
 - WebSocket upgrade is retained only for the recognized `Connection: Upgrade` plus `Upgrade: websocket` case; its data stream is not constrained by the initial request's zero-length body framing.
 - CONNECT requests cannot carry HTTP message-body framing. Destination hostnames are canonicalized without local DNS lookup before being sent to Tor.
-- Site changes, identity rotation, relay shutdown, or failed readiness checks invalidate the generation and close tracked sockets. Errors do not log credentials, headers, or destinations.
+- Site changes, identity rotation and relay shutdown invalidate the generation and close tracked sockets. A failed readiness check rejects new work and closes a tunnel whose pump observes it, but does not itself advance the generation; Tor-loss cleanup is handled separately. Errors do not log credentials, headers, or destinations.
 
 ## Security assumptions and non-claims
 
