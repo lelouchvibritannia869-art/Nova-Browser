@@ -45,3 +45,7 @@ Mozilla's GeckoView API has a dedicated `AuthOptions.Flags.PROXY` flag (present 
 ## Phase 2 release gate
 
 Physical-device tests must confirm an unrelated Android app cannot authenticate to the loopback relay, and that shutdown/recovery invalidates stale sessions. Complete independent security reviews and the remaining DNS/IPv6/WebRTC/UDP/QUIC/background-traffic/onion-service acceptance. Keep PR #215 unmerged until these gates pass.
+
+## Merge decision (2026-12-24)
+
+The repository owner chose to merge PR #215 before physical-device testing. This overrides the merge gate above and in `TOR_SECURITY_ARCHITECTURE.md`. It is not release approval: real Tor browsing, leak behavior and cross-app access remain unverified on a device.

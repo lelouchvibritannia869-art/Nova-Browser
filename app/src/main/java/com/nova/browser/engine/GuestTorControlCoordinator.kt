@@ -3,8 +3,12 @@ package com.nova.browser.engine
 import net.freehaven.tor.control.EventHandler
 import net.freehaven.tor.control.TorControlConnection
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -42,7 +46,28 @@ internal class GuestTorControlCoordinator(
 
     val snapshot: GuestTorControlSnapshot get() = current.get()
 
-    fun start(): Boolean {
+    /**
+     * jtorctl waits for replies without a timeout, so initialization runs on its own
+     * thread and is interrupted if Tor does not answer in time.
+     */
+    fun start(timeoutMs: Long = START_TIMEOUT_MS): Boolean {
+        val task = FutureTask { startBlocking() }
+        Thread(task, "Nova-Guest-Tor-Control-Start").apply { isDaemon = true }.start()
+        return try {
+            task.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            task.cancel(true)
+            false
+        } catch (_: ExecutionException) {
+            false
+        } catch (_: InterruptedException) {
+            task.cancel(true)
+            Thread.currentThread().interrupt()
+            false
+        }
+    }
+
+    private fun startBlocking(): Boolean {
         if (closed.get() || !started.compareAndSet(false, true)) return false
         return try {
             connection.setEventHandler(object : EventHandler {
@@ -175,18 +200,23 @@ internal class GuestTorControlCoordinator(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        // shutdown(), not shutdownNow(): queued requests still run and report failure.
-        commands.shutdown()
+        // Interrupt a command stuck waiting for Tor, then fail the queued ones here.
+        commands.shutdownNow().forEach { it.run() }
         // TorService owns the connection. Restore its required event subscription
         // and detach only Nova's handler; never close or shut down Tor itself here.
-        runCatching { connection.setEvents(listOf("STATUS_CLIENT")) }
         runCatching { connection.setEventHandler(null) }
+        // close() runs on the main thread and setEvents can block forever.
+        Thread(
+            { runCatching { connection.setEvents(listOf("STATUS_CLIENT")) } },
+            "Nova-Guest-Tor-Control-Restore",
+        ).apply { isDaemon = true }.start()
         circuits.clear()
         streams.clear()
         relays.clear()
     }
 
     internal companion object {
+        private const val START_TIMEOUT_MS = 10_000L
         private val ACTIVE_STREAM_STATES = setOf("NEW", "NEWRESOLVE", "SENTCONNECT", "SENTRESOLVE", "SUCCEEDED", "DETACHED")
     }
 }
