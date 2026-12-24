@@ -622,6 +622,32 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
+    fun cancellingPendingNavigationClosesItsInFlightDestinationTunnel() {
+        FakeTorSocksServer(holdOpen = true).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("https://first.example.com"))
+                val pending = relay.beginSiteNavigation("https://second.example.net")
+                assertTrue(pending.allowed)
+                val tunnel = openConnect(relay, "second.example.net:443")
+                try {
+                    awaitRecords(tor, 1)
+                    assertTrue(relay.cancelSiteNavigation(pending.token))
+                    tunnel.soTimeout = 2_000
+                    val closedByRelay = try {
+                        tunnel.getInputStream().read() == -1
+                    } catch (_: java.net.SocketException) {
+                        true
+                    }
+                    assertTrue("Cancelled navigation tunnel must be closed", closedByRelay)
+                } finally {
+                    tunnel.close()
+                }
+            }
+        }
+    }
+
+    @Test
     fun staleNavigationCancellationCannotUndoANewerRedirect() {
         FakeTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
