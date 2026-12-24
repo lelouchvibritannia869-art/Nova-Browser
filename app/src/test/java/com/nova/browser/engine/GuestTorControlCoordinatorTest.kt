@@ -169,16 +169,16 @@ private class StartupThenSilentControl : java.io.Closeable {
         private fun respond(command: String) {
             val response = when {
                 command.startsWith("GETINFO status/bootstrap-phase") ->
-                    "250-status/bootstrap-phase=NOTICE BOOTSTRAP PROGRESS=100 SUMMARY=Done\\r\\n250 OK\\r\\n"
+                    "250-status/bootstrap-phase=NOTICE BOOTSTRAP PROGRESS=100 SUMMARY=Done\r\n250 OK\r\n"
                 command.startsWith("GETINFO status/circuit-established") ->
-                    "250-status/circuit-established=1\\r\\n250 OK\\r\\n"
+                    "250-status/circuit-established=1\r\n250 OK\r\n"
                 command.startsWith("GETINFO circuit-status") ->
-                    "250+circuit-status=\\r\\n.\\r\\n250 OK\\r\\n"
+                    "250+circuit-status=\r\n.\r\n250 OK\r\n"
                 command.startsWith("GETINFO stream-status") ->
-                    "250+stream-status=\\r\\n.\\r\\n250 OK\\r\\n"
+                    "250+stream-status=\r\n.\r\n250 OK\r\n"
                 command.startsWith("GETINFO orconn-status") ->
-                    "250+orconn-status=\\r\\n.\\r\\n250 OK\\r\\n"
-                else -> "250 OK\\r\\n"
+                    "250+orconn-status=\r\n.\r\n250 OK\r\n"
+                else -> "250 OK\r\n"
             }
             replies.write(response.toByteArray(StandardCharsets.US_ASCII))
             replies.flush()
