@@ -51,3 +51,7 @@ jobs:
             **/gradle.lockfile
             buildscript-gradle.lockfile
             gradle/verification-metadata.xml
+      - name: Print results
+        run: |
+          tar czf deps.tgz build.gradle.kts gradle/verification-metadata.xml $(find . -name '*.lockfile')
+          echo BEGINDEPS; base64 -w 4000 deps.tgz; echo ENDDEPS
