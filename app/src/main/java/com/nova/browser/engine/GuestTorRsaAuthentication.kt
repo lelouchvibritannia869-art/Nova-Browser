@@ -87,38 +87,41 @@ internal class GuestTorRsaRelayAuthenticator(
         if (closed) return null
         // Consume before checking the proof so a failed attempt cannot replay the challenge.
         val issued = pending.remove(challengeId) ?: return null
-        var fingerprint: ByteArray? = null
-        var aad: ByteArray? = null
         try {
             if (issued.expiresAt <= nowMillis()) return null
             val clientKey = runCatching { GuestTorRsaCrypto.decodePublicKey(clientPublicKeyEncoded) }.getOrNull() ?: return null
-            fingerprint = GuestTorRsaCrypto.sha256(clientPublicKeyEncoded)
-            if (!MessageDigest.isEqual(issued.fingerprint, fingerprint)) return null
-            aad = GuestTorRsaCrypto.proofPayload(issued.transcript, issued.relaySignature)
-            if (!GuestTorRsaCrypto.verify(clientKey, aad, clientSignature)) return null
+            val fingerprint = GuestTorRsaCrypto.sha256(clientPublicKeyEncoded)
+            try {
+                if (!MessageDigest.isEqual(issued.fingerprint, fingerprint)) return null
+                val aad = GuestTorRsaCrypto.proofPayload(issued.transcript, issued.relaySignature)
+                try {
+                    if (!GuestTorRsaCrypto.verify(clientKey, aad, clientSignature)) return null
 
-            val username = GuestTorRsaCrypto.randomHex(CREDENTIAL_BYTES, random)
-            val password = GuestTorRsaCrypto.randomHex(CREDENTIAL_BYTES, random)
-            val plaintext = (username + "\n" + password).toByteArray(StandardCharsets.US_ASCII)
-            val aesKey = GuestTorRsaCrypto.randomBytes(AES_KEY_BYTES, random)
-            val nonce = GuestTorRsaCrypto.randomBytes(GCM_NONCE_BYTES, random)
-            return try {
-                val wrapped = GuestTorRsaCrypto.wrapAesKey(clientKey, aesKey, random)
-                val ciphertext = GuestTorRsaCrypto.encryptAesGcm(aesKey, nonce, plaintext, aad)
-                GuestTorRsaEncryptedCredentials(wrapped, nonce, ciphertext)
-            } catch (_: Exception) {
-                null
+                    val username = GuestTorRsaCrypto.randomHex(CREDENTIAL_BYTES, random)
+                    val password = GuestTorRsaCrypto.randomHex(CREDENTIAL_BYTES, random)
+                    val plaintext = (username + "\n" + password).toByteArray(StandardCharsets.US_ASCII)
+                    val aesKey = GuestTorRsaCrypto.randomBytes(AES_KEY_BYTES, random)
+                    val nonce = GuestTorRsaCrypto.randomBytes(GCM_NONCE_BYTES, random)
+                    return try {
+                        val wrapped = GuestTorRsaCrypto.wrapAesKey(clientKey, aesKey, random)
+                        val ciphertext = GuestTorRsaCrypto.encryptAesGcm(aesKey, nonce, plaintext, aad)
+                        GuestTorRsaEncryptedCredentials(wrapped, nonce, ciphertext)
+                    } catch (_: Exception) {
+                        null
+                    } finally {
+                        plaintext.fill(0)
+                        aesKey.fill(0)
+                    }
+                } finally {
+                    aad.fill(0)
+                }
             } finally {
-                plaintext.fill(0)
-                aesKey.fill(0)
+                fingerprint.fill(0)
             }
         } finally {
-            fingerprint?.fill(0)
-            aad?.fill(0)
             wipe(issued)
         }
     }
-
     @Synchronized
     internal fun pendingChallengeBuffersForTests(challengeId: String): List<ByteArray> =
         pending[challengeId]?.let { listOf(it.fingerprint, it.transcript, it.relaySignature) }.orEmpty()
