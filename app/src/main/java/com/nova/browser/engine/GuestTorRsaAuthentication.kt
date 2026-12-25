@@ -69,7 +69,7 @@ internal class GuestTorRsaRelayAuthenticator(
     fun begin(clientPublicKeyEncoded: ByteArray): GuestTorRsaChallenge? {
         if (closed) return null
         runCatching { GuestTorRsaCrypto.decodePublicKey(clientPublicKeyEncoded) }.getOrNull() ?: return null
-        pending.entries.removeAll { it.value.expiresAt <= nowMillis() }
+        purgeExpiredChallenges(nowMillis())
         if (pending.size >= MAX_PENDING) return null
         val relayPair = keyPair ?: return null
         val id = GuestTorRsaCrypto.randomHex(CHALLENGE_ID_BYTES, random)
@@ -87,29 +87,60 @@ internal class GuestTorRsaRelayAuthenticator(
         if (closed) return null
         // Consume before checking the proof so a failed attempt cannot replay the challenge.
         val issued = pending.remove(challengeId) ?: return null
-        if (issued.expiresAt <= nowMillis()) return null
-        val clientKey = runCatching { GuestTorRsaCrypto.decodePublicKey(clientPublicKeyEncoded) }.getOrNull() ?: return null
-        val fingerprint = GuestTorRsaCrypto.sha256(clientPublicKeyEncoded)
-        if (!MessageDigest.isEqual(issued.fingerprint, fingerprint)) return null
-        val aad = GuestTorRsaCrypto.proofPayload(issued.transcript, issued.relaySignature)
-        if (!GuestTorRsaCrypto.verify(clientKey, aad, clientSignature)) return null
+        try {
+            if (issued.expiresAt <= nowMillis()) return null
+            val clientKey = runCatching { GuestTorRsaCrypto.decodePublicKey(clientPublicKeyEncoded) }.getOrNull() ?: return null
+            val fingerprint = GuestTorRsaCrypto.sha256(clientPublicKeyEncoded)
+            try {
+                if (!MessageDigest.isEqual(issued.fingerprint, fingerprint)) return null
+                val aad = GuestTorRsaCrypto.proofPayload(issued.transcript, issued.relaySignature)
+                try {
+                    if (!GuestTorRsaCrypto.verify(clientKey, aad, clientSignature)) return null
 
-        val username = GuestTorRsaCrypto.randomHex(CREDENTIAL_BYTES, random)
-        val password = GuestTorRsaCrypto.randomHex(CREDENTIAL_BYTES, random)
-        val plaintext = (username + "\n" + password).toByteArray(StandardCharsets.US_ASCII)
-        val aesKey = GuestTorRsaCrypto.randomBytes(AES_KEY_BYTES, random)
-        val nonce = GuestTorRsaCrypto.randomBytes(GCM_NONCE_BYTES, random)
-        return try {
-            val wrapped = GuestTorRsaCrypto.wrapAesKey(clientKey, aesKey, random)
-            val ciphertext = GuestTorRsaCrypto.encryptAesGcm(aesKey, nonce, plaintext, aad)
-            GuestTorRsaEncryptedCredentials(wrapped, nonce, ciphertext)
-        } catch (_: Exception) {
-            null
+                    val username = GuestTorRsaCrypto.randomHex(CREDENTIAL_BYTES, random)
+                    val password = GuestTorRsaCrypto.randomHex(CREDENTIAL_BYTES, random)
+                    val plaintext = (username + "\n" + password).toByteArray(StandardCharsets.US_ASCII)
+                    val aesKey = GuestTorRsaCrypto.randomBytes(AES_KEY_BYTES, random)
+                    val nonce = GuestTorRsaCrypto.randomBytes(GCM_NONCE_BYTES, random)
+                    return try {
+                        val wrapped = GuestTorRsaCrypto.wrapAesKey(clientKey, aesKey, random)
+                        val ciphertext = GuestTorRsaCrypto.encryptAesGcm(aesKey, nonce, plaintext, aad)
+                        GuestTorRsaEncryptedCredentials(wrapped, nonce, ciphertext)
+                    } catch (_: Exception) {
+                        null
+                    } finally {
+                        plaintext.fill(0)
+                        aesKey.fill(0)
+                    }
+                } finally {
+                    aad.fill(0)
+                }
+            } finally {
+                fingerprint.fill(0)
+            }
         } finally {
-            plaintext.fill(0)
-            aesKey.fill(0)
-            fingerprint.fill(0)
+            wipe(issued)
         }
+    }
+    @Synchronized
+    internal fun pendingChallengeBuffersForTests(challengeId: String): List<ByteArray> =
+        pending[challengeId]?.let { listOf(it.fingerprint, it.transcript, it.relaySignature) }.orEmpty()
+
+    private fun purgeExpiredChallenges(now: Long) {
+        val iterator = pending.entries.iterator()
+        while (iterator.hasNext()) {
+            val challenge = iterator.next().value
+            if (challenge.expiresAt <= now) {
+                wipe(challenge)
+                iterator.remove()
+            }
+        }
+    }
+
+    private fun wipe(challenge: Pending) {
+        challenge.fingerprint.fill(0)
+        challenge.transcript.fill(0)
+        challenge.relaySignature.fill(0)
     }
 
     @Synchronized
@@ -130,11 +161,7 @@ internal class GuestTorRsaRelayAuthenticator(
     }
 
     private fun clearPending() {
-        pending.values.forEach {
-            it.fingerprint.fill(0)
-            it.transcript.fill(0)
-            it.relaySignature.fill(0)
-        }
+        pending.values.forEach(::wipe)
         pending.clear()
     }
 

@@ -53,6 +53,94 @@ class GuestTorControlCoordinatorTest {
         }
     }
 
+    @Test(timeout = 5_000)
+    fun successfulNewCircuitReportsTorControlSuccess() {
+        val control = StartupThenSilentControl()
+        val coordinator = GuestTorControlCoordinator(TorControlConnection(control.input, control.output))
+        try {
+            assertTrue(coordinator.start(timeoutMs = 1_500))
+            val completed = CountDownLatch(1)
+            val result = AtomicReference<Result<Unit>?>()
+            assertTrue(coordinator.requestNewCircuit {
+                result.set(it)
+                completed.countDown()
+            })
+            assertTrue("New Circuit did not complete", completed.await(1, TimeUnit.SECONDS))
+            assertTrue("New Circuit should report the Tor control success reply", result.get()?.isSuccess == true)
+        } finally {
+            coordinator.close()
+            control.close()
+        }
+    }
+
+    @Test(timeout = 5_000)
+    fun successfulNewIdentityReportsTorControlSuccessAndAppliesRotation() {
+        val control = StartupThenSilentControl()
+        val coordinator = GuestTorControlCoordinator(TorControlConnection(control.input, control.output))
+        try {
+            assertTrue(coordinator.start(timeoutMs = 1_500))
+            val applied = java.util.concurrent.atomic.AtomicBoolean(false)
+            val completed = CountDownLatch(1)
+            val result = AtomicReference<Result<Unit>?>()
+            assertTrue(coordinator.requestNewIdentity(
+                onApplied = { applied.set(true) },
+                onComplete = {
+                    result.set(it)
+                    completed.countDown()
+                },
+            ))
+            assertTrue("New Identity did not complete", completed.await(1, TimeUnit.SECONDS))
+            assertTrue("New Identity should report the Tor control success reply", result.get()?.isSuccess == true)
+            assertTrue("Identity rotation must run only after NEWNYM succeeds", applied.get())
+        } finally {
+            coordinator.close()
+            control.close()
+        }
+    }
+
+    @Test(timeout = 5_000)
+    fun closeCompletesQueuedCommandsWithoutExecutingTorActionsOnTheClosingThread() {
+        val control = StartupThenSilentControl()
+        val coordinator = GuestTorControlCoordinator(
+            TorControlConnection(control.input, control.output),
+            commandTimeoutMs = 5_000,
+        )
+        try {
+            assertTrue(coordinator.start(timeoutMs = 1_500))
+            control.becomeSilent()
+
+            val firstCompleted = CountDownLatch(1)
+            val firstResult = AtomicReference<Result<Unit>?>()
+            assertTrue(coordinator.requestNewCircuit {
+                firstResult.set(it)
+                firstCompleted.countDown()
+            })
+            assertTrue("First NEWNYM command never reached the fake control connection", control.newnymSeen.await(1, TimeUnit.SECONDS))
+
+            val applied = java.util.concurrent.atomic.AtomicBoolean(false)
+            val queuedCompleted = CountDownLatch(1)
+            val queuedResult = AtomicReference<Result<Unit>?>()
+            assertTrue(coordinator.requestNewIdentity(
+                onApplied = { applied.set(true) },
+                onComplete = {
+                    queuedResult.set(it)
+                    queuedCompleted.countDown()
+                },
+            ))
+
+            coordinator.close()
+
+            assertTrue("Running command did not receive a terminal result", firstCompleted.await(1, TimeUnit.SECONDS))
+            assertTrue(firstResult.get()?.isFailure == true)
+            assertTrue("Queued command callback was lost during shutdown", queuedCompleted.await(1, TimeUnit.SECONDS))
+            assertTrue(queuedResult.get()?.isFailure == true)
+            assertFalse("Queued Tor action must not run after coordinator close", applied.get())
+        } finally {
+            coordinator.close()
+            control.close()
+        }
+    }
+
     @Test fun torControlSnapshotsArePrivacyMinimalAndDoNotExposeTargets() {
         val snapshot = GuestTorControlSnapshot(
             bootstrapSummary = "Done", circuitCount = 3, builtCircuits = 2,
@@ -149,6 +237,8 @@ private class StartupThenSilentControl : java.io.Closeable {
     @Volatile
     private var silent = false
 
+    val newnymSeen = CountDownLatch(1)
+
     val output = object : OutputStream() {
         private val command = ByteArrayOutputStream()
 
@@ -156,6 +246,7 @@ private class StartupThenSilentControl : java.io.Closeable {
             if (value == '\n'.code) {
                 val line = String(command.toByteArray(), StandardCharsets.US_ASCII).trim()
                 command.reset()
+                if (line.startsWith("SIGNAL NEWNYM")) newnymSeen.countDown()
                 if (!silent) respond(line)
             } else {
                 command.write(value)
