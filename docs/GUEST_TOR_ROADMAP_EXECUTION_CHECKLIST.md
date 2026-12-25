@@ -109,3 +109,75 @@ SonarQube analysis is skipped until `SONAR_TOKEN`, `SONAR_PROJECT_KEY`, and `SON
 - Never describe Nova as Tor Browser equivalent or system-wide protected.
 - Do not merge PR #215 or PR #224 until their required checks and reviews pass.
 - Update this ledger with commit SHA, exact test command/run, result, review finding disposition and remaining blockers after each material batch.
+
+
+## 6. Traceability to every checkbox in the source roadmap
+
+The source roadmap contains **35 implementation/merge checkboxes** (Stage 1: 9; Stage 2: 8; Stage 3: 8; Stage 4: 10). The 20 ordered work packages above group those 35 acceptance items without dropping any. The original prior-chat 20 prompt bodies could not be recovered; this checklist does not claim its reconstructed work-package wording is verbatim. Execution order remains the roadmap's Stage 1 → Stage 2 → Stage 3 → Stage 4 sequence.
+
+### Stage 1 — Basic (9 source-roadmap items)
+
+1. [~] Re-read every open CodeRabbit finding against latest source; fix only valid findings. 22 inline threads were retrieved. 20 are resolved; two are open but outdated. Their current-source dispositions are documented in the audit report. Manual CodeRabbit reviews were requested on the latest PR heads; the app check is still skipped.
+2. [~] Loopback-only ephemeral listener. Source binds to 127.0.0.1 and port 0; a new regression test asserts the bound address and assigned port. Awaiting the latest Android CI result.
+3. [~] Mandatory authentication. Missing/wrong credentials are rejected before upstream Tor; tests exist. Awaiting final full-suite pass.
+4. [~] CONNECT/HTTP parsing, duplicate framing, Host validation, IPv4/IPv6/IDN. Existing tests cover Host, CONNECT, folded headers and framing. New tests cover control characters, oversized headers and IDN A-label forwarding. A complete matrix is still open.
+5. [~] Exact Content-Length forwarding including zero-length/trailing bytes. Source and focused regression tests exist; final full-suite pass pending.
+6. [~] Consistent WebSocket upgrade admission and rewriting. Shared predicate and focused tests exist; final full-suite pass pending.
+7. [~] Safe hop-by-hop/Connection-nominated header stripping and WebSocket semantics. Source and tests exist; explicit credential/header audit remains part of Stage 3.
+8. [~] SOCKS5 RFC 1929 auth and remote DNS; no local DNS/direct fallback. Source and fake-SOCKS tests exist; device-level DNS proof remains out of scope.
+9. [~] Bounded workers, queue, handshake/header timeouts, tunnel policy and buffers. Source/tests exist. A real concurrent teardown race was found and fixed; latest full suite pending.
+
+### Stage 2 — Standard (8 source-roadmap items)
+
+1. [x] Startup cancellation is terminal and no additional status queries are issued after cancellation; fake-stream regression test exists.
+2. [~] Silent Tor control cannot hold UI teardown; cancellation and cleanup are off the Activity thread and fake-stream tests exist. Pinned-library behavior under a truly silent live service remains unverified.
+3. [x] Baseline event IDs are scoped to active reconciliation and cleared afterward; regression tests exist.
+4. [x] Tor loss invalidates relay work, rejects new requests and closes existing tunnels; source and regression tests exist.
+5. [x] Readiness-check versus existing-pump cleanup is distinguished in security documentation.
+6. [~] Navigation commit/cancel/failure/download handling exists. The contract is destination-site eTLD+1 isolation, not top-level first-party partitioning; GeckoView does not supply the needed per-request top-level-origin token.
+7. [~] Activity/process destruction, service disconnect, network change, stop/restart and recovery have source/state-machine coverage. Physical-device lifecycle and packet observation remain open.
+8. [~] Concurrent startup/stop/reconnect/retry uses binding generations and state-machine tests. Final full-suite and device acceptance remain open.
+
+### Stage 3 — Advanced (8 source-roadmap items)
+
+1. [~] Adversarial parser matrix: control characters, obs-fold, duplicate Host, ambiguous framing, oversized headers, malformed CONNECT, invalid encoding and all IP/IDN forms. Many cases are covered; the explicit matrix is not yet complete.
+2. [~] Tunnel partial reads/writes, EOF, reset, half-close, timeout, excess bytes and worker/permit cleanup. Existing tests cover a subset; a full branch-by-branch matrix remains.
+3. [~] Proxy credentials are stripped from forwarded requests; RSA challenge buffers are now zeroed on consumed/expired paths. Explicit proof across every error/log/diagnostic path remains.
+4. [~] Destination policy covers loopback/private/link-local/unspecified/multicast/mapped IPv4 and hostname forwarding in source/tests. Complete malformed-destination matrix remains.
+5. [x] Cross-mode tests assert Guest-only Tor route and no Normal/Private inheritance.
+6. [~] Redirect/retry and Guest AI/download clients have same-SOCKS/fail-closed source checks; exhaustive live-device coverage remains.
+7. [~] Privacy-sensitive logging avoids secrets/credentials and destination details in relay/control paths; a full diagnostics inventory remains.
+8. [~] Security docs distinguish source-level from device-level claims. Some older progress text is stale and needs a correction append after the current code/test batch stabilizes.
+
+### Stage 4 — Production-grade (10 source-roadmap items)
+
+1. [x] Branch synchronization verified against current main: compare returned 76 commits ahead, 0 behind for PR #215; PR #224 returned 2 ahead, 0 behind. Recheck if main moves.
+2. [ ] Full Android unit + Guest Tor regression suite on final implementation head. Latest head is `c49c82d77fa9569edca6864f92d02e542e961cd6`; Android CI run `51730850849` is in progress.
+3. [ ] Debug/release builds and APK budget on final implementation head; pending same run.
+4. [ ] Required Actions contexts on final head. On `c49c82d`: Shared Core `51730850837`, Desktop/iOS `51730850809`, Release Readiness `51730850856` are green; Android `51730850849` and CodeQL `51730850871` are running.
+5. [~] PR Agent is running on final head (`51730850970`). Qodo is not available in connected tools. CodeRabbit manual review was requested in comment [#8056917507](https://github.com/lelouchvibritannia869-art/Nova-Browser/pull/215#issuecomment-8056917507); app check remains skipped pending bot response.
+6. [~] Greptile was attempted but no eligible linked account was available. Do not claim a Greptile review.
+7. [~] SonarQube is skipped because `SONAR_TOKEN`, `SONAR_PROJECT_KEY`, and `SONAR_ORGANIZATION` are missing. Semgrep is connected to an organization without an eligible plan/trial for repository scans.
+8. [~] This checklist is added to PR #224; the existing mission-progress document contains historical/stale statements and needs a reconciliation append after the current implementation batch passes.
+9. [ ] Merge PRs only after required checks/reviews pass. Neither #215 nor #224 is merged.
+10. [ ] Verify merge commit and resulting main after approved merges.
+
+## 7. Current commit ledger
+
+| Branch / PR | Commit | Change |
+|---|---|---|
+| PR #215 | `d3660ee4c3e864a8782742647e2cdcc2fe62d92c` | Stage 1 Step 1 review audit record |
+| PR #215 | `f7befccfa6baa4257ef4cac15ac40b8e8c74fcf0` | Safe concurrent socket-set snapshots; teardown regression test |
+| PR #215 | `b9df0f8ee4ec7de2f2ad0e10340411e32f743b70` | Loopback/parser/IDN regression coverage |
+| PR #215 | `7e8d866ce0947338969f9d005c38fe580f2af64d` | RSA challenge buffer zeroization tests and initial fix |
+| PR #215 | `c49c82d77fa9569edca6864f92d02e542e961cd6` | Guaranteed RSA challenge cleanup on all exits |
+| PR #224 | `92ebd5e2c566dbfa40d177b81e49ca7dc74ca204` | Evidence-driven roadmap checklist |
+
+### Four independent verification prompts (recovered from prior conversation)
+
+- [ ] **V1 — Architecture audit:** independently trace Guest/Private/Normal runtime ownership, proxy configuration, service lifecycle, navigation identity, 1VPN separation and direct-fallback paths.
+- [ ] **V2 — Network-leak verification:** independently test DNS, IPv4, IPv6, WebRTC and direct-fallback behavior; physical-device packet observation is required for device-level claims.
+- [ ] **V3 — Dependency/supply-chain audit:** independently verify dependency versions, transitive dependencies, cryptographic protocol choices and known advisories.
+- [ ] **V4 — Final independent acceptance audit:** independently re-run the roadmap acceptance matrix on the final PR head and resulting main commit.
+
+V1–V4 have not yet been declared complete. The available external reviewer limitations above must be disclosed in the final record.
