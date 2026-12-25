@@ -60,6 +60,42 @@ class GuestTorRsaAuthenticationTest {
     }
 
     @Test
+    fun consumedChallengeBuffersAreZeroedAfterSuccessfulAuthentication() {
+        val relay = GuestTorRsaRelayAuthenticator()
+        val client = GuestTorRsaClientSession()
+        try {
+            val publicKey = client.publicKeyEncoded()
+            val challenge = requireNotNull(relay.begin(publicKey))
+            val buffers = relay.pendingChallengeBuffersForTests(challenge.challengeId)
+            assertTrue(buffers.isNotEmpty())
+            val proof = client.createProof(challenge, relay.publicKeyEncoded())
+            assertNotNull(relay.complete(publicKey, challenge.challengeId, proof.signature))
+            assertTrue(buffers.all { buffer -> buffer.all { it == 0.toByte() } })
+        } finally {
+            client.close()
+            relay.close()
+        }
+    }
+
+    @Test
+    fun expiredChallengeBuffersAreZeroedWhenPurged() {
+        var now = 1_000L
+        val relay = GuestTorRsaRelayAuthenticator(nowMillis = { now })
+        val client = GuestTorRsaClientSession()
+        try {
+            val publicKey = client.publicKeyEncoded()
+            val expired = requireNotNull(relay.begin(publicKey))
+            val buffers = relay.pendingChallengeBuffersForTests(expired.challengeId)
+            now = expired.expiresAtMillis + 1
+            assertNotNull(relay.begin(publicKey))
+            assertTrue(buffers.all { buffer -> buffer.all { it == 0.toByte() } })
+        } finally {
+            client.close()
+            relay.close()
+        }
+    }
+
+    @Test
     fun challengeIsSingleUse() {
         val relay = GuestTorRsaRelayAuthenticator()
         val client = GuestTorRsaClientSession()
