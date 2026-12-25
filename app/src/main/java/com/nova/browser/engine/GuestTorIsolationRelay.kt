@@ -465,7 +465,7 @@ internal class GuestTorIsolationRelay(
         if (lines.size !in 1..(MAX_HTTP_HEADER_COUNT + 1)) throw IllegalStateException("Too many HTTP proxy headers.")
         val requestLine = lines.firstOrNull()?.split(' ', limit = 3) ?: return null
         if (requestLine.size != 3 || !HTTP_TOKEN.matches(requestLine[0]) ||
-            requestLine[1].isEmpty() || requestLine[1].any { it.isWhitespace() || it.code < 0x21 || it.code == 0x7f }
+            requestLine[1].isEmpty() || requestLine[1].any { it !in VISIBLE_ASCII } || !isAllowedMethod(requestLine[0])
         ) throw IllegalStateException("Invalid HTTP proxy request line.")
         if (requestLine[2] != "HTTP/1.1" && requestLine[2] != "HTTP/1.0") throw IllegalStateException("Unsupported HTTP proxy version.")
         val headers = lines.drop(1).map { line ->
@@ -483,8 +483,22 @@ internal class GuestTorIsolationRelay(
         if (headers.count { it.first.equals("Host", ignoreCase = true) } > 1) {
             throw IllegalStateException("Duplicate Host headers are not accepted.")
         }
+        if (nominatesFramingHeader(headers)) {
+            throw IllegalStateException("Connection header must not nominate framing or routing headers.")
+        }
         return HttpRequest(requestLine[0], requestLine[1], requestLine[2], headers)
     }
+
+    /** Methods are case-sensitive; TRACE/TRACK echo request headers and are never forwarded. */
+    private fun isAllowedMethod(method: String): Boolean =
+        !method.equals("TRACE", ignoreCase = true) && !method.equals("TRACK", ignoreCase = true) &&
+            (!method.equals("CONNECT", ignoreCase = true) || method == "CONNECT")
+
+    /** Stripping a nominated Content-Length or Host would desynchronize the origin from the client. */
+    private fun nominatesFramingHeader(headers: List<Pair<String, String>>): Boolean =
+        headers.filter { it.first.equals("Connection", ignoreCase = true) }
+            .flatMap { it.second.split(',') }
+            .any { it.trim().lowercase(Locale.ROOT) in FRAMING_HEADERS }
 
     private fun hasValidProxyAuthorization(headers: List<Pair<String, String>>): Boolean {
         val values = headers.filter { it.first.equals("Proxy-Authorization", ignoreCase = true) }
@@ -528,7 +542,7 @@ internal class GuestTorIsolationRelay(
             val portText: String
             if (authority.startsWith("[")) {
                 val end = authority.indexOf(']')
-                if (end <= 1 || authority.getOrNull(end + 1) != ':') return null
+                if (end <= 1 || authority.getOrNull(end + 1) != ':' || ':' !in authority.substring(1, end)) return null
                 host = authority.substring(1, end)
                 portText = authority.substring(end + 2)
             } else {
@@ -611,9 +625,14 @@ internal class GuestTorIsolationRelay(
     }
 
     private fun canonicalizeProxyHost(host: String): String? {
-        if (host.isEmpty() || host.length > MAX_PROXY_HOST_CHARS || host.any { it.isWhitespace() || it == '%' || it == '/' || it == '@' || it == '\\' }) return null
+        // Headers are decoded as ISO-8859-1, so raw UTF-8 names would become a different domain.
+        // Internationalized names must arrive as A-labels (xn--).
+        if (host.isEmpty() || host.length > MAX_PROXY_HOST_CHARS ||
+            host.any { it !in VISIBLE_ASCII || it == '%' || it == '/' || it == '@' || it == '\\' }
+        ) return null
         if (host.contains(':')) {
-            // A colon makes this an IPv6 literal; InetAddress does not perform DNS in this branch.
+            // Only literal characters may reach InetAddress, so it can never attempt local DNS.
+            if (!IPV6_LITERAL_CHARS.matches(host)) return null
             val address = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return null
             return address.takeIf { it.address.size == IPV6_ADDRESS_BYTES }?.hostAddress?.substringBefore('%')
         }
@@ -631,6 +650,10 @@ internal class GuestTorIsolationRelay(
                 label.isEmpty() || label.length > MAX_DNS_LABEL_CHARS || label.startsWith('-') || label.endsWith('-')
             }
         ) return null
+        val labels = ascii.split('.')
+        // A numeric or hex final label is an ambiguous IPv4 spelling, not a domain name.
+        if (NUMERIC_LABEL.matches(labels.last())) return null
+        if (labels.any { it.startsWith("xn--") && IDN.toUnicode(it) == it }) return null
         return ascii
     }
 
@@ -834,11 +857,15 @@ internal class GuestTorIsolationRelay(
             val output = destination.getOutputStream()
             val buffer = ByteArray(COPY_BUFFER_BYTES)
             while (true) {
-                if (!isCurrent(context) || remaining == 0L) {
-                    if (!isCurrent(context)) closePair()
+                if (!isCurrent(context)) {
+                    closePair()
                     break
                 }
-                val readLimit = remaining?.let { minOf(buffer.size.toLong(), it).toInt() } ?: buffer.size
+                // Past the declared body, client bytes are never forwarded.
+                // Keep waiting so upstream gets no FIN from a well-behaved client: Tor streams have no half-close.
+                val draining = remaining == 0L
+                val readLimit = if (draining) buffer.size else
+                    remaining?.let { minOf(buffer.size.toLong(), it).toInt() } ?: buffer.size
                 val count = try {
                     input.read(buffer, 0, readLimit)
                 } catch (_: SocketTimeoutException) {
@@ -853,6 +880,8 @@ internal class GuestTorIsolationRelay(
                     break
                 }
                 if (count < 0) break
+                // Excess bytes mean the client broke framing: stop reading and end the upload.
+                if (draining) break
                 if (remaining != null) remaining -= count
                 output.write(buffer, 0, count)
                 output.flush()
@@ -995,6 +1024,10 @@ internal class GuestTorIsolationRelay(
         const val MAX_DNS_LABEL_CHARS = 63
         val CONTENT_LENGTH = Regex("[0-9]{1,19}")
         val PROXY_PORT = Regex("[0-9]{1,5}")
+        val VISIBLE_ASCII = '!'..'~'
+        val IPV6_LITERAL_CHARS = Regex("[0-9A-Fa-f:.]+")
+        val NUMERIC_LABEL = Regex("[0-9]+|0x[0-9a-f]*")
+        val FRAMING_HEADERS = setOf("content-length", "transfer-encoding", "host")
         val HOP_BY_HOP_HEADERS = setOf("connection", "keep-alive", "te", "trailer", "transfer-encoding", "upgrade", "proxy-connection")
         const val HTTP_DEFAULT_PORT = 80
         const val CR = 13
