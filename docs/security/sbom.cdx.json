@@ -1,0 +1,3469 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "name": "Nova-Browser"
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "group": "androidx.activity",
+      "name": "activity",
+      "version": "1.8.0",
+      "purl": "pkg:maven/androidx.activity/activity@1.8.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.activity",
+      "name": "activity",
+      "version": "1.9.0",
+      "purl": "pkg:maven/androidx.activity/activity@1.9.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.annotation",
+      "name": "annotation",
+      "version": "1.8.1",
+      "purl": "pkg:maven/androidx.annotation/annotation@1.8.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.annotation",
+      "name": "annotation",
+      "version": "1.9.1",
+      "purl": "pkg:maven/androidx.annotation/annotation@1.9.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.annotation",
+      "name": "annotation-experimental",
+      "version": "1.4.1",
+      "purl": "pkg:maven/androidx.annotation/annotation-experimental@1.4.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.annotation",
+      "name": "annotation-experimental",
+      "version": "1.5.1",
+      "purl": "pkg:maven/androidx.annotation/annotation-experimental@1.5.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.annotation",
+      "name": "annotation-jvm",
+      "version": "1.8.1",
+      "purl": "pkg:maven/androidx.annotation/annotation-jvm@1.8.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.annotation",
+      "name": "annotation-jvm",
+      "version": "1.9.1",
+      "purl": "pkg:maven/androidx.annotation/annotation-jvm@1.9.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.appcompat",
+      "name": "appcompat",
+      "version": "1.8.0",
+      "purl": "pkg:maven/androidx.appcompat/appcompat@1.8.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.appcompat",
+      "name": "appcompat-resources",
+      "version": "1.8.0",
+      "purl": "pkg:maven/androidx.appcompat/appcompat-resources@1.8.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.arch.core",
+      "name": "core-common",
+      "version": "2.2.0",
+      "purl": "pkg:maven/androidx.arch.core/core-common@2.2.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.arch.core",
+      "name": "core-runtime",
+      "version": "2.1.0",
+      "purl": "pkg:maven/androidx.arch.core/core-runtime@2.1.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.arch.core",
+      "name": "core-runtime",
+      "version": "2.2.0",
+      "purl": "pkg:maven/androidx.arch.core/core-runtime@2.2.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.browser",
+      "name": "browser",
+      "version": "1.10.0",
+      "purl": "pkg:maven/androidx.browser/browser@1.10.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.cardview",
+      "name": "cardview",
+      "version": "1.0.0",
+      "purl": "pkg:maven/androidx.cardview/cardview@1.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.collection",
+      "name": "collection",
+      "version": "1.1.0",
+      "purl": "pkg:maven/androidx.collection/collection@1.1.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.collection",
+      "name": "collection",
+      "version": "1.5.0",
+      "purl": "pkg:maven/androidx.collection/collection@1.5.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.collection",
+      "name": "collection-jvm",
+      "version": "1.5.0",
+      "purl": "pkg:maven/androidx.collection/collection-jvm@1.5.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.concurrent",
+      "name": "concurrent-futures",
+      "version": "1.1.0",
+      "purl": "pkg:maven/androidx.concurrent/concurrent-futures@1.1.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.concurrent",
+      "name": "concurrent-futures-ktx",
+      "version": "1.1.0",
+      "purl": "pkg:maven/androidx.concurrent/concurrent-futures-ktx@1.1.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.constraintlayout",
+      "name": "constraintlayout",
+      "version": "2.2.1",
+      "purl": "pkg:maven/androidx.constraintlayout/constraintlayout@2.2.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.constraintlayout",
+      "name": "constraintlayout-core",
+      "version": "1.1.1",
+      "purl": "pkg:maven/androidx.constraintlayout/constraintlayout-core@1.1.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.coordinatorlayout",
+      "name": "coordinatorlayout",
+      "version": "1.1.0",
+      "purl": "pkg:maven/androidx.coordinatorlayout/coordinatorlayout@1.1.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.core",
+      "name": "core",
+      "version": "1.17.0",
+      "purl": "pkg:maven/androidx.core/core@1.17.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.core",
+      "name": "core-ktx",
+      "version": "1.17.0",
+      "purl": "pkg:maven/androidx.core/core-ktx@1.17.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.core",
+      "name": "core-viewtree",
+      "version": "1.0.0",
+      "purl": "pkg:maven/androidx.core/core-viewtree@1.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.cursoradapter",
+      "name": "cursoradapter",
+      "version": "1.0.0",
+      "purl": "pkg:maven/androidx.cursoradapter/cursoradapter@1.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.customview",
+      "name": "customview",
+      "version": "1.2.0",
+      "purl": "pkg:maven/androidx.customview/customview@1.2.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore",
+      "version": "1.1.1",
+      "purl": "pkg:maven/androidx.datastore/datastore@1.1.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore",
+      "version": "1.1.7",
+      "purl": "pkg:maven/androidx.datastore/datastore@1.1.7",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-android",
+      "version": "1.1.1",
+      "purl": "pkg:maven/androidx.datastore/datastore-android@1.1.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-android",
+      "version": "1.1.7",
+      "purl": "pkg:maven/androidx.datastore/datastore-android@1.1.7",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-core",
+      "version": "1.1.1",
+      "purl": "pkg:maven/androidx.datastore/datastore-core@1.1.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-core",
+      "version": "1.1.7",
+      "purl": "pkg:maven/androidx.datastore/datastore-core@1.1.7",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-core-android",
+      "version": "1.1.1",
+      "purl": "pkg:maven/androidx.datastore/datastore-core-android@1.1.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-core-android",
+      "version": "1.1.7",
+      "purl": "pkg:maven/androidx.datastore/datastore-core-android@1.1.7",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-core-jvm",
+      "version": "1.1.7",
+      "purl": "pkg:maven/androidx.datastore/datastore-core-jvm@1.1.7",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-core-okio",
+      "version": "1.1.1",
+      "purl": "pkg:maven/androidx.datastore/datastore-core-okio@1.1.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-core-okio",
+      "version": "1.1.7",
+      "purl": "pkg:maven/androidx.datastore/datastore-core-okio@1.1.7",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-core-okio-jvm",
+      "version": "1.1.1",
+      "purl": "pkg:maven/androidx.datastore/datastore-core-okio-jvm@1.1.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-core-okio-jvm",
+      "version": "1.1.7",
+      "purl": "pkg:maven/androidx.datastore/datastore-core-okio-jvm@1.1.7",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-jvm",
+      "version": "1.1.7",
+      "purl": "pkg:maven/androidx.datastore/datastore-jvm@1.1.7",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-preferences",
+      "version": "1.1.1",
+      "purl": "pkg:maven/androidx.datastore/datastore-preferences@1.1.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-preferences",
+      "version": "1.1.7",
+      "purl": "pkg:maven/androidx.datastore/datastore-preferences@1.1.7",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-preferences-android",
+      "version": "1.1.1",
+      "purl": "pkg:maven/androidx.datastore/datastore-preferences-android@1.1.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-preferences-android",
+      "version": "1.1.7",
+      "purl": "pkg:maven/androidx.datastore/datastore-preferences-android@1.1.7",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-preferences-core",
+      "version": "1.1.1",
+      "purl": "pkg:maven/androidx.datastore/datastore-preferences-core@1.1.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-preferences-core",
+      "version": "1.1.7",
+      "purl": "pkg:maven/androidx.datastore/datastore-preferences-core@1.1.7",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-preferences-core-android",
+      "version": "1.1.7",
+      "purl": "pkg:maven/androidx.datastore/datastore-preferences-core-android@1.1.7",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-preferences-core-jvm",
+      "version": "1.1.1",
+      "purl": "pkg:maven/androidx.datastore/datastore-preferences-core-jvm@1.1.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-preferences-core-jvm",
+      "version": "1.1.7",
+      "purl": "pkg:maven/androidx.datastore/datastore-preferences-core-jvm@1.1.7",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-preferences-external-protobuf",
+      "version": "1.1.7",
+      "purl": "pkg:maven/androidx.datastore/datastore-preferences-external-protobuf@1.1.7",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-preferences-jvm",
+      "version": "1.1.7",
+      "purl": "pkg:maven/androidx.datastore/datastore-preferences-jvm@1.1.7",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.datastore",
+      "name": "datastore-preferences-proto",
+      "version": "1.1.7",
+      "purl": "pkg:maven/androidx.datastore/datastore-preferences-proto@1.1.7",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.documentfile",
+      "name": "documentfile",
+      "version": "1.0.0",
+      "purl": "pkg:maven/androidx.documentfile/documentfile@1.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.drawerlayout",
+      "name": "drawerlayout",
+      "version": "1.1.1",
+      "purl": "pkg:maven/androidx.drawerlayout/drawerlayout@1.1.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.dynamicanimation",
+      "name": "dynamicanimation",
+      "version": "1.1.0",
+      "purl": "pkg:maven/androidx.dynamicanimation/dynamicanimation@1.1.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.emoji2",
+      "name": "emoji2",
+      "version": "1.3.0",
+      "purl": "pkg:maven/androidx.emoji2/emoji2@1.3.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.emoji2",
+      "name": "emoji2-views-helper",
+      "version": "1.3.0",
+      "purl": "pkg:maven/androidx.emoji2/emoji2-views-helper@1.3.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.fragment",
+      "name": "fragment",
+      "version": "1.5.4",
+      "purl": "pkg:maven/androidx.fragment/fragment@1.5.4",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.graphics",
+      "name": "graphics-shapes",
+      "version": "1.0.1",
+      "purl": "pkg:maven/androidx.graphics/graphics-shapes@1.0.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.graphics",
+      "name": "graphics-shapes-android",
+      "version": "1.0.1",
+      "purl": "pkg:maven/androidx.graphics/graphics-shapes-android@1.0.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.graphics",
+      "name": "graphics-shapes-desktop",
+      "version": "1.0.1",
+      "purl": "pkg:maven/androidx.graphics/graphics-shapes-desktop@1.0.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.interpolator",
+      "name": "interpolator",
+      "version": "1.0.0",
+      "purl": "pkg:maven/androidx.interpolator/interpolator@1.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.legacy",
+      "name": "legacy-support-core-utils",
+      "version": "1.0.0",
+      "purl": "pkg:maven/androidx.legacy/legacy-support-core-utils@1.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-common",
+      "version": "2.10.0",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-common@2.10.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-common",
+      "version": "2.6.2",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-common@2.6.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-common-jvm",
+      "version": "2.10.0",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-common-jvm@2.10.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-livedata",
+      "version": "2.10.0",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-livedata@2.10.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-livedata",
+      "version": "2.6.2",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-livedata@2.6.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-livedata-core",
+      "version": "2.10.0",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-livedata-core@2.10.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-livedata-core",
+      "version": "2.6.2",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-livedata-core@2.6.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-livedata-core-ktx",
+      "version": "2.10.0",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-livedata-core-ktx@2.10.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-process",
+      "version": "2.10.0",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-process@2.10.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-runtime",
+      "version": "2.10.0",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-runtime@2.10.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-runtime",
+      "version": "2.6.2",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-runtime@2.6.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-runtime-android",
+      "version": "2.10.0",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-runtime-android@2.10.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-service",
+      "version": "2.10.0",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-service@2.10.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-viewmodel",
+      "version": "2.10.0",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-viewmodel@2.10.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-viewmodel",
+      "version": "2.6.2",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-viewmodel@2.6.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-viewmodel-android",
+      "version": "2.10.0",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-viewmodel-android@2.10.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-viewmodel-savedstate",
+      "version": "2.10.0",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-viewmodel-savedstate@2.10.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-viewmodel-savedstate",
+      "version": "2.6.2",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-viewmodel-savedstate@2.6.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-viewmodel-savedstate-android",
+      "version": "2.10.0",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-viewmodel-savedstate-android@2.10.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.loader",
+      "name": "loader",
+      "version": "1.0.0",
+      "purl": "pkg:maven/androidx.loader/loader@1.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.localbroadcastmanager",
+      "name": "localbroadcastmanager",
+      "version": "1.1.0",
+      "purl": "pkg:maven/androidx.localbroadcastmanager/localbroadcastmanager@1.1.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.media",
+      "name": "media",
+      "version": "1.4.1",
+      "purl": "pkg:maven/androidx.media/media@1.4.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.media",
+      "name": "media",
+      "version": "1.6.0",
+      "purl": "pkg:maven/androidx.media/media@1.6.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.mediarouter",
+      "name": "mediarouter",
+      "version": "1.9.0",
+      "purl": "pkg:maven/androidx.mediarouter/mediarouter@1.9.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.palette",
+      "name": "palette",
+      "version": "1.0.0",
+      "purl": "pkg:maven/androidx.palette/palette@1.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.print",
+      "name": "print",
+      "version": "1.0.0",
+      "purl": "pkg:maven/androidx.print/print@1.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.profileinstaller",
+      "name": "profileinstaller",
+      "version": "1.4.0",
+      "purl": "pkg:maven/androidx.profileinstaller/profileinstaller@1.4.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.recyclerview",
+      "name": "recyclerview",
+      "version": "1.2.1",
+      "purl": "pkg:maven/androidx.recyclerview/recyclerview@1.2.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.resourceinspection",
+      "name": "resourceinspection-annotation",
+      "version": "1.0.1",
+      "purl": "pkg:maven/androidx.resourceinspection/resourceinspection-annotation@1.0.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.room",
+      "name": "room-common",
+      "version": "2.6.1",
+      "purl": "pkg:maven/androidx.room/room-common@2.6.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.room",
+      "name": "room-ktx",
+      "version": "2.6.1",
+      "purl": "pkg:maven/androidx.room/room-ktx@2.6.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.room",
+      "name": "room-runtime",
+      "version": "2.6.1",
+      "purl": "pkg:maven/androidx.room/room-runtime@2.6.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.savedstate",
+      "name": "savedstate",
+      "version": "1.2.1",
+      "purl": "pkg:maven/androidx.savedstate/savedstate@1.2.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.savedstate",
+      "name": "savedstate",
+      "version": "1.4.0",
+      "purl": "pkg:maven/androidx.savedstate/savedstate@1.4.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.savedstate",
+      "name": "savedstate-android",
+      "version": "1.4.0",
+      "purl": "pkg:maven/androidx.savedstate/savedstate-android@1.4.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.sqlite",
+      "name": "sqlite",
+      "version": "2.4.0",
+      "purl": "pkg:maven/androidx.sqlite/sqlite@2.4.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.sqlite",
+      "name": "sqlite-framework",
+      "version": "2.4.0",
+      "purl": "pkg:maven/androidx.sqlite/sqlite-framework@2.4.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.startup",
+      "name": "startup-runtime",
+      "version": "1.1.1",
+      "purl": "pkg:maven/androidx.startup/startup-runtime@1.1.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.test",
+      "name": "core",
+      "version": "1.6.1",
+      "purl": "pkg:maven/androidx.test/core@1.6.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.test",
+      "name": "monitor",
+      "version": "1.7.2",
+      "purl": "pkg:maven/androidx.test/monitor@1.7.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.test",
+      "name": "runner",
+      "version": "1.6.2",
+      "purl": "pkg:maven/androidx.test/runner@1.6.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.test.ext",
+      "name": "junit",
+      "version": "1.2.1",
+      "purl": "pkg:maven/androidx.test.ext/junit@1.2.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.test.services",
+      "name": "storage",
+      "version": "1.5.0",
+      "purl": "pkg:maven/androidx.test.services/storage@1.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.tracing",
+      "name": "tracing",
+      "version": "1.1.0",
+      "purl": "pkg:maven/androidx.tracing/tracing@1.1.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "androidx.tracing",
+      "name": "tracing",
+      "version": "1.2.0",
+      "purl": "pkg:maven/androidx.tracing/tracing@1.2.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.tracing",
+      "name": "tracing-ktx",
+      "version": "1.2.0",
+      "purl": "pkg:maven/androidx.tracing/tracing-ktx@1.2.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.transition",
+      "name": "transition",
+      "version": "1.5.0",
+      "purl": "pkg:maven/androidx.transition/transition@1.5.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.vectordrawable",
+      "name": "vectordrawable",
+      "version": "1.1.0",
+      "purl": "pkg:maven/androidx.vectordrawable/vectordrawable@1.1.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.vectordrawable",
+      "name": "vectordrawable-animated",
+      "version": "1.1.0",
+      "purl": "pkg:maven/androidx.vectordrawable/vectordrawable-animated@1.1.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.versionedparcelable",
+      "name": "versionedparcelable",
+      "version": "1.1.1",
+      "purl": "pkg:maven/androidx.versionedparcelable/versionedparcelable@1.1.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.viewpager",
+      "name": "viewpager",
+      "version": "1.0.0",
+      "purl": "pkg:maven/androidx.viewpager/viewpager@1.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.viewpager2",
+      "name": "viewpager2",
+      "version": "1.0.0",
+      "purl": "pkg:maven/androidx.viewpager2/viewpager2@1.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.window.extensions.core",
+      "name": "core",
+      "version": "1.0.0",
+      "purl": "pkg:maven/androidx.window.extensions.core/core@1.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "androidx.work",
+      "name": "work-runtime",
+      "version": "2.10.1",
+      "purl": "pkg:maven/androidx.work/work-runtime@2.10.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "ch.qos.logback",
+      "name": "logback-classic",
+      "version": "1.3.14",
+      "purl": "pkg:maven/ch.qos.logback/logback-classic@1.3.14",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "ch.qos.logback",
+      "name": "logback-core",
+      "version": "1.3.14",
+      "purl": "pkg:maven/ch.qos.logback/logback-core@1.3.14",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.airbnb.android",
+      "name": "lottie",
+      "version": "6.7.1",
+      "purl": "pkg:maven/com.airbnb.android/lottie@6.7.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools",
+      "name": "annotations",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools/annotations@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools",
+      "name": "common",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools/common@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools",
+      "name": "dvlib",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools/dvlib@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools",
+      "name": "play-sdk-proto",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools/play-sdk-proto@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools",
+      "name": "repository",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools/repository@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools",
+      "name": "sdk-common",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools/sdk-common@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools",
+      "name": "sdklib",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools/sdklib@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.analytics-library",
+      "name": "protos",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools.analytics-library/protos@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.analytics-library",
+      "name": "shared",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools.analytics-library/shared@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.analytics-library",
+      "name": "tracker",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools.analytics-library/tracker@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.androidtest",
+      "name": "android-test-engine",
+      "version": "1.0.8",
+      "purl": "pkg:maven/com.android.tools.androidtest/android-test-engine@1.0.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.androidtest",
+      "name": "android-test-engine-result-listener",
+      "version": "1.0.8",
+      "purl": "pkg:maven/com.android.tools.androidtest/android-test-engine-result-listener@1.0.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.androidtest",
+      "name": "test-result-event-proto",
+      "version": "1.0.8",
+      "purl": "pkg:maven/com.android.tools.androidtest/test-result-event-proto@1.0.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.androidtest",
+      "name": "test-result-proto",
+      "version": "1.0.8",
+      "purl": "pkg:maven/com.android.tools.androidtest/test-result-proto@1.0.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.build",
+      "name": "aapt2-proto",
+      "version": "9.5.3-16666295",
+      "purl": "pkg:maven/com.android.tools.build/aapt2-proto@9.5.3-16666295",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.build",
+      "name": "builder-model",
+      "version": "9.5.3",
+      "purl": "pkg:maven/com.android.tools.build/builder-model@9.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.build",
+      "name": "manifest-merger",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools.build/manifest-merger@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.external.com-intellij",
+      "name": "intellij-core",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools.external.com-intellij/intellij-core@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.external.com-intellij",
+      "name": "kotlin-compiler",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools.external.com-intellij/kotlin-compiler@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.external.org-jetbrains",
+      "name": "uast",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools.external.org-jetbrains/uast@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.layoutlib",
+      "name": "layoutlib-api",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools.layoutlib/layoutlib-api@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.lint",
+      "name": "lint",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools.lint/lint@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.lint",
+      "name": "lint-api",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools.lint/lint-api@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.lint",
+      "name": "lint-checks",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools.lint/lint-checks@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.lint",
+      "name": "lint-gradle",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools.lint/lint-gradle@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.lint",
+      "name": "lint-model",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools.lint/lint-model@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.lint",
+      "name": "lint-typedef-remover",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools.lint/lint-typedef-remover@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.android.tools.utp",
+      "name": "gradle-work-action",
+      "version": "32.5.3",
+      "purl": "pkg:maven/com.android.tools.utp/gradle-work-action@32.5.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.cefrium",
+      "name": "cefrium-gms",
+      "version": "0.22.0",
+      "purl": "pkg:maven/com.cefrium/cefrium-gms@0.22.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.cefrium",
+      "name": "cefrium-native-codecs-arm64-v8a",
+      "version": "0.22.0",
+      "purl": "pkg:maven/com.cefrium/cefrium-native-codecs-arm64-v8a@0.22.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.cefrium",
+      "name": "cefrium-native-codecs-armeabi-v7a",
+      "version": "0.22.0",
+      "purl": "pkg:maven/com.cefrium/cefrium-native-codecs-armeabi-v7a@0.22.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.cefrium",
+      "name": "cefrium-native-codecs-x86_64",
+      "version": "0.22.0",
+      "purl": "pkg:maven/com.cefrium/cefrium-native-codecs-x86_64@0.22.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.cefrium",
+      "name": "cefrium-sdk",
+      "version": "0.22.0",
+      "purl": "pkg:maven/com.cefrium/cefrium-sdk@0.22.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.cefrium",
+      "name": "cefrium-sdk-core",
+      "version": "0.22.0",
+      "purl": "pkg:maven/com.cefrium/cefrium-sdk-core@0.22.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.fasterxml",
+      "name": "aalto-xml",
+      "version": "1.3.0",
+      "purl": "pkg:maven/com.fasterxml/aalto-xml@1.3.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ajalt.clikt",
+      "name": "clikt",
+      "version": "5.0.2",
+      "purl": "pkg:maven/com.github.ajalt.clikt/clikt@5.0.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ajalt.clikt",
+      "name": "clikt-core",
+      "version": "5.0.2",
+      "purl": "pkg:maven/com.github.ajalt.clikt/clikt-core@5.0.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ajalt.clikt",
+      "name": "clikt-core",
+      "version": "5.2.1",
+      "purl": "pkg:maven/com.github.ajalt.clikt/clikt-core@5.2.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ajalt.clikt",
+      "name": "clikt-core-jvm",
+      "version": "5.0.2",
+      "purl": "pkg:maven/com.github.ajalt.clikt/clikt-core-jvm@5.0.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ajalt.clikt",
+      "name": "clikt-core-jvm",
+      "version": "5.2.1",
+      "purl": "pkg:maven/com.github.ajalt.clikt/clikt-core-jvm@5.2.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ajalt.clikt",
+      "name": "clikt-jvm",
+      "version": "5.0.2",
+      "purl": "pkg:maven/com.github.ajalt.clikt/clikt-jvm@5.0.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ajalt.colormath",
+      "name": "colormath",
+      "version": "3.6.0",
+      "purl": "pkg:maven/com.github.ajalt.colormath/colormath@3.6.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ajalt.colormath",
+      "name": "colormath-jvm",
+      "version": "3.6.0",
+      "purl": "pkg:maven/com.github.ajalt.colormath/colormath-jvm@3.6.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ajalt.mordant",
+      "name": "mordant",
+      "version": "3.0.1",
+      "purl": "pkg:maven/com.github.ajalt.mordant/mordant@3.0.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ajalt.mordant",
+      "name": "mordant-core",
+      "version": "3.0.1",
+      "purl": "pkg:maven/com.github.ajalt.mordant/mordant-core@3.0.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ajalt.mordant",
+      "name": "mordant-core-jvm",
+      "version": "3.0.1",
+      "purl": "pkg:maven/com.github.ajalt.mordant/mordant-core-jvm@3.0.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ajalt.mordant",
+      "name": "mordant-jvm",
+      "version": "3.0.1",
+      "purl": "pkg:maven/com.github.ajalt.mordant/mordant-jvm@3.0.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ajalt.mordant",
+      "name": "mordant-jvm-ffm",
+      "version": "3.0.1",
+      "purl": "pkg:maven/com.github.ajalt.mordant/mordant-jvm-ffm@3.0.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ajalt.mordant",
+      "name": "mordant-jvm-ffm-jvm",
+      "version": "3.0.1",
+      "purl": "pkg:maven/com.github.ajalt.mordant/mordant-jvm-ffm-jvm@3.0.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ajalt.mordant",
+      "name": "mordant-jvm-graal-ffi",
+      "version": "3.0.1",
+      "purl": "pkg:maven/com.github.ajalt.mordant/mordant-jvm-graal-ffi@3.0.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ajalt.mordant",
+      "name": "mordant-jvm-graal-ffi-jvm",
+      "version": "3.0.1",
+      "purl": "pkg:maven/com.github.ajalt.mordant/mordant-jvm-graal-ffi-jvm@3.0.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ajalt.mordant",
+      "name": "mordant-jvm-jna",
+      "version": "3.0.1",
+      "purl": "pkg:maven/com.github.ajalt.mordant/mordant-jvm-jna@3.0.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ajalt.mordant",
+      "name": "mordant-jvm-jna-jvm",
+      "version": "3.0.1",
+      "purl": "pkg:maven/com.github.ajalt.mordant/mordant-jvm-jna-jvm@3.0.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.github.ben-manes.caffeine",
+      "name": "caffeine",
+      "version": "2.9.3",
+      "purl": "pkg:maven/com.github.ben-manes.caffeine/caffeine@2.9.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.datatransport",
+      "name": "transport-api",
+      "version": "5.0.0",
+      "purl": "pkg:maven/com.google.android.datatransport/transport-api@5.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.datatransport",
+      "name": "transport-backend-cct",
+      "version": "5.0.0",
+      "purl": "pkg:maven/com.google.android.datatransport/transport-backend-cct@5.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.datatransport",
+      "name": "transport-runtime",
+      "version": "5.0.0",
+      "purl": "pkg:maven/com.google.android.datatransport/transport-runtime@5.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-auth-api-phone",
+      "version": "18.3.1",
+      "purl": "pkg:maven/com.google.android.gms/play-services-auth-api-phone@18.3.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-auth-base",
+      "version": "18.3.0",
+      "purl": "pkg:maven/com.google.android.gms/play-services-auth-base@18.3.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-base",
+      "version": "18.11.1",
+      "purl": "pkg:maven/com.google.android.gms/play-services-base@18.11.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-basement",
+      "version": "18.12.0",
+      "purl": "pkg:maven/com.google.android.gms/play-services-basement@18.12.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-cast",
+      "version": "22.2.0",
+      "purl": "pkg:maven/com.google.android.gms/play-services-cast@22.2.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-cast-framework",
+      "version": "22.2.0",
+      "purl": "pkg:maven/com.google.android.gms/play-services-cast-framework@22.2.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-clearcut",
+      "version": "17.0.0",
+      "purl": "pkg:maven/com.google.android.gms/play-services-clearcut@17.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-cloud-messaging",
+      "version": "17.4.0",
+      "purl": "pkg:maven/com.google.android.gms/play-services-cloud-messaging@17.4.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-fido",
+      "version": "21.2.0",
+      "purl": "pkg:maven/com.google.android.gms/play-services-fido@21.2.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-flags",
+      "version": "18.1.0",
+      "purl": "pkg:maven/com.google.android.gms/play-services-flags@18.1.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-gcm",
+      "version": "17.0.0",
+      "purl": "pkg:maven/com.google.android.gms/play-services-gcm@17.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-identity-credentials",
+      "version": "16.0.0-alpha12",
+      "purl": "pkg:maven/com.google.android.gms/play-services-identity-credentials@16.0.0-alpha12",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-iid",
+      "version": "17.0.0",
+      "purl": "pkg:maven/com.google.android.gms/play-services-iid@17.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-location",
+      "version": "21.4.0",
+      "purl": "pkg:maven/com.google.android.gms/play-services-location@21.4.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-phenotype",
+      "version": "17.0.0",
+      "purl": "pkg:maven/com.google.android.gms/play-services-phenotype@17.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-stats",
+      "version": "17.0.2",
+      "purl": "pkg:maven/com.google.android.gms/play-services-stats@17.0.2",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-tasks",
+      "version": "18.4.1",
+      "purl": "pkg:maven/com.google.android.gms/play-services-tasks@18.4.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-vision",
+      "version": "20.1.3",
+      "purl": "pkg:maven/com.google.android.gms/play-services-vision@20.1.3",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.gms",
+      "name": "play-services-vision-common",
+      "version": "19.1.3",
+      "purl": "pkg:maven/com.google.android.gms/play-services-vision-common@19.1.3",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.material",
+      "name": "material",
+      "version": "1.14.0",
+      "purl": "pkg:maven/com.google.android.material/material@1.14.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.play",
+      "name": "app-update",
+      "version": "2.1.0",
+      "purl": "pkg:maven/com.google.android.play/app-update@2.1.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.play",
+      "name": "core-common",
+      "version": "2.0.4",
+      "purl": "pkg:maven/com.google.android.play/core-common@2.0.4",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.play",
+      "name": "feature-delivery",
+      "version": "2.1.0",
+      "purl": "pkg:maven/com.google.android.play/feature-delivery@2.1.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.android.play",
+      "name": "review",
+      "version": "2.0.2",
+      "purl": "pkg:maven/com.google.android.play/review@2.0.2",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.auto.service",
+      "name": "auto-service-annotations",
+      "version": "1.1.1",
+      "purl": "pkg:maven/com.google.auto.service/auto-service-annotations@1.1.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.auto.value",
+      "name": "auto-value-annotations",
+      "version": "1.11.0",
+      "purl": "pkg:maven/com.google.auto.value/auto-value-annotations@1.11.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.google.code.findbugs",
+      "name": "jsr305",
+      "version": "3.0.2",
+      "purl": "pkg:maven/com.google.code.findbugs/jsr305@3.0.2",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.code.gson",
+      "name": "gson",
+      "version": "2.11.0",
+      "purl": "pkg:maven/com.google.code.gson/gson@2.11.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.google.errorprone",
+      "name": "error_prone_annotations",
+      "version": "2.28.0",
+      "purl": "pkg:maven/com.google.errorprone/error_prone_annotations@2.28.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.google.errorprone",
+      "name": "error_prone_annotations",
+      "version": "2.36.0",
+      "purl": "pkg:maven/com.google.errorprone/error_prone_annotations@2.36.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.google.errorprone",
+      "name": "error_prone_annotations",
+      "version": "2.50.0",
+      "purl": "pkg:maven/com.google.errorprone/error_prone_annotations@2.50.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.firebase",
+      "name": "firebase-annotations",
+      "version": "18.0.0",
+      "purl": "pkg:maven/com.google.firebase/firebase-annotations@18.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.firebase",
+      "name": "firebase-common",
+      "version": "23.0.0",
+      "purl": "pkg:maven/com.google.firebase/firebase-common@23.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.firebase",
+      "name": "firebase-components",
+      "version": "20.0.0",
+      "purl": "pkg:maven/com.google.firebase/firebase-components@20.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.firebase",
+      "name": "firebase-datatransport",
+      "version": "21.0.0",
+      "purl": "pkg:maven/com.google.firebase/firebase-datatransport@21.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.firebase",
+      "name": "firebase-encoders",
+      "version": "18.0.0",
+      "purl": "pkg:maven/com.google.firebase/firebase-encoders@18.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.firebase",
+      "name": "firebase-encoders-json",
+      "version": "19.0.0",
+      "purl": "pkg:maven/com.google.firebase/firebase-encoders-json@19.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.firebase",
+      "name": "firebase-encoders-proto",
+      "version": "17.0.0",
+      "purl": "pkg:maven/com.google.firebase/firebase-encoders-proto@17.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.firebase",
+      "name": "firebase-iid-interop",
+      "version": "17.1.0",
+      "purl": "pkg:maven/com.google.firebase/firebase-iid-interop@17.1.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.firebase",
+      "name": "firebase-installations",
+      "version": "20.0.0",
+      "purl": "pkg:maven/com.google.firebase/firebase-installations@20.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.firebase",
+      "name": "firebase-installations-interop",
+      "version": "18.0.0",
+      "purl": "pkg:maven/com.google.firebase/firebase-installations-interop@18.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.firebase",
+      "name": "firebase-measurement-connector",
+      "version": "19.0.0",
+      "purl": "pkg:maven/com.google.firebase/firebase-measurement-connector@19.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.firebase",
+      "name": "firebase-messaging",
+      "version": "26.0.1",
+      "purl": "pkg:maven/com.google.firebase/firebase-messaging@26.0.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.guava",
+      "name": "failureaccess",
+      "version": "1.0.2",
+      "purl": "pkg:maven/com.google.guava/failureaccess@1.0.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.google.guava",
+      "name": "failureaccess",
+      "version": "1.0.3",
+      "purl": "pkg:maven/com.google.guava/failureaccess@1.0.3",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.guava",
+      "name": "guava",
+      "version": "33.3.1-jre",
+      "purl": "pkg:maven/com.google.guava/guava@33.3.1-jre",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.google.guava",
+      "name": "guava",
+      "version": "33.4.0-jre",
+      "purl": "pkg:maven/com.google.guava/guava@33.4.0-jre",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.google.guava",
+      "name": "guava",
+      "version": "33.4.8-android",
+      "purl": "pkg:maven/com.google.guava/guava@33.4.8-android",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.google.guava",
+      "name": "guava",
+      "version": "33.7.2-jre",
+      "purl": "pkg:maven/com.google.guava/guava@33.7.2-jre",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.guava",
+      "name": "listenablefuture",
+      "version": "9999.0-empty-to-avoid-conflict-with-guava",
+      "purl": "pkg:maven/com.google.guava/listenablefuture@9999.0-empty-to-avoid-conflict-with-guava",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.j2objc",
+      "name": "j2objc-annotations",
+      "version": "3.0.0",
+      "purl": "pkg:maven/com.google.j2objc/j2objc-annotations@3.0.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.google.j2objc",
+      "name": "j2objc-annotations",
+      "version": "3.1",
+      "purl": "pkg:maven/com.google.j2objc/j2objc-annotations@3.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.jimfs",
+      "name": "jimfs",
+      "version": "1.1",
+      "purl": "pkg:maven/com.google.jimfs/jimfs@1.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.google.mlkit",
+      "name": "common",
+      "version": "18.11.0",
+      "purl": "pkg:maven/com.google.mlkit/common@18.11.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.mlkit",
+      "name": "genai-common",
+      "version": "1.0.0-beta4",
+      "purl": "pkg:maven/com.google.mlkit/genai-common@1.0.0-beta4",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.mlkit",
+      "name": "genai-prompt",
+      "version": "1.0.0-beta4",
+      "purl": "pkg:maven/com.google.mlkit/genai-prompt@1.0.0-beta4",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.mlkit",
+      "name": "genai-schema",
+      "version": "1.0.0-alpha1",
+      "purl": "pkg:maven/com.google.mlkit/genai-schema@1.0.0-alpha1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.google.protobuf",
+      "name": "protobuf-java",
+      "version": "3.25.5",
+      "purl": "pkg:maven/com.google.protobuf/protobuf-java@3.25.5",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.google.protobuf",
+      "name": "protobuf-javalite",
+      "version": "4.37.0-RC1",
+      "purl": "pkg:maven/com.google.protobuf/protobuf-javalite@4.37.0-RC1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.pinterest.ktlint",
+      "name": "ktlint-cli",
+      "version": "1.5.0",
+      "purl": "pkg:maven/com.pinterest.ktlint/ktlint-cli@1.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.pinterest.ktlint",
+      "name": "ktlint-cli-reporter-baseline",
+      "version": "1.5.0",
+      "purl": "pkg:maven/com.pinterest.ktlint/ktlint-cli-reporter-baseline@1.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.pinterest.ktlint",
+      "name": "ktlint-cli-reporter-checkstyle",
+      "version": "1.5.0",
+      "purl": "pkg:maven/com.pinterest.ktlint/ktlint-cli-reporter-checkstyle@1.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.pinterest.ktlint",
+      "name": "ktlint-cli-reporter-core",
+      "version": "1.5.0",
+      "purl": "pkg:maven/com.pinterest.ktlint/ktlint-cli-reporter-core@1.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.pinterest.ktlint",
+      "name": "ktlint-cli-reporter-format",
+      "version": "1.5.0",
+      "purl": "pkg:maven/com.pinterest.ktlint/ktlint-cli-reporter-format@1.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.pinterest.ktlint",
+      "name": "ktlint-cli-reporter-html",
+      "version": "1.5.0",
+      "purl": "pkg:maven/com.pinterest.ktlint/ktlint-cli-reporter-html@1.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.pinterest.ktlint",
+      "name": "ktlint-cli-reporter-json",
+      "version": "1.5.0",
+      "purl": "pkg:maven/com.pinterest.ktlint/ktlint-cli-reporter-json@1.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.pinterest.ktlint",
+      "name": "ktlint-cli-reporter-plain",
+      "version": "1.5.0",
+      "purl": "pkg:maven/com.pinterest.ktlint/ktlint-cli-reporter-plain@1.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.pinterest.ktlint",
+      "name": "ktlint-cli-reporter-plain-summary",
+      "version": "1.5.0",
+      "purl": "pkg:maven/com.pinterest.ktlint/ktlint-cli-reporter-plain-summary@1.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.pinterest.ktlint",
+      "name": "ktlint-cli-reporter-sarif",
+      "version": "1.5.0",
+      "purl": "pkg:maven/com.pinterest.ktlint/ktlint-cli-reporter-sarif@1.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.pinterest.ktlint",
+      "name": "ktlint-cli-ruleset-core",
+      "version": "1.5.0",
+      "purl": "pkg:maven/com.pinterest.ktlint/ktlint-cli-ruleset-core@1.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.pinterest.ktlint",
+      "name": "ktlint-logger",
+      "version": "1.5.0",
+      "purl": "pkg:maven/com.pinterest.ktlint/ktlint-logger@1.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.pinterest.ktlint",
+      "name": "ktlint-rule-engine",
+      "version": "1.5.0",
+      "purl": "pkg:maven/com.pinterest.ktlint/ktlint-rule-engine@1.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.pinterest.ktlint",
+      "name": "ktlint-rule-engine-core",
+      "version": "1.5.0",
+      "purl": "pkg:maven/com.pinterest.ktlint/ktlint-rule-engine-core@1.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.pinterest.ktlint",
+      "name": "ktlint-ruleset-standard",
+      "version": "1.5.0",
+      "purl": "pkg:maven/com.pinterest.ktlint/ktlint-ruleset-standard@1.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.squareup.okhttp3",
+      "name": "okhttp",
+      "version": "4.12.0",
+      "purl": "pkg:maven/com.squareup.okhttp3/okhttp@4.12.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.squareup.okio",
+      "name": "okio",
+      "version": "3.6.0",
+      "purl": "pkg:maven/com.squareup.okio/okio@3.6.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.squareup.okio",
+      "name": "okio-jvm",
+      "version": "3.6.0",
+      "purl": "pkg:maven/com.squareup.okio/okio-jvm@3.6.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "com.sun.istack",
+      "name": "istack-commons-runtime",
+      "version": "3.0.8",
+      "purl": "pkg:maven/com.sun.istack/istack-commons-runtime@3.0.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "com.sun.xml.fastinfoset",
+      "name": "FastInfoset",
+      "version": "1.2.16",
+      "purl": "pkg:maven/com.sun.xml.fastinfoset/FastInfoset@1.2.16",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "commons-codec",
+      "name": "commons-codec",
+      "version": "1.17.1",
+      "purl": "pkg:maven/commons-codec/commons-codec@1.17.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "commons-io",
+      "name": "commons-io",
+      "version": "2.16.1",
+      "purl": "pkg:maven/commons-io/commons-io@2.16.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "commons-logging",
+      "name": "commons-logging",
+      "version": "1.2",
+      "purl": "pkg:maven/commons-logging/commons-logging@1.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-api",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-api@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-cli",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-cli@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-core",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-core@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-metrics",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-metrics@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-parser",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-parser@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-psi-utils",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-psi-utils@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-report-checkstyle",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-report-checkstyle@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-report-html",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-report-html@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-report-markdown",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-report-markdown@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-report-sarif",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-report-sarif@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-rules",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-rules@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-rules-comments",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-rules-comments@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-rules-complexity",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-rules-complexity@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-rules-coroutines",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-rules-coroutines@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-rules-empty-blocks",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-rules-empty-blocks@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-rules-exceptions",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-rules-exceptions@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-rules-naming",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-rules-naming@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-rules-performance",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-rules-performance@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-rules-potential-bugs",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-rules-potential-bugs@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-rules-standard-library",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-rules-standard-library@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-rules-style",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-rules-style@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-suppressors",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-suppressors@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-tooling",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-tooling@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.detekt",
+      "name": "detekt-utils",
+      "version": "2.0.0-alpha.8",
+      "purl": "pkg:maven/dev.detekt/detekt-utils@2.0.0-alpha.8",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.drewhamilton.poko",
+      "name": "poko-annotations",
+      "version": "0.18.0",
+      "purl": "pkg:maven/dev.drewhamilton.poko/poko-annotations@0.18.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.drewhamilton.poko",
+      "name": "poko-annotations",
+      "version": "0.23.2",
+      "purl": "pkg:maven/dev.drewhamilton.poko/poko-annotations@0.23.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.drewhamilton.poko",
+      "name": "poko-annotations-jvm",
+      "version": "0.18.0",
+      "purl": "pkg:maven/dev.drewhamilton.poko/poko-annotations-jvm@0.18.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "dev.drewhamilton.poko",
+      "name": "poko-annotations-jvm",
+      "version": "0.23.2",
+      "purl": "pkg:maven/dev.drewhamilton.poko/poko-annotations-jvm@0.23.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "info.guardianproject",
+      "name": "tor-android",
+      "version": "0.4.9.18.1",
+      "purl": "pkg:maven/info.guardianproject/tor-android@0.4.9.18.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "io.github.detekt.sarif4k",
+      "name": "sarif4k",
+      "version": "0.6.0",
+      "purl": "pkg:maven/io.github.detekt.sarif4k/sarif4k@0.6.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "io.github.detekt.sarif4k",
+      "name": "sarif4k",
+      "version": "0.8.0",
+      "purl": "pkg:maven/io.github.detekt.sarif4k/sarif4k@0.8.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "io.github.detekt.sarif4k",
+      "name": "sarif4k-jvm",
+      "version": "0.6.0",
+      "purl": "pkg:maven/io.github.detekt.sarif4k/sarif4k-jvm@0.6.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "io.github.detekt.sarif4k",
+      "name": "sarif4k-jvm",
+      "version": "0.8.0",
+      "purl": "pkg:maven/io.github.detekt.sarif4k/sarif4k-jvm@0.8.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "io.github.oshai",
+      "name": "kotlin-logging-jvm",
+      "version": "7.0.3",
+      "purl": "pkg:maven/io.github.oshai/kotlin-logging-jvm@7.0.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "io.opentelemetry",
+      "name": "opentelemetry-api",
+      "version": "1.41.0",
+      "purl": "pkg:maven/io.opentelemetry/opentelemetry-api@1.41.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "io.opentelemetry",
+      "name": "opentelemetry-context",
+      "version": "1.41.0",
+      "purl": "pkg:maven/io.opentelemetry/opentelemetry-context@1.41.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "io.vavr",
+      "name": "vavr",
+      "version": "0.10.4",
+      "purl": "pkg:maven/io.vavr/vavr@0.10.4",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "io.vavr",
+      "name": "vavr-match",
+      "version": "0.10.4",
+      "purl": "pkg:maven/io.vavr/vavr-match@0.10.4",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "jakarta.activation",
+      "name": "jakarta.activation-api",
+      "version": "1.2.1",
+      "purl": "pkg:maven/jakarta.activation/jakarta.activation-api@1.2.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "jakarta.xml.bind",
+      "name": "jakarta.xml.bind-api",
+      "version": "2.3.2",
+      "purl": "pkg:maven/jakarta.xml.bind/jakarta.xml.bind-api@2.3.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "javax.inject",
+      "name": "javax.inject",
+      "version": "1",
+      "purl": "pkg:maven/javax.inject/javax.inject@1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "junit",
+      "name": "junit",
+      "version": "4.13.2",
+      "purl": "pkg:maven/junit/junit@4.13.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "net.java.dev.jna",
+      "name": "jna",
+      "version": "5.14.0",
+      "purl": "pkg:maven/net.java.dev.jna/jna@5.14.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "net.java.dev.jna",
+      "name": "jna",
+      "version": "5.6.0",
+      "purl": "pkg:maven/net.java.dev.jna/jna@5.6.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "net.java.dev.jna",
+      "name": "jna-platform",
+      "version": "5.6.0",
+      "purl": "pkg:maven/net.java.dev.jna/jna-platform@5.6.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "net.sf.kxml",
+      "name": "kxml2",
+      "version": "2.3.0",
+      "purl": "pkg:maven/net.sf.kxml/kxml2@2.3.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "one.util",
+      "name": "streamex",
+      "version": "0.7.2",
+      "purl": "pkg:maven/one.util/streamex@0.7.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.antlr",
+      "name": "antlr4-runtime",
+      "version": "4.13.2",
+      "purl": "pkg:maven/org.antlr/antlr4-runtime@4.13.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.apache.commons",
+      "name": "commons-compress",
+      "version": "1.27.1",
+      "purl": "pkg:maven/org.apache.commons/commons-compress@1.27.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.apache.commons",
+      "name": "commons-lang3",
+      "version": "3.16.0",
+      "purl": "pkg:maven/org.apache.commons/commons-lang3@3.16.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.apache.groovy",
+      "name": "groovy",
+      "version": "4.0.29",
+      "purl": "pkg:maven/org.apache.groovy/groovy@4.0.29",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.apache.groovy",
+      "name": "groovy-bom",
+      "version": "4.0.29",
+      "purl": "pkg:maven/org.apache.groovy/groovy-bom@4.0.29",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.apache.httpcomponents",
+      "name": "httpclient",
+      "version": "4.5.6",
+      "purl": "pkg:maven/org.apache.httpcomponents/httpclient@4.5.6",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.apache.httpcomponents",
+      "name": "httpcore",
+      "version": "4.4.16",
+      "purl": "pkg:maven/org.apache.httpcomponents/httpcore@4.4.16",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.apache.httpcomponents",
+      "name": "httpmime",
+      "version": "4.5.6",
+      "purl": "pkg:maven/org.apache.httpcomponents/httpmime@4.5.6",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.bouncycastle",
+      "name": "bcpkix-jdk18on",
+      "version": "1.80.2",
+      "purl": "pkg:maven/org.bouncycastle/bcpkix-jdk18on@1.80.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.bouncycastle",
+      "name": "bcprov-jdk18on",
+      "version": "1.80.2",
+      "purl": "pkg:maven/org.bouncycastle/bcprov-jdk18on@1.80.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.bouncycastle",
+      "name": "bcutil-jdk18on",
+      "version": "1.80.2",
+      "purl": "pkg:maven/org.bouncycastle/bcutil-jdk18on@1.80.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.checkerframework",
+      "name": "checker-qual",
+      "version": "3.43.0",
+      "purl": "pkg:maven/org.checkerframework/checker-qual@3.43.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.codehaus.woodstox",
+      "name": "stax2-api",
+      "version": "4.2.1",
+      "purl": "pkg:maven/org.codehaus.woodstox/stax2-api@4.2.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.ec4j.core",
+      "name": "ec4j-core",
+      "version": "1.1.0",
+      "purl": "pkg:maven/org.ec4j.core/ec4j-core@1.1.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.fusesource.jansi",
+      "name": "jansi",
+      "version": "2.4.0",
+      "purl": "pkg:maven/org.fusesource.jansi/jansi@2.4.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.glassfish.jaxb",
+      "name": "jaxb-runtime",
+      "version": "2.3.2",
+      "purl": "pkg:maven/org.glassfish.jaxb/jaxb-runtime@2.3.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.glassfish.jaxb",
+      "name": "txw2",
+      "version": "2.3.2",
+      "purl": "pkg:maven/org.glassfish.jaxb/txw2@2.3.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.hamcrest",
+      "name": "hamcrest-core",
+      "version": "1.3",
+      "purl": "pkg:maven/org.hamcrest/hamcrest-core@1.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains",
+      "name": "annotations",
+      "version": "13.0",
+      "purl": "pkg:maven/org.jetbrains/annotations@13.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains",
+      "name": "annotations",
+      "version": "23.0.0",
+      "purl": "pkg:maven/org.jetbrains/annotations@23.0.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains",
+      "name": "annotations",
+      "version": "26.0.2",
+      "purl": "pkg:maven/org.jetbrains/annotations@26.0.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.intellij.deps",
+      "name": "trove4j",
+      "version": "1.0.20200330",
+      "purl": "pkg:maven/org.jetbrains.intellij.deps/trove4j@1.0.20200330",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-analysis-api-fir-diagnostics",
+      "version": "2.5.0",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-analysis-api-fir-diagnostics@2.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-analysis-api-implementation",
+      "version": "2.5.0",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-analysis-api-implementation@2.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-analysis-api-intellij-api-surface-components",
+      "version": "2.5.0",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-analysis-api-intellij-api-surface-components@2.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-analysis-api-intellij-implementation-components",
+      "version": "2.5.0",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-analysis-api-intellij-implementation-components@2.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-analysis-api-platform-interface",
+      "version": "2.5.0",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-analysis-api-platform-interface@2.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-analysis-api-standalone-implementation",
+      "version": "2.5.0",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-analysis-api-standalone-implementation@2.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-analysis-api-standalone-surface",
+      "version": "2.5.0",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-analysis-api-standalone-surface@2.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-analysis-api-surface",
+      "version": "2.5.0",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-analysis-api-surface@2.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-android-extensions-runtime",
+      "version": "1.9.22",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-android-extensions-runtime@1.9.22",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-bom",
+      "version": "1.8.22",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-bom@1.8.22",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-build-tools-api",
+      "version": "2.2.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-build-tools-api@2.2.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-build-tools-impl",
+      "version": "2.2.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-build-tools-impl@2.2.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-compiler-embeddable",
+      "version": "2.1.0",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-compiler-embeddable@2.1.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-compiler-embeddable",
+      "version": "2.2.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-compiler-embeddable@2.2.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-compiler-runner",
+      "version": "2.2.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-compiler-runner@2.2.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-daemon-client",
+      "version": "2.2.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-daemon-client@2.2.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-daemon-embeddable",
+      "version": "2.1.0",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-daemon-embeddable@2.1.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-daemon-embeddable",
+      "version": "2.2.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-daemon-embeddable@2.2.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-parcelize-runtime",
+      "version": "1.9.22",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-parcelize-runtime@1.9.22",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-reflect",
+      "version": "1.6.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-reflect@1.6.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-reflect",
+      "version": "2.2.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-reflect@2.2.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-reflect",
+      "version": "2.5.0",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-reflect@2.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-script-runtime",
+      "version": "2.1.0",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-script-runtime@2.1.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-script-runtime",
+      "version": "2.2.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-script-runtime@2.2.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-scripting-common",
+      "version": "2.2.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-scripting-common@2.2.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-scripting-compiler-embeddable",
+      "version": "2.2.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-scripting-compiler-embeddable@2.2.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-scripting-compiler-impl-embeddable",
+      "version": "2.2.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-scripting-compiler-impl-embeddable@2.2.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-scripting-jvm",
+      "version": "2.2.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-scripting-jvm@2.2.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib",
+      "version": "2.1.0",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib@2.1.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib",
+      "version": "2.2.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib@2.2.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib",
+      "version": "2.3.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib@2.3.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib",
+      "version": "2.3.21",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib@2.3.21",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib",
+      "version": "2.5.0",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib@2.5.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib-common",
+      "version": "2.1.0",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib-common@2.1.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib-common",
+      "version": "2.3.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib-common@2.3.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib-common",
+      "version": "2.3.21",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib-common@2.3.21",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib-jdk7",
+      "version": "1.8.0",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib-jdk7@1.8.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib-jdk7",
+      "version": "1.9.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib-jdk7@1.9.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib-jdk7",
+      "version": "2.1.21",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib-jdk7@2.1.21",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib-jdk7",
+      "version": "2.2.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib-jdk7@2.2.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib-jdk8",
+      "version": "1.8.0",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib-jdk8@1.8.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib-jdk8",
+      "version": "1.9.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib-jdk8@1.9.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib-jdk8",
+      "version": "2.1.21",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib-jdk8@2.1.21",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib-jdk8",
+      "version": "2.2.10",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib-jdk8@2.2.10",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-collections-immutable-jvm",
+      "version": "0.5.1",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-collections-immutable-jvm@0.5.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-coroutines-android",
+      "version": "1.10.2",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-android@1.10.2",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-coroutines-android",
+      "version": "1.8.1",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-android@1.8.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-coroutines-bom",
+      "version": "1.10.2",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-bom@1.10.2",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-coroutines-bom",
+      "version": "1.8.1",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-bom@1.8.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-coroutines-bom",
+      "version": "1.9.0",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-bom@1.9.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-coroutines-core",
+      "version": "1.10.2",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-core@1.10.2",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-coroutines-core",
+      "version": "1.8.1",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-core@1.8.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-coroutines-core",
+      "version": "1.9.0",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-core@1.9.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-coroutines-core-jvm",
+      "version": "1.10.2",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm@1.10.2",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-coroutines-core-jvm",
+      "version": "1.6.4",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm@1.6.4",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-coroutines-core-jvm",
+      "version": "1.8.0",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm@1.8.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-coroutines-core-jvm",
+      "version": "1.8.1",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm@1.8.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-coroutines-core-jvm",
+      "version": "1.9.0",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm@1.9.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-coroutines-guava",
+      "version": "1.10.2",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-guava@1.10.2",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-coroutines-play-services",
+      "version": "1.10.2",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-play-services@1.10.2",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-coroutines-reactive",
+      "version": "1.10.2",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-reactive@1.10.2",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-html-jvm",
+      "version": "0.12.0",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-html-jvm@0.12.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-io-bytestring",
+      "version": "0.8.2",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-io-bytestring@0.8.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-io-bytestring-jvm",
+      "version": "0.8.2",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-io-bytestring-jvm@0.8.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-io-core",
+      "version": "0.8.2",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-io-core@0.8.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-io-core-jvm",
+      "version": "0.8.2",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-io-core-jvm@0.8.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-serialization-bom",
+      "version": "1.7.3",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-serialization-bom@1.7.3",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-serialization-bom",
+      "version": "1.9.0",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-serialization-bom@1.9.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-serialization-core",
+      "version": "1.4.1",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-serialization-core@1.4.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-serialization-core",
+      "version": "1.7.3",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-serialization-core@1.7.3",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-serialization-core",
+      "version": "1.9.0",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-serialization-core@1.9.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-serialization-core-jvm",
+      "version": "1.4.1",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-serialization-core-jvm@1.4.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-serialization-core-jvm",
+      "version": "1.7.3",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-serialization-core-jvm@1.7.3",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-serialization-core-jvm",
+      "version": "1.9.0",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-serialization-core-jvm@1.9.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-serialization-json",
+      "version": "1.4.1",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-serialization-json@1.4.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-serialization-json",
+      "version": "1.9.0",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-serialization-json@1.9.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-serialization-json-io",
+      "version": "1.9.0",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-serialization-json-io@1.9.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-serialization-json-io-jvm",
+      "version": "1.9.0",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-serialization-json-io-jvm@1.9.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-serialization-json-jvm",
+      "version": "1.4.1",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-serialization-json-jvm@1.4.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-serialization-json-jvm",
+      "version": "1.9.0",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-serialization-json-jvm@1.9.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.json",
+      "name": "json",
+      "version": "20261213",
+      "purl": "pkg:maven/org.json/json@20261213",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jspecify",
+      "name": "jspecify",
+      "version": "1.0.0",
+      "purl": "pkg:maven/org.jspecify/jspecify@1.0.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jspecify",
+      "name": "jspecify",
+      "version": "1.0.1",
+      "purl": "pkg:maven/org.jspecify/jspecify@1.0.1",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.junit",
+      "name": "junit-bom",
+      "version": "5.13.3",
+      "purl": "pkg:maven/org.junit/junit-bom@5.13.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.junit.platform",
+      "name": "junit-platform-commons",
+      "version": "1.13.3",
+      "purl": "pkg:maven/org.junit.platform/junit-platform-commons@1.13.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.junit.platform",
+      "name": "junit-platform-engine",
+      "version": "1.13.3",
+      "purl": "pkg:maven/org.junit.platform/junit-platform-engine@1.13.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.junit.platform",
+      "name": "junit-platform-launcher",
+      "version": "1.13.3",
+      "purl": "pkg:maven/org.junit.platform/junit-platform-launcher@1.13.3",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.jvnet.staxex",
+      "name": "stax-ex",
+      "version": "1.8.1",
+      "purl": "pkg:maven/org.jvnet.staxex/stax-ex@1.8.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.lz4",
+      "name": "lz4-java",
+      "version": "1.7.1",
+      "purl": "pkg:maven/org.lz4/lz4-java@1.7.1",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.mozilla",
+      "name": "rhino",
+      "version": "1.7.15",
+      "purl": "pkg:maven/org.mozilla/rhino@1.7.15",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.mozilla.geckoview",
+      "name": "geckoview",
+      "version": "149.0.20260330092855",
+      "purl": "pkg:maven/org.mozilla.geckoview/geckoview@149.0.20260330092855",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.mozilla.geckoview",
+      "name": "geckoview-exoplayer2",
+      "version": "149.0.20260330092855",
+      "purl": "pkg:maven/org.mozilla.geckoview/geckoview-exoplayer2@149.0.20260330092855",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.opentest4j",
+      "name": "opentest4j",
+      "version": "1.3.0",
+      "purl": "pkg:maven/org.opentest4j/opentest4j@1.3.0",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.ow2.asm",
+      "name": "asm",
+      "version": "9.9",
+      "purl": "pkg:maven/org.ow2.asm/asm@9.9",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.ow2.asm",
+      "name": "asm-analysis",
+      "version": "9.9",
+      "purl": "pkg:maven/org.ow2.asm/asm-analysis@9.9",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.ow2.asm",
+      "name": "asm-commons",
+      "version": "9.9",
+      "purl": "pkg:maven/org.ow2.asm/asm-commons@9.9",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.ow2.asm",
+      "name": "asm-tree",
+      "version": "9.9",
+      "purl": "pkg:maven/org.ow2.asm/asm-tree@9.9",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.reactivestreams",
+      "name": "reactive-streams",
+      "version": "1.0.3",
+      "purl": "pkg:maven/org.reactivestreams/reactive-streams@1.0.3",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "org.slf4j",
+      "name": "slf4j-api",
+      "version": "2.0.7",
+      "purl": "pkg:maven/org.slf4j/slf4j-api@2.0.7",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.snakeyaml",
+      "name": "snakeyaml-engine",
+      "version": "3.2",
+      "purl": "pkg:maven/org.snakeyaml/snakeyaml-engine@3.2",
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "group": "org.yaml",
+      "name": "snakeyaml",
+      "version": "2.2",
+      "purl": "pkg:maven/org.yaml/snakeyaml@2.2",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "group": "oro",
+      "name": "oro",
+      "version": "2.0.8",
+      "purl": "pkg:maven/oro/oro@2.0.8",
+      "scope": "excluded"
+    }
+  ]
+}
