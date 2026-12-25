@@ -515,17 +515,22 @@ internal class GuestTorIsolationRelay(
         val token = value.substring(separator + 1)
         if (token.isEmpty() || token.length > MAX_PROXY_AUTHORIZATION_CHARS || token.any(Char::isWhitespace)) return false
         val supplied = runCatching { Base64.getDecoder().decode(token) }.getOrNull() ?: return false
-        val expected = synchronized(lock) {
-            if (!running) return false
-            val username = clientUsername ?: return false
-            val password = clientPassword ?: return false
-            username + byteArrayOf(COLON.toByte()) + password
-        }
+        var expected: ByteArray? = null
         return try {
-            supplied.size == expected.size && MessageDigest.isEqual(expected, supplied)
+            expected = synchronized(lock) {
+                if (!running) null
+                else {
+                    val username = clientUsername
+                    val password = clientPassword
+                    if (username == null || password == null) null
+                    else username + byteArrayOf(COLON.toByte()) + password
+                }
+            }
+            val expectedBytes = expected ?: return false
+            supplied.size == expectedBytes.size && MessageDigest.isEqual(expectedBytes, supplied)
         } finally {
             supplied.fill(0)
-            expected.fill(0)
+            expected?.fill(0)
         }
     }
 
