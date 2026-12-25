@@ -12,9 +12,9 @@ This file supplements the roadmap. It does not replace or rewrite it. Checkboxes
 | Item | Verified value |
 |---|---|
 | `main` | `1f995d9d0734401a7b18799fd70a2473943bd86e` |
-| PR #224 head | `bbbc461679cf2c82c59a490024e47eb9cf3b6cb4` |
-| PR #215 head before shutdown-race fix | `d3660ee4c3e864a8782742647e2cdcc2fe62d92c` |
-| PR #215 latest implementation commit | `f7befccfa6baa4257ef4cac15ac40b8e8c74fcf0` |
+| PR #224 current head | `845e67ab788ac72c47c9e2d9e500a318c0222913` |
+| PR #215 current head | `c49c82d77fa9569edca6864f92d02e542e961cd6` |
+| PR #215 initial audit commit | `d3660ee4c3e864a8782742647e2cdcc2fe62d92c` |
 | PR #224 status | Open, not merged; roadmap exists on its head and is absent from `main`. |
 | PR #215 status | Open, not merged; implementation is not present on `main`. |
 | Isolation contract | Guest-only GeckoView; Tor-only and fail-closed; relay identity keyed by destination eTLD+1, not top-level first-party context. |
@@ -69,19 +69,19 @@ These are run after the 20 implementation work packages, not substituted by the 
 
 ### Source and review evidence
 
-- PR #224 contains only the added roadmap file in its current diff; it is documentation-only and unmerged.
+- PR #224 is documentation-only and unmerged; its diff now preserves the original roadmap and adds this separate checklist/evidence ledger.
 - PR #215 adds the authenticated relay, control coordinator, RSA bootstrap/authentication, Guest Gecko integration, regression tests, CI instrumentation coverage and security/progress docs. These files are on its feature branch, not `main`.
 - PR #215 inline thread retrieval returned 22 threads. Twenty are resolved; two remain open but outdated: a CodeRabbit navigation/site-identity architecture thread and a GitHub Actions task-execution thread. The former must remain an explicit architecture decision until destination-site vs top-level-site policy is accepted; the latter's current source disposition must be verified before resolving.
 - The latest PR #215 Android CI run before the latest fix (run `51728975001`) executed 413 unit tests and failed one test:
   `GuestTorIsolationRelayTest.concurrentConnectionsToOneDestinationSiteKeepOneIdentity`.
   Its XML stack trace showed `NoSuchElementException` while `GuestTorIsolationRelay.close()` called `sockets.toList()` on a concurrently changing `ConcurrentHashMap` key set.
-- Commit `f7befccfa6baa4257ef4cac15ac40b8e8c74fcf0` replaces all five concurrent set snapshots with `ArrayList(sockets)` (which uses the collection's array snapshot) and adds `closeSnapshotsSocketsSafelyDuringConcurrentTunnelTeardown`, a five-round concurrent teardown regression test.
+- Commit `f7befccfa6baa4257ef4cac15ac40b8e8c74fcf0` replaces all five concurrent set snapshots with `ArrayList(sockets)` (which uses the collection's array snapshot) and adds `closeSnapshotsSocketsSafelyDuringConcurrentTunnelTeardown`, a five-round concurrent teardown regression test. Commit `b9df0f8ee4ec7de2f2ad0e10340411e32f743b70` adds loopback, malformed-header and IDN tests. Commits `7e8d866ce0947338969f9d005c38fe580f2af64d` and `c49c82d77fa9569edca6864f92d02e542e961cd6` zero consumed/expired RSA challenge buffers on all return paths.
 
 ### CI evidence
 
 | Run | Result |
 |---|---|
-| PR #215 Android CI run `51728975001` | **Failure** — 412 passed, 1 failed; fixed in subsequent commit, rerun pending. |
+| PR #215 Android CI run `51728975001` | **Failure** — 412 passed, 1 failed; fixed in subsequent commit. |
 | PR #215 CodeQL run `51728975004` | Success on prior head. |
 | PR #215 Shared Core run `51728975005` | Success on prior head. |
 | PR #215 Release Readiness run `51728975007` | Success on prior head. |
@@ -181,3 +181,57 @@ The source roadmap contains **35 implementation/merge checkboxes** (Stage 1: 9; 
 - [ ] **V4 — Final independent acceptance audit:** independently re-run the roadmap acceptance matrix on the final PR head and resulting main commit.
 
 V1–V4 have not yet been declared complete. The available external reviewer limitations above must be disclosed in the final record.
+
+
+## 8. Independent verification execution results
+
+### V1 — Architecture audit
+
+**Source-level result: no direct cross-mode Tor inheritance or direct-fallback path was found in the inspected current branch.**
+
+- `IsolatedGeckoActivity` constructs and starts `GuestTorServiceController` only when `mode == GUEST`; Private mode starts Gecko without Tor.
+- `IsolatedGeckoRuntimeOwner` creates a unique profile for each isolated runtime and writes `GeckoTorRuntimeConfig` only for Guest. Guest and Private context IDs are distinct.
+- Guest Gecko HTTP/SSL proxy endpoints point to the loopback authenticated relay. Proxy bypass list is empty and `network.proxy.failover_direct=false`.
+- The relay connects upstream to Tor SOCKS with RFC 1929 auth and sends domain names as SOCKS domain destinations for remote DNS. It binds to loopback and an ephemeral port.
+- Tor READY requires bootstrap, a valid SOCKS port, SOCKS username/password capability, control initialization, and a verified Tor exit; `STATUS_ON` alone is insufficient.
+- Tor-loss handling closes the relay before suspending Gecko, cancels Guest network operations, and requires verified recovery.
+- 1VPN uses a separate browser SOCKS configuration and is not Android-wide VPNService.
+- **Architecture limitation:** SOCKS identity is destination-site eTLD+1 keyed, not top-level first-party partitioned. Do not claim Tor Browser-equivalent circuit isolation.
+
+PR-Agent's latest full review on PR #215 head `c49c82d` reports no security concerns and no major issues; it also recorded the partial-pump semaphore finding as resolved. CodeRabbit's latest manual review request has not received a response and its app check remains skipped. Therefore V1 is source-level/PR-Agent reviewed, not fully independently signed off.
+
+### V2 — Network-leak verification
+
+- API 34 instrumentation test `GuestTorGeckoProxyAuthInstrumentedTest.geckoViewAuthenticatesProxyAndDoesNotFallBackDirectly` uses a loopback proxy challenge and a direct-origin canary. It asserts that GeckoView requests proxy credentials only after a 407 challenge and does not fall back to the direct canary after proxy failure.
+- JVM tests cover SOCKS remote-domain forwarding, onion destination forwarding, fail-closed Tor loss/recovery, IPv6 address handling, and Guest-only preferences (including WebRTC/HTTP3 restrictions).
+- **Not verified:** packet-level DNS, IPv4/IPv6, WebRTC, UDP/QUIC, background requests, Tor exit IP and real circuit behavior on a physical device. V2 remains partial.
+
+### V3 — Dependency and supply-chain audit
+
+- GitHub Dependabot query returned **zero open alerts** for the repository.
+- GitHub Dependency Graph generated an SPDX SBOM, but it describes `main`, contains only 19 package records (mostly pinned GitHub Actions plus a Cargo URL package), and explicitly warns that exact versions could not be resolved for some packages. It does **not** provide a complete Gradle/Maven inventory for the PR #215 branch.
+- `gradle/libs.versions.toml` pins the direct Android/Gecko/Tor/OkHttp/Guava/JUnit versions; Gradle wrapper distribution has a SHA-256 checksum; workflow actions are SHA-pinned.
+- No Gradle dependency lockfiles or Gradle verification metadata were found under `gradle/` or repository root. Transitive dependency resolution is therefore not fully locked.
+- Semgrep repository scans are unavailable to the connected organization because its plan does not include the required scan feature. V3 remains partial pending a complete feature-branch SBOM/lockfile and advisory scan.
+
+### V4 — Final independent acceptance audit
+
+**Pending.** It cannot pass until the final implementation head has green Android unit/instrumentation/build checks, required CodeQL/structure/Rust/web contexts, review dispositions and approvals, approved merges, and a recheck of the resulting `main` commit. It is not complete merely because this checklist exists.
+
+## 9. Latest CI and review snapshot
+
+For PR #215 head `c49c82d77fa9569edca6864f92d02e542e961cd6`:
+- Android CI run `51730850849`: unit tests and ABI-split debug APK build passed; optimized release build is still in progress at last check.
+- CodeQL run `51730850871`: success.
+- Shared Core run `51730850837`: success.
+- Desktop/iOS run `51730850809`: success.
+- Release Readiness run `51730850856`: success.
+- PR Agent run `51730850970`: success; current review says no security concerns/no major issues and records the semaphore issue as resolved.
+- CodeRabbit check: skipped; manual requests were posted at [comment 8057088823](https://github.com/lelouchvibritannia869-art/Nova-Browser/pull/215#issuecomment-8057088823) and have not received a bot response.
+
+For PR #224 head `845e67ab788ac72c47c9e2d9e500a318c0222913`:
+- Shared Core `51731177983`, Desktop/iOS `51731178123`, Release Readiness `51731177961`, PR Agent `51731178072`, and CodeQL `51731177987` are successful.
+- Android CI `51731177962` is still in progress.
+- PR Agent says no relevant tests (documentation-only PR), no security concerns and no major issues.
+- CodeRabbit check is skipped; manual request [comment 8057088779](https://github.com/lelouchvibritannia869-art/Nova-Browser/pull/224#issuecomment-8057088779) has no bot response.
+- Neither PR is merged. The review-thread resolution API rejected the current token's permissions; the two stale/outdated PR #215 threads have a source-backed disposition comment but remain open/outdated.
