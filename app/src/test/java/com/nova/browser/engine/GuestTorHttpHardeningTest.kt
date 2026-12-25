@@ -14,11 +14,12 @@ import java.net.Socket
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.util.Base64
+import java.util.IdentityHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 
 class GuestTorHttpHardeningTest {
-    private val ports = mutableMapOf<GuestTorIsolationRelay, Int>()
+    private val ports = IdentityHashMap<GuestTorIsolationRelay, Int>()
 
     @Test
     fun rejectsMalformedRequestLinesAndMethods() = rejected(
