@@ -235,3 +235,20 @@ For PR #224 head `845e67ab788ac72c47c9e2d9e500a318c0222913`:
 - PR Agent says no relevant tests (documentation-only PR), no security concerns and no major issues.
 - CodeRabbit check is skipped; manual request [comment 8057088779](https://github.com/lelouchvibritannia869-art/Nova-Browser/pull/224#issuecomment-8057088779) has no bot response.
 - Neither PR is merged. The review-thread resolution API rejected the current token's permissions; the two stale/outdated PR #215 threads have a source-backed disposition comment but remain open/outdated.
+
+
+## 10. CI refresh after the latest implementation tests
+
+At the latest report inspection for PR #215 head `c49c82d77fa9569edca6864f92d02e542e961cd6`:
+
+- Android unit-test reports: **425 tests, 85 suites, 0 failures, 0 errors, 0 skipped**.
+- Guest Tor-related suites: **100 tests, 0 failures/errors**.
+- `GuestTorIsolationRelayTest`: 37 tests, 0 failures/errors.
+- `GuestTorRsaAuthenticationTest`: 9 tests, 0 failures/errors.
+- Kotlin style/static-analysis workflow step completed successfully, but the configured Gradle task is report-only (`ignoreFailures=true` and Detekt `failOnSeverity=Never`); this is not proof of a zero-warning lint baseline.
+- ABI-split debug APK build: passed.
+- Optimized release APK build: still running at the last status poll; APK-size budget and API 34/API 29 instrumentation have not yet completed.
+
+PR #215 checks on `c49c82d`: CodeQL, Shared Core CI, Desktop/iOS CI, Release Readiness and PR Agent are successful; Android CI remains in progress. PR #224 checks on `5ea2889`: Shared Core, Desktop/iOS, Release Readiness and PR Agent are successful; Android CI and CodeQL remain in progress.
+
+CodeRabbit has not produced a new review on either current head. Its existing bot comments report that the included OSS review limit was reached; manual review requests remain unanswered. The two outdated PR #215 review threads have a source-backed disposition comment, but the connected GitHub review API denied thread-resolution permission. No PR is merged.
