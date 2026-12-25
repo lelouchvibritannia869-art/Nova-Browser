@@ -134,6 +134,27 @@ class GuestTorHttpHardeningTest {
         }
     }
 
+    @Test
+    fun restartedRelayRejectsCredentialsFromThePreviousInstance() {
+        var stale = ""
+        withRelay { relay, _ ->
+            val old = requireNotNull(relay.clientCredentialsOrNull())
+            stale = Base64.getEncoder().encodeToString("${old.username}:${old.password}".toByteArray())
+        }
+        withRelay { relay, tor ->
+            Socket(InetAddress.getByName("127.0.0.1"), ports.getValue(relay)).use { socket ->
+                socket.soTimeout = 3_000
+                socket.getOutputStream().write(
+                    "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: Basic $stale\r\n\r\n"
+                        .toByteArray(),
+                )
+                val status = socket.getInputStream().bufferedReader().readLine()
+                assertEquals("HTTP/1.1 407 Proxy Authentication Required", status)
+            }
+            assertEquals(0, tor.connections)
+        }
+    }
+
     private fun rejected(vararg requestLines: String) {
         requestLines.forEach { line ->
             withRelay { relay, tor ->
