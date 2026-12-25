@@ -16,6 +16,7 @@ import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -373,6 +374,41 @@ class GuestTorIsolationRelayTest {
                 awaitRecords(tor, 8)
                 assertEquals(1, tor.records.map { it.username }.distinct().size)
                 assertEquals(1, tor.records.map { it.password }.distinct().size)
+            }
+        }
+    }
+
+    @Test
+    fun closeSnapshotsSocketsSafelyDuringConcurrentTunnelTeardown() {
+        FakeTorSocksServer(holdOpen = true).use { tor ->
+            repeat(5) { iteration ->
+                val relay = GuestTorIsolationRelay(tor.port) { true }
+                val tunnels = mutableListOf<Socket>()
+                val pool = Executors.newFixedThreadPool(8)
+                try {
+                    relay.start()
+                    assertTrue(relay.activateSiteForUri("https://example.com"))
+                    val futures = (0 until 8).map { index ->
+                        pool.submit<Socket> { openConnect(relay, "asset$index.example.com:443") }
+                    }
+                    futures.forEach { tunnels += it.get(20, TimeUnit.SECONDS) }
+                    awaitRecords(tor, (iteration + 1) * 8)
+
+                    val start = CountDownLatch(1)
+                    val closeTasks = tunnels.map { tunnel ->
+                        pool.submit {
+                            start.await()
+                            runCatching { tunnel.close() }
+                        }
+                    }
+                    start.countDown()
+                    relay.close()
+                    closeTasks.forEach { it.get(5, TimeUnit.SECONDS) }
+                } finally {
+                    tunnels.forEach { runCatching { it.close() } }
+                    relay.close()
+                    pool.shutdownNow()
+                }
             }
         }
     }

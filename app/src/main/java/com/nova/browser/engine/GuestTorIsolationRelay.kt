@@ -184,7 +184,7 @@ internal class GuestTorIsolationRelay(
             generation += 1L
             val token = generation
             pendingSiteNavigation = PendingSiteNavigation(token, targetSite, previousSite, previousNonce)
-            token to sockets.toList()
+            token to snapshotSockets()
         }
         transition.second.forEach(::closeTracked)
         return GuestTorNavigationStart(true, transition.first)
@@ -212,7 +212,7 @@ internal class GuestTorIsolationRelay(
             identityNonce = pending.previousNonce
             generation += 1L
             pendingSiteNavigation = null
-            sockets.toList()
+            snapshotSockets()
         }
         staleSockets.forEach(::closeTracked)
         return true
@@ -241,7 +241,7 @@ internal class GuestTorIsolationRelay(
             pendingSiteNavigation = null
             activeSite = normalized
             generation += 1L
-            sockets.toList()
+            snapshotSockets()
         }
         staleSockets.forEach(::closeTracked)
         return isRunningAndReady()
@@ -263,7 +263,7 @@ internal class GuestTorIsolationRelay(
             pendingSiteNavigation = null
             identityNonce = randomToken()
             generation += 1L
-            val stale = sockets.toList()
+            val stale = snapshotSockets()
 
             if (rsaAuthenticator.rotateRelayIdentity()) {
                 replacementCredentials = runCatching {
@@ -932,6 +932,9 @@ internal class GuestTorIsolationRelay(
         return bytes
     }
 
+    /** ConcurrentHashMap-backed set snapshots must use toArray, not size-then-iterate. */
+    private fun snapshotSockets(): List<Socket> = ArrayList(sockets)
+
     private fun closeTracked(socket: Socket) {
         sockets.remove(socket)
         runCatching { socket.close() }
@@ -949,7 +952,7 @@ internal class GuestTorIsolationRelay(
             activeSite = null
             pendingSiteNavigation = null
             generation += 1L
-            staleSockets = sockets.toList()
+            staleSockets = snapshotSockets()
             sockets.clear()
             tunnelWorkers.queue.clear()
             clientUsername?.fill(0)
