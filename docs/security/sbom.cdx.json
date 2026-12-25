@@ -1685,8 +1685,8 @@
       "type": "library",
       "group": "com.google.errorprone",
       "name": "error_prone_annotations",
-      "version": "2.50.0",
-      "purl": "pkg:maven/com.google.errorprone/error_prone_annotations@2.50.0",
+      "version": "2.52.0",
+      "purl": "pkg:maven/com.google.errorprone/error_prone_annotations@2.52.0",
       "scope": "required"
     },
     {
@@ -1821,16 +1821,8 @@
       "type": "library",
       "group": "com.google.guava",
       "name": "guava",
-      "version": "33.4.8-android",
-      "purl": "pkg:maven/com.google.guava/guava@33.4.8-android",
-      "scope": "excluded"
-    },
-    {
-      "type": "library",
-      "group": "com.google.guava",
-      "name": "guava",
-      "version": "33.7.2-jre",
-      "purl": "pkg:maven/com.google.guava/guava@33.7.2-jre",
+      "version": "33.8.0-android",
+      "purl": "pkg:maven/com.google.guava/guava@33.8.0-android",
       "scope": "required"
     },
     {
@@ -3295,14 +3287,6 @@
       "name": "json",
       "version": "20261213",
       "purl": "pkg:maven/org.json/json@20261213",
-      "scope": "excluded"
-    },
-    {
-      "type": "library",
-      "group": "org.jspecify",
-      "name": "jspecify",
-      "version": "1.0.0",
-      "purl": "pkg:maven/org.jspecify/jspecify@1.0.0",
       "scope": "excluded"
     },
     {
