@@ -133,6 +133,7 @@ internal class GuestTorControlCoordinator(
             connection.setEventHandler(object : EventHandler {
                 override fun circuitStatus(status: String, circID: String, path: String) {
                     synchronized(stateLock) {
+                        if (closed.get()) return@synchronized
                         if (status == "CLOSED" || status == "FAILED") circuits.remove(circID)
                         else circuits[circID] = status
                         refreshTracker.recordCircuit(circID)
@@ -141,6 +142,7 @@ internal class GuestTorControlCoordinator(
                 }
                 override fun streamStatus(status: String, streamID: String, target: String) {
                     synchronized(stateLock) {
+                        if (closed.get()) return@synchronized
                         if (status == "CLOSED" || status == "FAILED") streams.remove(streamID)
                         else streams[streamID] = status
                         refreshTracker.recordStream(streamID)
@@ -149,6 +151,7 @@ internal class GuestTorControlCoordinator(
                 }
                 override fun orConnStatus(status: String, orName: String) {
                     synchronized(stateLock) {
+                        if (closed.get()) return@synchronized
                         if (status == "CLOSED" || status == "FAILED") relays.remove(orName)
                         else relays[orName] = status
                         refreshTracker.recordRelay(orName)
@@ -187,17 +190,36 @@ internal class GuestTorControlCoordinator(
 
     fun refresh(): Boolean = submit({ refreshNow() })
 
+    private inner class ControlCommand(
+        private val action: () -> Unit,
+        private val onComplete: (Result<Unit>) -> Unit,
+    ) : Runnable {
+        private val completed = AtomicBoolean(false)
+
+        override fun run() {
+            val result = when {
+                closed.get() -> Result.failure(IllegalStateException("Tor control is closed."))
+                commandChannelFailed.get() -> Result.failure(
+                    IllegalStateException("Tor control stopped responding; reconnect Guest Tor before retrying."),
+                )
+                else -> executeCommandWithTimeout(action)
+            }
+            complete(result)
+        }
+
+        fun cancelBeforeExecution() {
+            complete(Result.failure(CancellationException("Tor control closed before the queued command could run.")))
+        }
+
+        private fun complete(result: Result<Unit>) {
+            if (completed.compareAndSet(false, true)) runCatching { onComplete(result) }
+        }
+    }
+
     private fun submit(action: () -> Unit, onComplete: (Result<Unit>) -> Unit = {}): Boolean {
         if (!started.get() || closed.get() || commandChannelFailed.get()) return false
         return try {
-            commands.execute {
-                val result = when {
-                    closed.get() -> Result.failure(IllegalStateException("Tor control is closed."))
-                    commandChannelFailed.get() -> Result.failure(IllegalStateException("Tor control stopped responding; reconnect Guest Tor before retrying."))
-                    else -> executeCommandWithTimeout(action)
-                }
-                runCatching { onComplete(result) }
-            }
+            commands.execute(ControlCommand(action, onComplete))
             true
         } catch (_: RejectedExecutionException) {
             false
@@ -320,19 +342,26 @@ internal class GuestTorControlCoordinator(
         if (!closed.compareAndSet(false, true)) return
         startupCancellation.getAndSet(null)?.set(true)
         val startupWorker = startupThread.getAndSet(null)
+        val commandWorker = commandThread.getAndSet(null)
         startupWorker?.interrupt()
-        commandThread.getAndSet(null)?.interrupt()
+        commandWorker?.interrupt()
         synchronized(stateLock) { refreshTracker.cancel() }
-        // Interrupt a command stuck waiting for Tor, then fail the queued ones here.
-        commands.shutdownNow().forEach { it.run() }
+        // Discard queued actions without executing Tor commands on the closing
+        // thread. Their callbacks still receive one terminal cancellation result.
+        commands.shutdownNow().forEach { task ->
+            (task as? ControlCommand)?.cancelBeforeExecution()
+        }
         // TorService owns the connection. Restore its event subscription only after
-        // Nova's startup worker exits; concurrent control commands would corrupt the
-        // line-oriented control protocol. Never close or shut down Tor itself here.
-        runCatching { connection.setEventHandler(null) }
+        // startup and command workers have exited; never block Activity teardown on
+        // the shared line-oriented control connection.
         Thread(
             {
                 if (startupWorker != null) runCatching { startupWorker.join(STARTUP_SHUTDOWN_WAIT_MS) }
-                if (startupWorker?.isAlive != true) {
+                if (commandWorker != null) runCatching { commandWorker.join(STARTUP_SHUTDOWN_WAIT_MS) }
+                // Handler removal may wait on the shared control lock, so keep it
+                // on this daemon cleanup thread rather than Activity teardown.
+                runCatching { connection.setEventHandler(null) }
+                if (startupWorker?.isAlive != true && commandWorker?.isAlive != true) {
                     runCatching { connection.setEvents(listOf("STATUS_CLIENT")) }
                 }
             },

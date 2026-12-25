@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -20,6 +21,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
@@ -66,6 +69,36 @@ jobs:
         run: ./gradlew --no-daemon :app:assembleDebug
       - name: Build optimized release APKs
         run: ./gradlew --no-daemon :app:assembleRelease
+      - name: Check SonarQube configuration
+        id: sonar-config
+        shell: bash
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+        run: |
+          if [[ -n "$SONAR_TOKEN" && -n "$SONAR_PROJECT_KEY" && -n "$SONAR_ORGANIZATION" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::SonarQube Cloud scan skipped. Configure SONAR_TOKEN secret and SONAR_PROJECT_KEY / SONAR_ORGANIZATION repository variables to enable it."
+          fi
+      - name: Run SonarQube Cloud analysis
+        if: steps.sonar-config.outputs.enabled == 'true'
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+        with:
+          args: >-
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
+            -Dsonar.sources=app/src/main/java,core
+            -Dsonar.tests=app/src/test,app/src/androidTest,core/browser-policy/src/test
+            -Dsonar.test.inclusions=**/src/test/**,**/src/androidTest/**
+            -Dsonar.exclusions=**/build/**,**/generated/**
+            -Dsonar.java.binaries=**/build/tmp/kotlin-classes/**,**/build/intermediates/javac/**/classes
+            -Dsonar.kotlin.detekt.reportPaths=app/build/reports/detekt/detekt.xml,core/browser-policy/build/reports/detekt/detekt.xml
       - name: Enforce 250 MB release APK budget
         shell: bash
         run: |
@@ -116,6 +149,26 @@ jobs:
             cp -r app/build/reports/androidTests/connected/debug/. app/build/proxy-auth/report/
             cp -r app/build/outputs/androidTest-results/connected/debug/. app/build/proxy-auth/results/
             ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notClass=com.nova.browser.engine.GuestTorGeckoProxyAuthInstrumentedTest --stacktrace --info
+            mkdir -p app/build/api34-instrumentation/report app/build/api34-instrumentation/results
+            cp -r app/build/reports/androidTests/connected/debug/. app/build/api34-instrumentation/report/
+            cp -r app/build/outputs/androidTest-results/connected/debug/. app/build/api34-instrumentation/results/
+      - name: Run RSA bootstrap provider compatibility test on minimum API 29 emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 29
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          cores: 2
+          ram-size: 2048M
+          heap-size: 512M
+          emulator-boot-timeout: 900
+          disable-animations: true
+          script: |
+            ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nova.browser.engine.GuestTorRsaAuthenticationInstrumentedTest --stacktrace --info
+            mkdir -p app/build/api29-instrumentation/report app/build/api29-instrumentation/results
+            cp -r app/build/reports/androidTests/connected/debug/. app/build/api29-instrumentation/report/
+            cp -r app/build/outputs/androidTest-results/connected/debug/. app/build/api29-instrumentation/results/
       - name: Upload Android instrumentation test reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -125,6 +178,8 @@ jobs:
             app/build/reports/androidTests/connected/debug
             app/build/outputs/androidTest-results/connected/debug
             app/build/proxy-auth
+            app/build/api34-instrumentation
+            app/build/api29-instrumentation
           if-no-files-found: warn
       - name: Upload debug APK artifact
         if: always()
