@@ -23,6 +23,18 @@ import java.util.concurrent.atomic.AtomicReference
 
 class GuestTorIsolationRelayTest {
     @Test
+    fun relayBindsOnlyToLoopbackOnAnEphemeralPort() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(port in 1..65_535)
+                assertEquals(port, relay.localPort)
+                assertEquals("127.0.0.1", relay.listenerAddressForTests())
+            }
+        }
+    }
+
+    @Test
     fun authenticatedProxyUsesDestinationSiteIdentityForThirdPartyResources() {
         FakeTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
@@ -106,9 +118,11 @@ class GuestTorIsolationRelayTest {
                 assertTrue(relay.activateSiteForUri("https://example.com"))
                 openConnect(relay, "192.0.2.10:443").use { }
                 openConnect(relay, "[2001:db8::1]:443").use { }
-                awaitRecords(tor, 2)
+                openConnect(relay, "xn--bcher-kva.example:443").use { }
+                awaitRecords(tor, 3)
                 assertEquals("192.0.2.10", tor.records[0].destinationHost)
                 assertEquals("2001:db8:0:0:0:0:0:1", tor.records[1].destinationHost)
+                assertEquals("xn--bcher-kva.example", tor.records[2].destinationHost)
             }
         }
     }
@@ -409,6 +423,25 @@ class GuestTorIsolationRelayTest {
                     relay.close()
                     pool.shutdownNow()
                 }
+            }
+        }
+    }
+
+    @Test
+    fun controlCharactersAndOversizedHeadersAreRejectedBeforeOpeningTor() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                val token = Base64.getEncoder().encodeToString(
+                    "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+                )
+                val prefix = "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n" +
+                    "Proxy-Authorization: Basic $token\r\n"
+                assertRawRequestClosed(relay.localPort, prefix + "X-Invalid: value\u0001\r\n\r\n")
+                assertRawRequestClosed(relay.localPort, prefix + "X-Oversized: ${"a".repeat(17 * 1024)}\r\n\r\n")
+                assertEquals(0, tor.records.size)
             }
         }
     }
@@ -830,6 +863,21 @@ class GuestTorIsolationRelayTest {
                 echoed.write(buffer, 0, count)
             }
             return String(echoed.toByteArray(), StandardCharsets.ISO_8859_1)
+        }
+    }
+
+    private fun assertRawRequestClosed(port: Int, request: String) {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+            socket.soTimeout = 3_000
+            socket.getOutputStream().write(request.toByteArray(StandardCharsets.ISO_8859_1))
+            socket.getOutputStream().flush()
+            val closed = try {
+                socket.getInputStream().read() == -1
+            } catch (_: java.net.SocketException) {
+                true
+            }
+            assertTrue("Malformed proxy request must be closed before Tor is contacted", closed)
         }
     }
 

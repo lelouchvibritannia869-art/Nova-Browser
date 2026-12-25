@@ -281,6 +281,7 @@ internal class GuestTorIsolationRelay(
     }
 
     internal fun activeSiteForTests(): String? = synchronized(lock) { activeSite }
+    internal fun listenerAddressForTests(): String? = synchronized(lock) { listener?.inetAddress?.hostAddress }
 
 
     private fun acceptLoop(server: ServerSocket) {
