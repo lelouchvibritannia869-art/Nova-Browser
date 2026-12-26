@@ -15,3 +15,12 @@ This does not make Nova equivalent to Tor Browser and is not an anonymity audit.
 Phase 5 applies additional Guest-only Gecko restrictions: IPv6 resolver disablement, HTTP/3 and Alt-Svc disablement, speculative predictor/prefetch suppression, and strict cross-origin referrer trimming. SOCKS remote DNS, empty proxy-bypass list, no direct failover, and disabled WebRTC remain required. These settings are not applied to 1VPN or Private mode. CI assertions cover the generated configuration; device-level DNS, IPv6, QUIC/UDP and WebRTC leak tests remain required before any end-to-end claim.
 
 Phase 6 uses the authenticated `TorControlConnection` already owned by Guardian Project `TorService`. Nova preserves the `STATUS_CLIENT` subscription required by that service and adds circuit, stream and OR-connection events. The status surface exposes counts and bootstrap summary only, not destinations or circuit paths. New Circuit requests `SIGNAL NEWNYM`; New Identity additionally rotates Nova's per-site SOCKS credentials and closes active relay streams. Tor may rate-limit NEWNYM, and neither action promises immediate migration of existing connections. TorService retains ownership of the daemon and control socket; Nova restores the service's status-only event subscription when its coordinator closes.
+
+
+## Delivery status and acceptance boundary — 2026-12-26
+
+The Guest Tor implementation is consolidated in PR #215 (head `c873c5c13befd516181493f377660e6adc48ddc9`), which was synchronized with main SHA `7eb71a0a316005ff95f95cfbf105e133e65a7e62`. The JVM suite passed 506 tests with zero failures/errors/skips; 180 tests cover Guest Tor and network isolation. Kotlin analysis, CodeQL, repository structure, Rust and web checks passed. Debug/release APKs built and the 250 MB budget check passed.
+
+The PR remains open and blocked. API 34 instrumentation was in progress and API 29 RSA-provider compatibility was pending; macOS AAPT2 and macOS/iOS checks were queued. Qodo PR-Agent ran successfully; CodeRabbit was skipped on the current head; Greptile could not access the repository through the SCM. SonarQube and Semgrep were unavailable for the documented credential/plan reasons.
+
+Routing and isolation claims in this document are software/source-level only. Relay identity is keyed by destination-site eTLD+1, not the top-level first-party site. Physical Android-device acceptance and real-world DNS/WebRTC/IPv6/UDP/QUIC leak observation remain pending; no anonymity or Tor Browser equivalence claim is made.

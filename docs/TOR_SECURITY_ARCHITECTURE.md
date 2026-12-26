@@ -121,3 +121,16 @@ All HTTP absolute-form, CONNECT and SOCKS5 destination construction passes throu
 Hostnames are canonicalized to lowercase IDNA A-labels but are never passed to the device resolver. They are encoded as SOCKS5 `ATYP=DOMAIN` so Tor performs remote DNS resolution. Numeric public IPv4/IPv6 literals are encoded as their binary SOCKS address types. No local DNS fallback is permitted. The policy intentionally does not locally resolve hostnames to guess their eventual IP address; doing so would violate the remote-DNS invariant and introduce a DNS leak. Special-use local hostnames are rejected by suffix/name policy, while arbitrary public hostnames remain usable through Tor.
 
 Regression coverage checks loopback, unspecified, private, link-local, shared, multicast, mapped/compatible IPv6, malformed IPv4/IPv6 and hostname forms; validates both HTTP and CONNECT rejection before any Tor SOCKS request; confirms public mapped IPv4 normalization and domain-name SOCKS encoding; and verifies proxy-auth redaction, stripping and relay-lifecycle revocation.
+
+
+## Delivery verification boundary — 2026-12-26
+
+The consolidated implementation reviewed for this checkpoint is PR #215 at `c873c5c13befd516181493f377660e6adc48ddc9`. Source and automated JVM tests support the following implementation-level statements: Guest-only routing policy; fail-closed readiness transitions; loopback listener with ephemeral port; mandatory per-relay proxy authentication; strict HTTP/CONNECT and WebSocket admission; SOCKS5 username/password negotiation with hostname forwarding as SOCKS `ATYP=DOMAIN`; bounded worker/tunnel resources; credential redaction and relay-lifecycle revocation; and cross-mode policy regressions.
+
+The JVM suite passed 506 tests (0 failures/errors/skips), including 180 Guest Tor/network-isolation tests. Kotlin analysis, CodeQL workflow, structure, Rust and web checks passed. Debug and release APK builds plus the 250 MB budget check passed. API 34 instrumentation was still running and API 29 RSA compatibility was pending at the checkpoint; platform matrix jobs were partly queued.
+
+External review status is not fully closed: Qodo PR-Agent ran successfully on this head; CodeRabbit's current-head check was skipped; Greptile could not access the repository on the SCM. SonarQube was skipped due missing `SONAR_TOKEN`, `SONAR_PROJECT_KEY`, and `SONAR_ORGANIZATION`; Semgrep scan tools were unavailable under the connected organization's plan.
+
+**Navigation limitation:** the relay isolates by destination-site eTLD+1. GeckoView's proxy callback does not expose a per-request top-level origin, so this is not top-level-site partitioning.
+
+**Not established by these tests:** physical-device packet behavior, DNS/WebRTC/IPv6/UDP/QUIC leak resistance under real device conditions, background traffic, abnormal process-death cleanup, or anonymity. Those remain pending. Nova is not Tor Browser-equivalent and the Guest route is not Android-wide VPN protection.
