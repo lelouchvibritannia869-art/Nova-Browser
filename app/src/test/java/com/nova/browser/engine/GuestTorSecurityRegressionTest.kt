@@ -132,14 +132,15 @@ class GuestTorSecurityRegressionTest {
 
     private fun assertLocalConnectionClosed(port: Int) {
         Socket().use { socket ->
-            socket.connect(java.net.InetSocketAddress("127.0.0.1", port), 2_000)
-            socket.soTimeout = 2_000
             val closedByPeer = try {
+                socket.connect(java.net.InetSocketAddress("127.0.0.1", port), 2_000)
+                socket.soTimeout = 2_000
                 socket.getInputStream().read() == -1
             } catch (_: java.net.SocketException) {
+                // Connection refused is also the expected result after the listener is invalidated.
                 true
             }
-            assertTrue("Relay must close the rejected local connection", closedByPeer)
+            assertTrue("Relay must close or refuse the invalidated local listener", closedByPeer)
         }
     }
 

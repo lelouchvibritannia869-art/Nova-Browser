@@ -618,7 +618,11 @@ class GuestTorIsolationRelayTest {
                 try {
                     assertSocketClosed(port)
                     Thread.sleep(3_500)
-                    blocked.forEach { socket -> assertEquals(-1, socket.getInputStream().read()) }
+                    blocked.forEach { socket ->
+                        val response = readHttpHeader(socket.getInputStream())
+                        assertTrue("Idle unauthenticated request must time out with 408", response.startsWith("HTTP/1.1 408"))
+                        assertEquals(-1, socket.getInputStream().read())
+                    }
                     openConnect(relay, "after-timeout.example:443").use { }
                     val releaseDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
                     while (relay.activeTunnelReservationsForTests() != 0 && System.nanoTime() < releaseDeadline) Thread.sleep(10)
