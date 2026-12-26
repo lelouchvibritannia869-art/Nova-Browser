@@ -15,11 +15,14 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.util.Base64
 import java.util.IdentityHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 class GuestTorHttpHardeningTest {
     private val ports = IdentityHashMap<GuestTorIsolationRelay, Int>()
+    private val origins = IdentityHashMap<GuestTorIsolationRelay, FakeOrigin>()
 
     @Test
     fun rejectsMalformedRequestLinesAndMethods() = rejected(
@@ -135,6 +138,50 @@ class GuestTorHttpHardeningTest {
         }
     }
 
+
+    @Test
+    fun restartedRelayRejectsCredentialsFromThePreviousInstance() {
+        var stale = ""
+        withRelay { relay, _ ->
+            val old = requireNotNull(relay.clientCredentialsOrNull())
+            stale = Base64.getEncoder().encodeToString("${old.username}:${old.password}".toByteArray())
+        }
+        withRelay { relay, tor ->
+            Socket(InetAddress.getByName("127.0.0.1"), ports.getValue(relay)).use { socket ->
+                socket.soTimeout = 3_000
+                socket.getOutputStream().write(
+                    "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: Basic $stale\r\n\r\n"
+                        .toByteArray(),
+                )
+                val status = socket.getInputStream().bufferedReader().readLine()
+                assertEquals("HTTP/1.1 407 Proxy Authentication Required", status)
+            }
+            assertEquals(0, tor.connections)
+        }
+    }
+
+    @Test
+    fun finishedPlainHttpExchangeClosesAClientThatStaysOpen() = withRelay { relay, _ ->
+        val credentials = requireNotNull(relay.clientCredentialsOrNull())
+        val token = Base64.getEncoder().encodeToString("${credentials.username}:${credentials.password}".toByteArray())
+        Socket(InetAddress.getByName("127.0.0.1"), ports.getValue(relay)).use { socket ->
+            socket.soTimeout = 3_000
+            socket.getOutputStream().write(
+                "GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\nProxy-Authorization: Basic $token\r\n\r\n"
+                    .toByteArray(),
+            )
+            // readBytes returns only on EOF; a tunnel that stays open times out and fails.
+            assertTrue(String(socket.getInputStream().readBytes(), Charsets.ISO_8859_1).endsWith("OK"))
+        }
+    }
+
+    @Test
+    fun credentialsAreRedactedFromDiagnostics() = withRelay { relay, _ ->
+        val credentials = requireNotNull(relay.clientCredentialsOrNull())
+        assertFalse(credentials.toString().contains(credentials.password))
+        assertFalse(credentials.toString().contains(credentials.username))
+    }
+
     private fun rejected(vararg requestLines: String) {
         requestLines.forEach { line ->
             withRelay { relay, tor ->
@@ -153,6 +200,7 @@ class GuestTorHttpHardeningTest {
         FakeOrigin(expectedBody, tunnelBytes).use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 ports[relay] = relay.start()
+                origins[relay] = tor
                 assertTrue(relay.activateSiteForUri("http://example.com"))
                 block(relay, tor)
             }
@@ -178,7 +226,7 @@ class GuestTorHttpHardeningTest {
                     if (count < 0) break
                     reply.write(buffer, 0, count)
                     if (reply.toString("ISO-8859-1").let { it.startsWith("HTTP/1.1 200 Connection") || it.endsWith("OK") }) {
-                        Thread.sleep(400)
+                        if (line.startsWith("CONNECT ")) origins.getValue(relay).awaitTunnelBytes()
                         break
                     }
                 }
@@ -197,6 +245,7 @@ class GuestTorHttpHardeningTest {
         private val bytes = ByteArrayOutputStream()
         private val accepted = CopyOnWriteArrayList<Socket>()
         @Volatile var eofBeforeResponse = false
+        private val tunnelRecorded = CountDownLatch(1)
         val port: Int get() = server.localPort
         val connections: Int get() = accepted.size
 
@@ -210,6 +259,10 @@ class GuestTorHttpHardeningTest {
                     }
                 }
             }
+        }
+
+        fun awaitTunnelBytes() {
+            if (tunnelBytes > 0) check(tunnelRecorded.await(3, TimeUnit.SECONDS)) { "tunnel bytes not received" }
         }
 
         fun received(): String = synchronized(bytes) { bytes.toString("ISO-8859-1") }
@@ -235,6 +288,7 @@ class GuestTorHttpHardeningTest {
             output.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 1, -69))
             if (tunnelBytes > 0) {
                 record(input.exactly(tunnelBytes))
+                tunnelRecorded.countDown()
                 return
             }
             var tail = ""
@@ -254,6 +308,7 @@ class GuestTorHttpHardeningTest {
             }
             output.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK".toByteArray())
             output.flush()
+            socket.close()
         }
 
         private fun record(data: ByteArray) = synchronized(bytes) { bytes.write(data) }
