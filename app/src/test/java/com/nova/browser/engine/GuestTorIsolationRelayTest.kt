@@ -593,6 +593,8 @@ class GuestTorIsolationRelayTest {
                     Thread.sleep(3_500)
                     blocked.forEach { socket -> assertEquals(-1, socket.getInputStream().read()) }
                     openConnect(relay, "after-timeout.example:443").use { }
+                    val releaseDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+                    while (relay.activeTunnelReservationsForTests() != 0 && System.nanoTime() < releaseDeadline) Thread.sleep(10)
                     assertEquals(0, relay.activeTunnelReservationsForTests())
                     awaitRecords(tor, 1)
                 } finally {
