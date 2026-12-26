@@ -836,7 +836,18 @@ internal class GuestTorIsolationRelay(
                 try {
                     tunnelWorkers.execute { pump(client, upstream, context, remainingDirections, closePair, releaseSlot, clientByteLimit) }
                     submitted += 1
-                    tunnelWorkers.execute { pump(upstream, client, context, remainingDirections, closePair, releaseSlot) }
+                    tunnelWorkers.execute {
+                        // A plain-HTTP exchange is over when the origin closes; free the client and slot.
+                        pump(
+                            upstream,
+                            client,
+                            context,
+                            remainingDirections,
+                            closePair,
+                            releaseSlot,
+                            closePairOnEnd = clientByteLimit != null,
+                        )
+                    }
                     submitted += 1
                     true
                 } catch (_: RejectedExecutionException) {
@@ -861,6 +872,7 @@ internal class GuestTorIsolationRelay(
         closePair: () -> Unit,
         releaseSlot: () -> Unit,
         byteLimit: Long? = null,
+        closePairOnEnd: Boolean = false,
     ) {
         try {
             var remaining = byteLimit
@@ -897,6 +909,7 @@ internal class GuestTorIsolationRelay(
                 output.flush()
             }
             runCatching { destination.shutdownOutput() }
+            if (closePairOnEnd) closePair()
         } catch (_: Exception) {
             closePair()
         } finally {
@@ -1067,7 +1080,10 @@ internal class GuestTorIsolationRelay(
     }
 }
 
-internal data class GuestTorProxyCredentials(val username: String, val password: String)
+internal data class GuestTorProxyCredentials(val username: String, val password: String) {
+    /** The generated data-class form would put both secrets into any log or diagnostic. */
+    override fun toString(): String = "GuestTorProxyCredentials(redacted)"
+}
 
 /** eTLD+1 resolver backed by Guava's Public Suffix List data, including private suffixes. */
 @Suppress("MagicNumber", "ReturnCount")
