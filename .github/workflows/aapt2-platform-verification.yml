@@ -29,13 +29,10 @@ jobs:
         include:
           - platform: Linux ARM64
             runner: ubuntu-24.04-arm
-            shell: bash
           - platform: macOS
             runner: macos-15
-            shell: bash
           - platform: Windows
             runner: windows-2022
-            shell: pwsh
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -62,8 +59,13 @@ jobs:
         run: |
           $licenses = ("y`n" * 20)
           $licenses | sdkmanager --licenses
-      - name: Install Android platform and build tools
-        shell: ${{ matrix.shell }}
+      - name: Install Android platform and build tools (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: sdkmanager --install "platforms;android-37.2" "build-tools;37.0.0"
+      - name: Install Android platform and build tools (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: sdkmanager --install "platforms;android-37.2" "build-tools;37.0.0"
       - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
