@@ -165,8 +165,8 @@ internal class GuestTorControlCoordinator(
 
     private fun startBlocking(cancelled: AtomicBoolean, refreshInitialSnapshot: Boolean): Boolean {
         if (closed.get() || cancelled.get() || started.get()) return false
+        val handlerToken = Any()
         return try {
-            val handlerToken = Any()
             activeEventHandler.set(handlerToken)
             connection.setEventHandler(object : EventHandler {
                 override fun circuitStatus(status: String, circID: String, path: String) {
@@ -205,7 +205,6 @@ internal class GuestTorControlCoordinator(
             // while subscribing to the circuit and stream events Nova needs.
             ensureStartupActive(cancelled)
             connection.setEvents(listOf("STATUS_CLIENT", "CIRC", "STREAM", "ORCONN"))
-            ensureStartupActive(cancelled)
             ensureStartupActive(cancelled)
             if (!started.compareAndSet(false, true)) throw CancellationException("Tor control startup was superseded.")
             if (refreshInitialSnapshot) refreshNow(cancelled)
@@ -291,7 +290,10 @@ internal class GuestTorControlCoordinator(
         } catch (error: ExecutionException) {
             Result.failure(error.cause ?: error)
         } finally {
-            commandThread.compareAndSet(worker, null)
+            // Retain a still-running handle after timeout so close() can interrupt it
+            // again. A TorControlConnection wraps TorService-owned streams and cannot
+            // safely be closed by this coordinator.
+            if (!worker.isAlive) commandThread.compareAndSet(worker, null)
         }
     }
 
