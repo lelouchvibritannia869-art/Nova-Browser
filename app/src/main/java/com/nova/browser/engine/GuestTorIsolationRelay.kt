@@ -1158,7 +1158,10 @@ internal class GuestTorIsolationRelay(
         runCatching { server?.close() }
         staleSockets.forEach { runCatching { it.close() } }
         // Release reservations held by queued pump tasks that shutdownNow() will not run.
-        activeTunnelReleases.toList().forEach { runCatching { it.run() } }
+        // Use ConcurrentHashMap-backed toArray snapshot semantics. Kotlin toList()
+        // can size-then-iterate this weakly consistent set and throw if pumps
+        // concurrently remove their release callbacks during shutdown.
+        ArrayList(activeTunnelReleases).forEach { runCatching { it.run() } }
         handshakeWorkers.shutdownNow()
         tunnelWorkers.shutdownNow()
         writeTimeoutScheduler.shutdownNow()

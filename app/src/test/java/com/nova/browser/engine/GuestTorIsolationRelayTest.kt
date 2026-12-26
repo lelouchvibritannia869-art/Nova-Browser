@@ -169,11 +169,21 @@ class GuestTorIsolationRelayTest {
             val relay = GuestTorIsolationRelay(tor.port) { true }
             relay.start()
             assertTrue(relay.activateSiteForUri("https://example.com"))
-            val tunnel = openConnect(relay, "cancelled-transfer.example:443")
-            tunnel.getOutputStream().write("active".toByteArray(StandardCharsets.US_ASCII))
+            val tunnels = (0 until 8).map { index ->
+                openConnect(relay, "cancelled-$index.example:443")
+            }
+            tunnels.forEach { tunnel ->
+                tunnel.getOutputStream().write("active".toByteArray(StandardCharsets.US_ASCII))
+            }
+            val closers = tunnels.map { tunnel ->
+                Thread { runCatching { tunnel.close() } }.apply {
+                    isDaemon = true
+                    start()
+                }
+            }
             relay.close()
-            runCatching { tunnel.getInputStream().read() }
-            tunnel.close()
+            closers.forEach { it.join(2_000) }
+            assertTrue("Concurrent tunnel closers must terminate", closers.none { it.isAlive })
             assertEquals(0, relay.activeTunnelReservationsForTests())
             assertEquals(0, relay.activeTunnelReleaseCallbacksForTests())
             assertEquals(null, relay.clientCredentialsOrNull())
