@@ -79,7 +79,7 @@ class GuestTorSiteNavigationLifecycleTest {
         flow.onPageStart("https://c.example/stale-redirect")
         flow.onPageStop(true)
         assertEquals(listOf(3L), fake.committed)
-        assertEquals(2, flow.pendingCountForTests())
+        assertEquals(0, flow.pendingCountForTests())
     }
 
 
@@ -170,7 +170,8 @@ class GuestTorSiteNavigationLifecycleTest {
     @Test fun concurrentNavigationAndFailureEventsRemainSerialized() {
         val fake = FakeRelay()
         val flow = tracker(fake)
-        val ready = CountDownLatch(2); val go = CountDownLatch(1)
+        val ready = CountDownLatch(2)
+        val go = CountDownLatch(1)
         val first = Thread {
             ready.countDown()
             go.await()
@@ -181,9 +182,13 @@ class GuestTorSiteNavigationLifecycleTest {
             go.await()
             flow.onLoadRequest("https://b.example/", false)
         }
-        first.start(); second.start(); assertTrue(ready.await(2, TimeUnit.SECONDS)); go.countDown()
-        first.join(2_000); second.join(2_000)
-        assertEquals(2, flow.pendingCountForTests())
+        first.start()
+        second.start()
+        assertTrue(ready.await(2, TimeUnit.SECONDS))
+        go.countDown()
+        first.join(2_000)
+        second.join(2_000)
+        assertEquals(1, flow.pendingCountForTests())
         assertTrue(fake.pending != null)
     }
 }

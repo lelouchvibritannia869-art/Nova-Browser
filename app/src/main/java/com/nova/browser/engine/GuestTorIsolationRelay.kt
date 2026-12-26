@@ -194,9 +194,9 @@ internal class GuestTorIsolationRelay(
             if (isRedirect && pending != null && pending.targetSite == targetSite) {
                 return GuestTorNavigationStart(true, pending.token)
             }
-            // Freeze proxy admission while navigation is pending. The old page
-            // cannot accidentally use the destination site's identity, and the
-            // destination cannot use the old identity before Gecko commits it.
+            // Keep the document transition pending while each proxy request is
+            // classified by its actual destination host. Pending requests never
+            // rewrite the active document's site identity.
             val previousSite = pending?.previousSite ?: activeSite
             val previousNonce = pending?.previousNonce ?: identityNonce
             generation += 1L
