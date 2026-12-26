@@ -64,6 +64,30 @@ internal class GuestTorControlRefreshTracker {
     }
 }
 
+
+/** Reconciles a GETINFO baseline without discarding live entries omitted by that snapshot. */
+internal fun replaceGuestTorControlStates(
+    target: ConcurrentHashMap<String, String>,
+    raw: String,
+    newer: Set<String>,
+) {
+    val baseline = LinkedHashMap<String, String>()
+    raw.lineSequence().map(String::trim).filter(String::isNotEmpty).forEach { line ->
+        val parts = line.split(' ', limit = 3)
+        if (parts.size >= 2) baseline[parts[0]] = parts[1]
+    }
+
+    // Keep entries present in the complete baseline and entries changed by an
+    // event while GETINFO was in flight. Drop only entries absent from both.
+    target.keys.removeIf { id -> id !in baseline && id !in newer }
+    baseline.forEach { (id, status) ->
+        if (id !in newer) {
+            if (status == "CLOSED" || status == "FAILED") target.remove(id)
+            else target[id] = status
+        }
+    }
+}
+
 /**
  * Uses the authenticated control connection owned by Guardian Project TorService.
  * It never creates a second Tor daemon or exposes the control socket outside the app.
@@ -314,16 +338,7 @@ internal class GuestTorControlCoordinator(
     }
 
     private fun replaceStates(target: ConcurrentHashMap<String, String>, raw: String, newer: Set<String>) {
-        // Entries changed by newer events win over the queried baseline.
-        target.keys.retainAll(newer)
-        raw.lineSequence().map(String::trim).filter(String::isNotEmpty).forEach { line ->
-            val parts = line.split(' ', limit = 3)
-            if (parts.size >= 2 && parts[0] !in newer) {
-                val status = parts[1].substringBefore(' ')
-                if (status == "CLOSED" || status == "FAILED") target.remove(parts[0])
-                else target[parts[0]] = status
-            }
-        }
+        replaceGuestTorControlStates(target, raw, newer)
     }
 
     private fun publishCountsLocked() {
