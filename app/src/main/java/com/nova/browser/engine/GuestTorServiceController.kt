@@ -172,7 +172,10 @@ internal class GuestTorServiceController(
                                 expectedGeneration = connectionGeneration)
                             return@FutureTask
                         }
-                        val control = GuestTorControlCoordinator(controlConnection)
+                        val control = GuestTorControlCoordinator(
+                            controlConnection,
+                            onConnectionFailure = { error -> handleControlFailure(connectionGeneration, error) },
+                        )
                         if (!control.start(refreshInitialSnapshot = false)) {
                             control.close()
                             fail("Tor control protocol initialization failed; Guest browsing remains blocked.",
@@ -345,6 +348,56 @@ internal class GuestTorServiceController(
     }
 
     fun close() = stop()
+
+    /**
+     * A dead or poisoned control channel is a runtime failure, not an empty status
+     * snapshot. Tear down the owning TorService so its socket is closed and no stale
+     * coordinator can continue issuing commands.
+     */
+    private fun handleControlFailure(generation: Long, error: Throwable) {
+        mainHandler.post {
+            var wasUsable = false
+            val shouldNotify = synchronized(this@GuestTorServiceController) {
+                if (isClosing() || !started || !bindingGeneration.isCurrent(generation)) {
+                    false
+                } else {
+                    wasUsable = isReady || isRuntimeStarted()
+                    if (!runtimeState.markFailed()) {
+                        false
+                    } else {
+                        startupAttempt?.fail()
+                        startupTask?.cancel(true)
+                        startupTask = null
+                        startupAttempt = null
+                        started = false
+                        bindingGeneration.advance()
+                        verifiedExit = null
+                        controlCoordinator?.close()
+                        controlCoordinator = null
+                        currentService = null
+                        IsolatedGeckoProcessState.torBootstrapped = false
+                        connection?.let { serviceConnection ->
+                            if (bound) runCatching { context.unbindService(serviceConnection) }
+                        }
+                        bound = false
+                        connection = null
+                        statusReceiver?.let { receiver ->
+                            if (receiverRegistered) runCatching { context.unregisterReceiver(receiver) }
+                        }
+                        statusReceiver = null
+                        receiverRegistered = false
+                        runCatching { context.stopService(Intent(context, TorService::class.java)) }
+                        true
+                    }
+                }
+            }
+            if (shouldNotify) {
+                val reason = "Tor control connection failed; Guest Tor was stopped."
+                if (wasUsable) onTorLost(reason) else onFailure(reason)
+            }
+            if (error is InterruptedException) Thread.currentThread().interrupt()
+        }
+    }
 
     private fun fail(message: String, error: Throwable? = null, expectedGeneration: Long? = null) {
         if (error != null) android.util.Log.e("NovaGuestTor", message, error)

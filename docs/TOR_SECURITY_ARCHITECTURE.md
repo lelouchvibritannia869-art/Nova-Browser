@@ -93,3 +93,13 @@ The relay uses a conservative Android-oriented budget: 4 handshake workers with 
 ## Stage 2, Step 7 — startup and cancellation hardening
 
 Each Guest Tor startup receives a binding generation and a terminal attempt result (RUNNING, READY, CANCELLED, or FAILED). The controller owns its cancellable bootstrap/verification FutureTask; stop and service disconnection cancel and interrupt it. Every callback and each blocking-probe boundary checks both attempt and binding generation before publishing state. A cancelled or failed attempt cannot be promoted to READY by a late callback. Startup failure tears down the failed binding and resets the controller for an explicit retry with a new generation. Repeated start requests are ignored while an attempt is already active. Initial aggregate GETINFO snapshots are deferred off the startup critical path; readiness still requires service bootstrap, the authenticated control connection, SOCKS username/password capability, and a verified Tor exit. No direct-network fallback is introduced.
+
+
+## Stage 2, Step 8 — control connection and bounded service shutdown
+
+- Tor control operations use a serialized command worker with an eight-second deadline; startup uses a separate ten-second deadline. A timed-out or failed command poisons the shared control channel so later commands fail closed.
+- A control read failure is surfaced to the owning Guest Tor controller. The controller invalidates the active generation, cancels startup work, removes callbacks, unbinds and stops TorService, and reports Tor loss instead of silently publishing an empty status snapshot.
+- Coordinator shutdown is non-blocking: it marks the coordinator closed, invalidates event callbacks, interrupts owned workers, cancels queued commands and clears snapshots. It does not acquire jtorctl's shared parser lock or attempt to close TorService-owned streams.
+- TorService remains the sole owner of the control socket. The controller stops that service immediately after coordinator cancellation; TorService then closes the underlying socket and releases any blocked parser read. No second control socket or direct-network fallback is introduced.
+- Service disconnection, binding death, null binding and terminal status broadcasts all invalidate the current generation. Late startup results and command callbacks cannot restore readiness after shutdown.
+- Automated tests cover silent reads, startup cancellation, concurrent close, command timeout, unexpected connection failure, callback completion and worker cleanup. Physical-device shutdown and leak acceptance remain excluded from this software-only step.

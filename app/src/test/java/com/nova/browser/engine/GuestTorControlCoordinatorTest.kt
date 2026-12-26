@@ -169,6 +169,54 @@ class GuestTorControlCoordinatorTest {
         }
     }
 
+    @Test(timeout = 5_000)
+    fun concurrentShutdownIsIdempotentAndDoesNotWaitForSilentControlReads() {
+        val input = ReplyThenInterruptInputStream()
+        val coordinator = GuestTorControlCoordinator(TorControlConnection(input, ByteArrayOutputStream()))
+        val starter = Thread { coordinator.start(timeoutMs = 4_000) }
+        starter.start()
+        assertTrue("Startup did not reach the simulated silent control read.", input.blocked.await(1, TimeUnit.SECONDS))
+
+        val closers = (1..4).map {
+            Thread { coordinator.close() }.apply { start() }
+        }
+        closers.forEach { it.join(500) }
+        assertFalse("Concurrent close must return within its bounded deadline.", closers.any { it.isAlive })
+        starter.join(1_000)
+        assertFalse("Cancelled startup worker did not exit after its interruptible read was released.", starter.isAlive)
+    }
+
+    @Test(timeout = 5_000)
+    fun unexpectedControlConnectionFailurePoisonsChannelAndNotifiesOnce() {
+        val control = StartupThenSilentControl()
+        val failureCount = AtomicInteger()
+        val failureNotified = CountDownLatch(1)
+        val coordinator = GuestTorControlCoordinator(
+            TorControlConnection(control.input, control.output),
+            onConnectionFailure = {
+                failureCount.incrementAndGet()
+                failureNotified.countDown()
+            },
+        )
+        try {
+            assertTrue(coordinator.start(timeoutMs = 1_500))
+            control.close()
+            val completed = CountDownLatch(1)
+            val result = AtomicReference<Result<Unit>?>()
+            assertTrue(coordinator.requestNewCircuit {
+                result.set(it)
+                completed.countDown()
+            })
+            assertTrue("Broken control connection did not complete the command.", completed.await(1, TimeUnit.SECONDS))
+            assertTrue(result.get()?.isFailure == true)
+            assertTrue("Unexpected control failure was not reported to the owner.", failureNotified.await(1, TimeUnit.SECONDS))
+            assertEquals(1, failureCount.get())
+            assertFalse("A failed control channel must reject subsequent operations.", coordinator.requestNewCircuit())
+        } finally {
+            coordinator.close()
+        }
+    }
+
     @Test fun torControlSnapshotsArePrivacyMinimalAndDoNotExposeTargets() {
         val snapshot = GuestTorControlSnapshot(
             bootstrapSummary = "Done", circuitCount = 3, builtCircuits = 2,

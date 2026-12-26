@@ -95,10 +95,12 @@ internal fun replaceGuestTorControlStates(
 internal class GuestTorControlCoordinator(
     private val connection: TorControlConnection,
     private val commandTimeoutMs: Long = COMMAND_TIMEOUT_MS,
+    private val onConnectionFailure: (Throwable) -> Unit = {},
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val started = AtomicBoolean(false)
     private val commandChannelFailed = AtomicBoolean(false)
+    private val connectionFailureReported = AtomicBoolean(false)
     private val commandThread = AtomicReference<Thread?>()
     private val commands = Executors.newSingleThreadExecutor { task ->
         Thread(task, "Nova-Guest-Tor-Control").apply { isDaemon = true }
@@ -225,6 +227,7 @@ internal class GuestTorControlCoordinator(
 
     fun requestNewIdentity(onApplied: () -> Unit, onComplete: (Result<Unit>) -> Unit): Boolean = submit({
         connection.signal("NEWNYM")
+        if (closed.get()) throw CancellationException("Tor control closed before identity rotation could be applied.")
         onApplied()
     }, onComplete)
 
@@ -252,7 +255,12 @@ internal class GuestTorControlCoordinator(
         }
 
         private fun complete(result: Result<Unit>) {
-            if (completed.compareAndSet(false, true)) runCatching { onComplete(result) }
+            val terminal = if (closed.get()) {
+                Result.failure(CancellationException("Tor control closed before command completion."))
+            } else {
+                result
+            }
+            if (completed.compareAndSet(false, true)) runCatching { onComplete(terminal) }
         }
     }
 
@@ -281,14 +289,19 @@ internal class GuestTorControlCoordinator(
         } catch (error: TimeoutException) {
             commandChannelFailed.set(true)
             task.cancel(true)
+            reportConnectionFailure(error)
             Result.failure(TimeoutException("Tor control did not reply within " + commandTimeoutMs + "ms."))
         } catch (error: InterruptedException) {
             commandChannelFailed.set(true)
             task.cancel(true)
             Thread.currentThread().interrupt()
+            if (!closed.get()) reportConnectionFailure(error)
             Result.failure(CancellationException("Tor control command was interrupted.").also { it.initCause(error) })
         } catch (error: ExecutionException) {
-            Result.failure(error.cause ?: error)
+            commandChannelFailed.set(true)
+            val cause = error.cause ?: error
+            reportConnectionFailure(cause)
+            Result.failure(cause)
         } finally {
             // Retain a still-running handle after timeout so close() can interrupt it
             // again. A TorControlConnection wraps TorService-owned streams and cannot
@@ -348,12 +361,20 @@ internal class GuestTorControlCoordinator(
             if (closed.get() || startup?.get() == true || Thread.currentThread().isInterrupted) {
                 throw CancellationException("Tor control query was cancelled.").also { it.initCause(error) }
             }
-            null
+            commandChannelFailed.set(true)
+            reportConnectionFailure(error)
+            throw error
         }
         if (closed.get() || startup?.get() == true || Thread.currentThread().isInterrupted) {
             throw CancellationException("Tor control query was cancelled.")
         }
         return result
+    }
+
+    private fun reportConnectionFailure(error: Throwable) {
+        if (!closed.get() && connectionFailureReported.compareAndSet(false, true)) {
+            runCatching { onConnectionFailure(error) }
+        }
     }
 
     private fun replaceStates(target: ConcurrentHashMap<String, String>, raw: String, newer: Set<String>) {
@@ -374,34 +395,21 @@ internal class GuestTorControlCoordinator(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        // Never acquire jtorctl's parser lock during shutdown. A silent peer can hold
+        // that lock inside a blocking read; the owning TorService is stopped by the
+        // controller immediately after this non-blocking cancellation.
         startupCancellation.getAndSet(null)?.set(true)
         activeEventHandler.set(null)
-        val startupWorker = startupThread.getAndSet(null)
-        val commandWorker = commandThread.getAndSet(null)
-        startupWorker?.interrupt()
-        commandWorker?.interrupt()
+        startupThread.getAndSet(null)?.interrupt()
+        commandThread.getAndSet(null)?.interrupt()
         synchronized(stateLock) { refreshTracker.cancel() }
         // Discard queued actions without executing Tor commands on the closing
         // thread. Their callbacks still receive one terminal cancellation result.
         commands.shutdownNow().forEach { task ->
             (task as? ControlCommand)?.cancelBeforeExecution()
         }
-        // TorService owns the connection. Restore its event subscription only after
-        // startup and command workers have exited; never block Activity teardown on
-        // the shared line-oriented control connection.
-        Thread(
-            {
-                if (startupWorker != null) runCatching { startupWorker.join(STARTUP_SHUTDOWN_WAIT_MS) }
-                if (commandWorker != null) runCatching { commandWorker.join(STARTUP_SHUTDOWN_WAIT_MS) }
-                // Handler removal may wait on the shared control lock, so keep it
-                // on this daemon cleanup thread rather than Activity teardown.
-                runCatching { connection.setEventHandler(null) }
-                if (startupWorker?.isAlive != true && commandWorker?.isAlive != true) {
-                    runCatching { connection.setEvents(listOf("STATUS_CLIENT")) }
-                }
-            },
-            "Nova-Guest-Tor-Control-Restore",
-        ).apply { isDaemon = true }.start()
+        // TorService owns and closes the underlying control socket when stopped.
+        // This coordinator never closes or reconfigures that shared socket.
         circuits.clear()
         streams.clear()
         relays.clear()
@@ -410,7 +418,6 @@ internal class GuestTorControlCoordinator(
     internal companion object {
         private const val START_TIMEOUT_MS = 10_000L
         private const val COMMAND_TIMEOUT_MS = 8_000L
-        private const val STARTUP_SHUTDOWN_WAIT_MS = 1_000L
         private val ACTIVE_STREAM_STATES = setOf("NEW", "NEWRESOLVE", "SENTCONNECT", "SENTRESOLVE", "SUCCEEDED", "DETACHED")
     }
 }

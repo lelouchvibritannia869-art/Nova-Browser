@@ -1057,7 +1057,7 @@ class GuestTorIsolationRelayTest {
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 relay.start()
                 assertTrue(relay.activateSiteForUri("https://example.com"))
-                val idleClients = (1..16).map {
+                val idleClients = (1..GuestTorIsolationRelay.MAX_UNAUTHENTICATED_ADMISSIONS).map {
                     Socket().apply { connect(InetSocketAddress("127.0.0.1", relay.localPort), 1_000) }
                 }
                 try {
