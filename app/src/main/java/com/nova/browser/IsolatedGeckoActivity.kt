@@ -249,9 +249,11 @@ class IsolatedGeckoActivity : ComponentActivity() {
         if (guestNetworkCallback != null) return true
         val connectivity = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         val initialNetwork = connectivity.activeNetwork
-        val initialCapabilities = initialNetwork?.let(connectivity::getNetworkCapabilities)
-        guestNetworkValidated = initialCapabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
-            initialCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        val initialCapabilities = initialNetwork?.let { connectivity.getNetworkCapabilities(it) }
+        guestNetworkValidated = initialCapabilities?.let { capabilities ->
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } == true
         val owner = guestTorIsolationState.attachOwner()
         guestLifecycleOwnerGeneration = owner
         val callback = object : ConnectivityManager.NetworkCallback() {
@@ -259,8 +261,10 @@ class IsolatedGeckoActivity : ComponentActivity() {
                 if (closing || !guestTorIsolationState.isOwnerCurrent(owner)) return
                 val changed = guestTorIsolationState.onDefaultNetworkAvailable(owner, network.toString())
                 val capabilities = connectivity.getNetworkCapabilities(network)
-                guestNetworkValidated = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
-                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                guestNetworkValidated = capabilities?.let { current ->
+                    current.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        current.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                } == true
                 if ((changed || !guestNetworkValidated) &&
                     (torReady || runtimeStarted || torController?.isBound == true)
                 ) {
