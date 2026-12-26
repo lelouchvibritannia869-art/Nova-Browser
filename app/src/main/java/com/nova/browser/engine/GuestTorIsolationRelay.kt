@@ -443,8 +443,9 @@ internal class GuestTorIsolationRelay(
                 return
             }
             // The relay sees proxy destinations, not Gecko's document identity.
-            // Derive a stable eTLD+1 key from the actual destination so old and
-            // pending documents cannot borrow one another's top-level-site identity.
+            // Derive a stable eTLD+1 key from the actual destination. Requests to
+            // the same destination share this key regardless of their source document;
+            // this is destination-site isolation, not top-level-site partitioning.
             val destinationSite = GuestTorSiteKey.fromHost(target.host) ?: run {
                 writeHttpError(clientOutput, 400, "Bad Request")
                 return
