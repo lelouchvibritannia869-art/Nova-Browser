@@ -493,10 +493,8 @@ internal class GuestTorIsolationRelay(
                 return
             }
             upstream = establishedUpstream
-            if (request.method.equals("CONNECT", ignoreCase = true)) {
-                clientOutput.write("HTTP/1.1 200 Connection Established\r\nProxy-Agent: Nova\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
-                clientOutput.flush()
-            } else {
+            val isConnect = request.method.equals("CONNECT", ignoreCase = true)
+            if (!isConnect) {
                 establishedUpstream.getOutputStream().write(rewriteHttpRequest(request, target, websocketUpgrade))
                 establishedUpstream.getOutputStream().flush()
             }
@@ -505,6 +503,12 @@ internal class GuestTorIsolationRelay(
             // rejection path release it. The outer finally must not release it again.
             tunnelSlotReserved = false
             if (!tunnelStarted) return
+            // Never tell Gecko that CONNECT succeeded until both forwarding directions
+            // have been accepted by the bounded pump executor.
+            if (isConnect) {
+                clientOutput.write("HTTP/1.1 200 Connection Established\r\nProxy-Agent: Nova\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+                clientOutput.flush()
+            }
             handedOff = true
             upstream = null
         } catch (_: Exception) {
