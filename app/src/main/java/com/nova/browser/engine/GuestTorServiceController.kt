@@ -395,7 +395,6 @@ internal class GuestTorServiceController(
                 val reason = "Tor control connection failed; Guest Tor was stopped."
                 if (wasUsable) onTorLost(reason) else onFailure(reason)
             }
-            if (error is InterruptedException) Thread.currentThread().interrupt()
         }
     }
 
