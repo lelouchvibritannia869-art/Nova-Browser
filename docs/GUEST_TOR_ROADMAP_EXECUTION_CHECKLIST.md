@@ -287,3 +287,41 @@ This section supersedes the historical branch/SHA snapshot in section 0 and the 
 - [ ] 20 — docs are being synchronized here; merge/main verification cannot be completed while PR #215 is blocked.
 
 No PR merge or 100% software-completion claim is authorized by this evidence.
+
+## 11. Authoritative reconciliation — 2026-12-26
+
+This section supersedes earlier snapshot tables and statements in this ledger when they refer to an older `main`, PR head, CI run, dependency inventory or review status.
+
+| Item | Current evidence |
+|---|---|
+| Main baseline | `7eb71a0a316005ff95f95cfbf105e133e65a7e62` |
+| PR #215 head at this checkpoint | `3ec4d2f36cf3717fdb57a1fe3639ac08472eff1a` |
+| Android CI | Run `51971455713` succeeded on the recorded head. |
+| JVM tests | 506 tests; 0 failures, 0 errors, 0 skipped; 181 Guest Tor/network-isolation tests. |
+| Android builds | ABI-split debug and optimized release builds passed; the 250 MB release APK budget passed. |
+| Android instrumentation | API 34 GeckoView proxy-auth/full instrumentation passed; API 29 RSA-provider instrumentation passed. |
+| Other CI | CodeQL `51971455712`, Shared Core `51971455737`, Release Readiness `51971455718`, and PR Agent `51971455756` succeeded. |
+| Desktop/iOS | Linux and Windows jobs passed; macOS desktop/iOS job was retried and remains queued. |
+| AAPT2 | Linux ARM64 and Windows passed; macOS verification was retried and remains queued. |
+| SonarQube | Skipped: required repository secret/variables are absent. |
+| Semgrep | Repository scanning unavailable to the connected organization under its current plan. |
+| Greptile | Current repository is visible to the Primary account, but review creation failed because that account has no review credits. |
+| CodeRabbit | Latest-head check remains skipped; current review conversations must be triaged and resolved only when source evidence supports closure. |
+| Merge | PR #215 remains open and unmerged. Main requires `web`, `structure`, `rust`, `build`, and `macOS desktop and iOS compatibility tests`; conversation resolution is required. |
+
+### Corrections to earlier dependency and navigation notes
+
+- The consolidated PR contains Gradle dependency lockfiles, SHA-256 verification metadata and a CycloneDX SBOM. Older statements in this ledger saying those files were absent describe an earlier branch snapshot and are superseded.
+- The recorded OSV query found no advisories on `releaseRuntimeClasspath`; tooling dependencies are assessed separately. SHA-256 verification metadata confirms byte equality to recorded digests, not independent publisher authenticity.
+- The navigation model is destination-site eTLD+1 isolation, not top-level-site partitioning. Requests to the same destination registrable domain share the same SOCKS identity regardless of the top-level document that initiated them. A cancelled navigation restores prior active-site state and closes transition sockets for subsequent traffic, but cannot retroactively change requests already forwarded during the pending interval. GeckoView does not expose a per-request top-level-origin token through the proxy callback.
+
+### Remaining software gates
+
+1. Wait for the retried macOS desktop/iOS compatibility job and macOS AAPT2 verification to finish successfully.
+2. Resolve only review threads whose findings are demonstrably fixed or obsolete; keep the navigation/isolation limitation visible and obtain an explicit reviewer disposition. Do not mark all 28 threads resolved without triage.
+3. Obtain any fresh independent review available, and re-run final-head checks if source changes are made.
+4. Satisfy required branch-protection contexts and conversation resolution, merge PR #215, then verify the resulting `main` commit and its checks.
+
+### Device acceptance remains separate
+
+Physical-device packet capture and controlled tests for DNS, IPv4/IPv6, WebRTC, UDP/QUIC, background requests, process death/recovery, storage isolation, real onion-service reachability and actual Tor exit behavior remain unverified. Emulator and JVM evidence are not a substitute. No anonymity guarantee or Tor Browser equivalence is claimed.
