@@ -34,7 +34,7 @@ jobs:
           - platform: Windows
             runner: windows-2022
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -74,8 +74,31 @@ jobs:
       - name: Resolve and execute the host-specific AAPT2 artifact (Unix)
         if: runner.os != 'Windows'
         shell: bash
-        run: ./gradlew --no-daemon --no-build-cache --refresh-dependencies :app:processDebugResources --info
+        run: |
+          set -euo pipefail
+          # Limit Gradle's concurrent requests to gpmaven and retry a fresh
+          # invocation after transient GitHub raw-content 503 responses.
+          for attempt in 1 2 3 4; do
+            echo "AAPT2 dependency resolution attempt ${attempt}/4"
+            if ./gradlew --no-daemon --no-build-cache --max-workers=1 --no-parallel :app:processDebugResources --info; then
+              exit 0
+            fi
+            if [ "${attempt}" -lt 4 ]; then
+              sleep $((attempt * 15))
+            fi
+          done
+          echo "AAPT2 resolution failed after four attempts." >&2
+          exit 1
       - name: Resolve and execute the host-specific AAPT2 artifact (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: .\gradlew.bat --no-daemon --no-build-cache --refresh-dependencies :app:processDebugResources --info
+        run: |
+          $ErrorActionPreference = 'Stop'
+          for ($attempt = 1; $attempt -le 4; $attempt++) {
+            Write-Host "AAPT2 dependency resolution attempt $attempt/4"
+            & .\gradlew.bat --no-daemon --no-build-cache --max-workers=1 --no-parallel :app:processDebugResources --info
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            if ($attempt -lt 4) { Start-Sleep -Seconds ($attempt * 15) }
+          }
+          Write-Error "AAPT2 resolution failed after four attempts."
+          exit 1
