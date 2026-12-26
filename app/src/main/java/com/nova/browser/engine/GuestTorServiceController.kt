@@ -306,6 +306,7 @@ internal class GuestTorServiceController(
                         statusReceiver?.let { receiver -> if (receiverRegistered) runCatching { context.unregisterReceiver(receiver) } }
                         statusReceiver = null
                         receiverRegistered = false
+                        runCatching { context.stopService(Intent(context, TorService::class.java)) }
                     }
                     if (wasUsable) onTorLost(reason)
                     else onFailure("$reason during Guest startup.")

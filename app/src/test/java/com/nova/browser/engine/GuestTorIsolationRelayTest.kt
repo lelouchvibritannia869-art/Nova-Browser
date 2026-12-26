@@ -36,6 +36,32 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
+    fun concurrentStartRequestsCreateOnlyOneRelayListener() {
+        FakeTorSocksServer().use { tor ->
+            val relay = GuestTorIsolationRelay(tor.port) { true }
+            val start = CountDownLatch(1)
+            val successfulStarts = java.util.concurrent.atomic.AtomicInteger()
+            val workers = (1..8).map {
+                Thread {
+                    start.await()
+                    runCatching { relay.start() }.onSuccess { successfulStarts.incrementAndGet() }
+                }.apply { start() }
+            }
+            start.countDown()
+            workers.forEach { it.join(5_000) }
+            try {
+                assertFalse(workers.any { it.isAlive })
+                assertEquals(1, successfulStarts.get())
+                assertTrue(relay.localPort in 1..65_535)
+                assertEquals("127.0.0.1", relay.listenerAddressForTests())
+            } finally {
+                relay.close()
+            }
+            assertEquals(0, relay.localPort)
+        }
+    }
+
+    @Test
     fun authenticatedProxyUsesDestinationSiteIdentityForThirdPartyResources() {
         FakeTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
@@ -739,12 +765,78 @@ class GuestTorIsolationRelayTest {
                             "Proxy-Authorization: Basic $token\r\n\r\n").toByteArray(StandardCharsets.US_ASCII),
                     )
                     socket.getOutputStream().flush()
-                    assertEquals(-1, socket.getInputStream().read())
+                    assertTrue(readHttpHeader(socket.getInputStream()).startsWith("HTTP/1.1 400"))
                 }
                 assertProxyStatus(port, credentials, 400, target = "example.com:443/path")
                 assertProxyStatus(port, credentials, 400, target = "bad..example:443")
                 assertProxyStatus(port, credentials, 400, target = "example.com:+443")
                 assertEquals(0, tor.records.size)
+            }
+        }
+    }
+
+    @Test
+    fun adversarialHttpParserRejectsAmbiguousAndMalformedRequestsBeforeTor() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("http://example.com"))
+                val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                val token = Base64.getEncoder().encodeToString(
+                    "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+                )
+                val validPrefix = "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n" +
+                    "Proxy-Authorization: Basic $token\r\n"
+                val attacks = listOf(
+                    "CONNECT  example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: Basic $token\r\n\r\n",
+                    "CONNECT example.com:443  HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: Basic $token\r\n\r\n",
+                    validPrefix + "Host: example.com:443\r\n\r\n",
+                    validPrefix + "Host : example.com:443\r\n\r\n",
+                    validPrefix + "Content-Length: 1\r\nContent-Length: 2\r\n\r\n",
+                    validPrefix + "Transfer-Encoding: chunked\r\nContent-Length: 0\r\n\r\n",
+                    validPrefix + "Transfer-Encoding: chunked\r\nTransfer-Encoding: identity\r\n\r\n",
+                    "POST http://example.com/ HTTP/1.1\r\nHost: example.com\r\n" +
+                        "Proxy-Authorization: Basic $token\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n",
+                    validPrefix + "Transfer-Encoding: chunked, identity\r\n\r\n",
+                    validPrefix + "X-Invalid: value\u0000byte\r\n\r\n",
+                    validPrefix + "X-Invalid: value\u007fbyte\r\n\r\n",
+                    "CONNECT caf\u00e9.example:443 HTTP/1.1\r\nHost: caf\u00e9.example:443\r\n" +
+                        "Proxy-Authorization: Basic $token\r\n\r\n",
+                    validPrefix + " X-Folded: value\r\n\r\n",
+                    "CONNECT example.com:443 HTTP/1.1\nHost: example.com:443\nProxy-Authorization: Basic $token\n\n",
+                    "CONNECT example.com:443 HTTP/1.1\rHost: example.com:443\r\nProxy-Authorization: Basic $token\r\n\r\n",
+                    "CONNECT example.com:443 HTTP/1.1\r\r\nHost: example.com:443\r\nProxy-Authorization: Basic $token\r\n\r\n",
+                    "GET / HTTP/1.1\r\nHost: example.com\r\nProxy-Authorization: Basic $token\r\n\r\n",
+                    "GET http://exa%GGmple.com/ HTTP/1.1\r\nHost: example.com\r\n" +
+                        "Proxy-Authorization: Basic $token\r\n\r\n",
+                )
+                attacks.forEach { assertRawRequestClosed(port, it) }
+
+                Socket().use { socket ->
+                    socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+                    socket.soTimeout = 3_000
+                    socket.getOutputStream().write(
+                        ("CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n" +
+                            "Proxy-Authorization: Basic $token\r\nX-Incomplete: ").toByteArray(StandardCharsets.US_ASCII),
+                    )
+                    socket.getOutputStream().flush()
+                    socket.shutdownOutput()
+                    assertTrue(readHttpHeader(socket.getInputStream()).startsWith("HTTP/1.1 400"))
+                }
+                assertEquals("No malformed request may reach the Tor SOCKS endpoint", 0, tor.records.size)
+                assertEquals("Rejected requests must not reserve tunnel capacity", 0, relay.activeTunnelReservationsForTests())
+                assertEquals("Rejected requests must not leak release callbacks", 0, relay.activeTunnelReleaseCallbacksForTests())
+                val releaseDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+                while ((relay.activeHandshakeReservationsForTests() != 0 ||
+                        relay.activeUnauthenticatedReservationsForTests() != 0) &&
+                    System.nanoTime() < releaseDeadline
+                ) Thread.sleep(10)
+                assertEquals(0, relay.activeHandshakeReservationsForTests())
+                assertEquals(0, relay.activeUnauthenticatedReservationsForTests())
+                openConnect(relay, "healthy-after-malformed.example:443").use { }
+                awaitRecords(tor, 1)
+                assertEquals("A fresh valid request after malformed peers must parse normally",
+                    "healthy-after-malformed.example", tor.records.single().destinationHost)
             }
         }
     }
@@ -1154,12 +1246,14 @@ class GuestTorIsolationRelayTest {
             socket.soTimeout = 3_000
             socket.getOutputStream().write(request.toByteArray(StandardCharsets.ISO_8859_1))
             socket.getOutputStream().flush()
-            val closed = try {
-                socket.getInputStream().read() == -1
-            } catch (_: java.net.SocketException) {
-                true
+            val input = socket.getInputStream()
+            val first = try { input.read() } catch (_: java.net.SocketException) { -1 }
+            if (first >= 0) {
+                val response = (first.toChar().toString() + readHttpHeader(input))
+                assertTrue("Malformed request must receive a deterministic client error: $response",
+                    response.startsWith("HTTP/1.1 400") || response.startsWith("HTTP/1.1 408"))
+                assertEquals("Rejected parser request must close the connection", -1, input.read())
             }
-            assertTrue("Malformed proxy request must be closed before Tor is contacted", closed)
         }
     }
 

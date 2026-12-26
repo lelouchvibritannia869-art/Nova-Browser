@@ -6,8 +6,10 @@ import android.app.AlertDialog
 import android.content.*
 import android.content.res.Configuration
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Bundle
-import android.os.Process
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -86,6 +88,9 @@ class IsolatedGeckoActivity : ComponentActivity() {
     private val torBound get() = torController?.isBound == true
     private val torReady get() = torController?.isReady == true
     private val guestTorIsolationState = GuestTorLifecycleCoordinator()
+    @Volatile private var guestLifecycleOwnerGeneration = 0L
+    @Volatile private var guestNetworkValidated = false
+    private var guestNetworkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var guestRelayPreparing = false
     @Volatile private var guestRelayPreparingGeneration: Long? = null
     private var runtimeStarted = false
@@ -121,6 +126,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
             .getOrDefault(TabMode.PRIVATE)
         if (mode != TabMode.PRIVATE && mode != TabMode.GUEST) { finish(); return }
         settings = BrowserSettingsRepository(this)
+        val guestNetworkMonitoringReady = !guest || registerGuestNetworkCallback()
         if (guest) {
             torController = GuestTorServiceController(
                 context = this,
@@ -137,7 +143,15 @@ class IsolatedGeckoActivity : ComponentActivity() {
         }
         cleanupStaleIsolatedArtifacts()
         buildUi()
-        if (guest) startTor() else startGecko(null)
+        if (guest && !guestNetworkMonitoringReady) {
+            fail("Android network monitoring could not be established. Guest Tor remains blocked.")
+        } else if (guest && guestNetworkValidated) {
+            startTor()
+        } else if (guest) {
+            fail("Waiting for a validated Android network. Guest Tor remains blocked.")
+        } else {
+            startGecko(null)
+        }
     }
 
     private fun cleanupStaleIsolatedArtifacts() {
@@ -229,7 +243,89 @@ class IsolatedGeckoActivity : ComponentActivity() {
         ).show(activeSession)
     }
 
+    /** Monitor default-network replacement/loss; Guest never keeps an old Tor route across it. */
+    private fun registerGuestNetworkCallback(): Boolean {
+        if (!guest) return true
+        if (guestNetworkCallback != null) return true
+        val connectivity = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val initialNetwork = connectivity.activeNetwork
+        val initialCapabilities = initialNetwork?.let(connectivity::getNetworkCapabilities)
+        guestNetworkValidated = initialCapabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+            initialCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        val owner = guestTorIsolationState.attachOwner()
+        guestLifecycleOwnerGeneration = owner
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (closing || !guestTorIsolationState.isOwnerCurrent(owner)) return
+                val changed = guestTorIsolationState.onDefaultNetworkAvailable(owner, network.toString())
+                val capabilities = connectivity.getNetworkCapabilities(network)
+                guestNetworkValidated = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if ((changed || !guestNetworkValidated) &&
+                    (torReady || runtimeStarted || torController?.isBound == true)
+                ) {
+                    handleTorLoss(if (changed) "Android default network changed" else "Android network is not validated")
+                }
+            }
+
+            override fun onLost(network: Network) {
+                if (closing || !guestTorIsolationState.isOwnerCurrent(owner)) return
+                val lostCurrent = guestTorIsolationState.onDefaultNetworkLost(owner, network.toString())
+                if (lostCurrent) guestNetworkValidated = false
+                if (lostCurrent && (torReady || runtimeStarted || torController?.isBound == true)) {
+                    handleTorLoss("Android default network was lost")
+                }
+            }
+
+            override fun onUnavailable() {
+                if (!closing && guestTorIsolationState.isOwnerCurrent(owner)) {
+                    guestNetworkValidated = false
+                    if (torReady || runtimeStarted || torController?.isBound == true) {
+                        handleTorLoss("Android has no available default network")
+                    }
+                }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                if (closing || !guestTorIsolationState.isOwnerCurrent(owner) ||
+                    !guestTorIsolationState.isCurrentDefaultNetwork(owner, network.toString())
+                ) return
+                guestNetworkValidated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (!guestNetworkValidated && (torReady || runtimeStarted || torController?.isBound == true)) {
+                    handleTorLoss("Android default network is no longer validated")
+                }
+            }
+        }
+        try {
+            connectivity.registerDefaultNetworkCallback(callback)
+            guestNetworkCallback = callback
+            return true
+        } catch (_: RuntimeException) {
+            guestTorIsolationState.closeOwner(owner)
+            guestLifecycleOwnerGeneration = 0L
+            return false
+        }
+    }
+
+    private fun unregisterGuestNetworkCallback() {
+        val owner = guestLifecycleOwnerGeneration
+        if (owner != 0L) guestTorIsolationState.closeOwner(owner)
+        guestLifecycleOwnerGeneration = 0L
+        guestNetworkValidated = false
+        val callback = guestNetworkCallback
+        guestNetworkCallback = null
+        if (callback != null) {
+            val connectivity = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            if (connectivity != null) runCatching { connectivity.unregisterNetworkCallback(callback) }
+        }
+    }
+
     private fun startTor() {
+        if (guest && !guestNetworkValidated) {
+            fail("Android network is not validated. Guest Tor cannot start or reconnect yet.")
+            return
+        }
         torController?.start() ?: fail("Guest Tor controller is unavailable.")
     }
 
@@ -611,6 +707,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         guestTorNavigation = null
         guestTorRelay?.invalidate()
         guestTorRelay = null
+        stopTor()
 
         runOnUiThread {
             status.text = "Guest · Tor lost"
@@ -1297,6 +1394,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
 
     override fun onDestroy() {
         closing = true
+        unregisterGuestNetworkCallback()
         agentEngineAdapter = null
         runCatching { web.releaseSession() }
         session?.let { currentSession ->
@@ -1324,6 +1422,5 @@ class IsolatedGeckoActivity : ComponentActivity() {
         downloadExecutor.shutdownNow()
         executor.shutdownNow()
         super.onDestroy()
-        if (isFinishing) Process.killProcess(Process.myPid())
     }
 }

@@ -54,6 +54,7 @@ internal class GuestTorIsolationRelay(
     )
     private data class SocksMessage(val commandOrReply: Int, val raw: ByteArray)
     private data class HttpRequest(val method: String, val target: String, val version: String, val headers: List<Pair<String, String>>)
+    private class HttpRequestParseException(message: String) : java.io.IOException(message)
     private data class HttpTarget(val host: String, val port: Int, val originForm: String)
 
     private val lock = Any()
@@ -308,6 +309,9 @@ internal class GuestTorIsolationRelay(
 
     internal fun activeSiteForTests(): String? = synchronized(lock) { activeSite }
     internal fun activeTunnelReservationsForTests(): Int = MAX_ACTIVE_TUNNELS - tunnelSlots.availablePermits()
+    internal fun activeHandshakeReservationsForTests(): Int = MAX_HANDSHAKE_ADMISSIONS - handshakeSlots.availablePermits()
+    internal fun activeUnauthenticatedReservationsForTests(): Int =
+        MAX_UNAUTHENTICATED_ADMISSIONS - unauthenticatedSlots.availablePermits()
     internal fun activeTunnelReleaseCallbacksForTests(): Int = activeTunnelReleases.size
     internal fun listenerAddressForTests(): String? = synchronized(lock) { listener?.inetAddress?.hostAddress }
 
@@ -392,11 +396,22 @@ internal class GuestTorIsolationRelay(
         try {
             val clientInput = client.getInputStream()
             val clientOutput = client.getOutputStream()
-            val request = readHttpRequest(clientInput) {
-                val remainingNanos = headerDeadline - System.nanoTime()
-                check(remainingNanos > 0) { "HTTP proxy header deadline exceeded." }
-                val leftMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(1L)
-                client.soTimeout = leftMillis.toInt()
+            val request = try {
+                readHttpRequest(clientInput) {
+                    val remainingNanos = headerDeadline - System.nanoTime()
+                    if (remainingNanos <= 0) throw SocketTimeoutException("HTTP proxy header deadline exceeded.")
+                    val leftMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(1L)
+                    client.soTimeout = leftMillis.toInt()
+                }
+            } catch (_: HttpRequestParseException) {
+                writeHttpError(clientOutput, 400, "Bad Request")
+                return
+            } catch (_: EOFException) {
+                writeHttpError(clientOutput, 400, "Bad Request")
+                return
+            } catch (_: SocketTimeoutException) {
+                writeHttpError(clientOutput, 408, "Request Timeout")
+                return
             } ?: return
             client.soTimeout = HANDSHAKE_TIMEOUT_MS
             if (!hasValidProxyAuthorization(request.headers)) {
@@ -501,9 +516,17 @@ internal class GuestTorIsolationRelay(
         }
     }
 
+    /**
+     * Reads exactly one bounded HTTP/1.x header block. CR and LF are accepted
+     * only as CRLF pairs; this intentionally rejects tolerant-parser variants
+     * that can disagree with an upstream HTTP implementation.
+     */
     private fun readHttpRequest(input: java.io.InputStream, beforeRead: () -> Unit): HttpRequest? {
         val bytes = ByteArrayOutputStream()
-        var state = 0
+        var previousWasCr = false
+        var last1 = -1
+        var last2 = -1
+        var last3 = -1
         var complete = false
         while (bytes.size() < MAX_HTTP_HEADER_BYTES) {
             beforeRead()
@@ -512,40 +535,56 @@ internal class GuestTorIsolationRelay(
                 if (bytes.size() == 0) return null
                 throw EOFException("HTTP proxy client closed during headers.")
             }
-            bytes.write(next)
-            state = when (state) {
-                0 -> if (next == CR) 1 else 0
-                1 -> if (next == LF) 2 else if (next == CR) 1 else 0
-                2 -> if (next == CR) 3 else 0
-                else -> if (next == LF) 4 else if (next == CR) 1 else 0
+            if (previousWasCr && next != LF) {
+                throw HttpRequestParseException("Bare CR in HTTP proxy headers.")
             }
-            if (state == 4) { complete = true; break }
+            if (next == LF && !previousWasCr) {
+                throw HttpRequestParseException("Bare LF in HTTP proxy headers.")
+            }
+            bytes.write(next)
+            previousWasCr = next == CR
+            if (last3 == CR && last2 == LF && last1 == CR && next == LF) {
+                complete = true
+                break
+            }
+            last3 = last2
+            last2 = last1
+            last1 = next
         }
-        if (!complete) throw IllegalStateException("HTTP proxy headers exceed the configured limit.")
-        val lines = String(bytes.toByteArray(), StandardCharsets.ISO_8859_1).removeSuffix("\r\n\r\n").split("\r\n")
-        if (lines.size !in 1..(MAX_HTTP_HEADER_COUNT + 1)) throw IllegalStateException("Too many HTTP proxy headers.")
-        val requestLine = lines.firstOrNull()?.split(' ', limit = 3) ?: return null
+        if (!complete) throw HttpRequestParseException("HTTP proxy headers exceed the configured limit.")
+        val lines = String(bytes.toByteArray(), StandardCharsets.ISO_8859_1)
+            .removeSuffix("\r\n\r\n").split("\r\n")
+        if (lines.size !in 1..(MAX_HTTP_HEADER_COUNT + 1)) {
+            throw HttpRequestParseException("Too many HTTP proxy headers.")
+        }
+        val requestLine = lines.firstOrNull()?.split(' ', limit = 3)
+            ?: throw HttpRequestParseException("Missing HTTP proxy request line.")
         if (requestLine.size != 3 || !HTTP_TOKEN.matches(requestLine[0]) ||
-            requestLine[1].isEmpty() || requestLine[1].any { it !in VISIBLE_ASCII } || !isAllowedMethod(requestLine[0])
-        ) throw IllegalStateException("Invalid HTTP proxy request line.")
-        if (requestLine[2] != "HTTP/1.1" && requestLine[2] != "HTTP/1.0") throw IllegalStateException("Unsupported HTTP proxy version.")
+            requestLine[1].isEmpty() || requestLine[1].any { it !in VISIBLE_ASCII } ||
+            !isAllowedMethod(requestLine[0])
+        ) throw HttpRequestParseException("Invalid HTTP proxy request line.")
+        if (requestLine[2] != "HTTP/1.1" && requestLine[2] != "HTTP/1.0") {
+            throw HttpRequestParseException("Unsupported HTTP proxy version.")
+        }
         val headers = lines.drop(1).map { line ->
-            if (line.isEmpty() || line.first().isWhitespace()) throw IllegalStateException("Folded HTTP proxy headers are not accepted.")
+            if (line.isEmpty() || line.first().isWhitespace()) {
+                throw HttpRequestParseException("Folded or empty HTTP proxy header line.")
+            }
             val separator = line.indexOf(':')
-            if (separator <= 0) throw IllegalStateException("Malformed HTTP proxy header.")
+            if (separator <= 0) throw HttpRequestParseException("Malformed HTTP proxy header.")
             val name = line.substring(0, separator)
-            if (!HTTP_TOKEN.matches(name)) throw IllegalStateException("Malformed HTTP proxy header name.")
+            if (!HTTP_TOKEN.matches(name)) throw HttpRequestParseException("Malformed HTTP proxy header name.")
             val rawValue = line.substring(separator + 1)
             if (rawValue.any { (it.code < 0x20 && it != '\t') || it.code == 0x7f }) {
-                throw IllegalStateException("Malformed HTTP proxy header value.")
+                throw HttpRequestParseException("Invalid control byte in HTTP proxy header.")
             }
             name to rawValue.trim(' ', '\t')
         }
         if (headers.count { it.first.equals("Host", ignoreCase = true) } > 1) {
-            throw IllegalStateException("Duplicate Host headers are not accepted.")
+            throw HttpRequestParseException("Duplicate Host headers are not accepted.")
         }
         if (nominatesFramingHeader(headers)) {
-            throw IllegalStateException("Connection header must not nominate framing or routing headers.")
+            throw HttpRequestParseException("Connection header must not nominate framing or routing headers.")
         }
         return HttpRequest(requestLine[0], requestLine[1], requestLine[2], headers)
     }
