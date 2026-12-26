@@ -183,7 +183,9 @@ class GuestTorControlCoordinatorTest {
 
         replaceGuestTorControlStates(
             states,
-            "existing BUILT\nnew-circuit BUILT\nevent-updated BUILT",
+            """existing BUILT
+new-circuit BUILT
+event-updated BUILT""",
             setOf("event-updated"),
         )
 
