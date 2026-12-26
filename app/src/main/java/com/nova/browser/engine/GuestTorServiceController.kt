@@ -236,6 +236,7 @@ internal class GuestTorServiceController(
                                         startupTask = null
                                         verifiedExit = exit
                                         onVerifiedReady(exit)
+                                        control.refresh()
                                     }
                                 }
                             } else {

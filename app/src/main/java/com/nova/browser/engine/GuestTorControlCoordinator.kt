@@ -208,7 +208,7 @@ internal class GuestTorControlCoordinator(
             ensureStartupActive(cancelled)
             ensureStartupActive(cancelled)
             if (!started.compareAndSet(false, true)) throw CancellationException("Tor control startup was superseded.")
-            if (refreshInitialSnapshot) refreshNow(cancelled) else refresh()
+            if (refreshInitialSnapshot) refreshNow(cancelled)
             ensureStartupActive(cancelled)
             true
         } catch (_: Exception) {

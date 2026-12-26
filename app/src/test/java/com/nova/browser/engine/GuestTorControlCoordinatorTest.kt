@@ -74,6 +74,7 @@ class GuestTorControlCoordinatorTest {
             assertTrue(coordinator.start(timeoutMs = 1_500, refreshInitialSnapshot = false))
             val after = String(control.outputBytes(), StandardCharsets.UTF_8)
             assertEquals(before, after)
+            assertFalse("Startup must not block on aggregate status queries when refresh is deferred.", after.contains("GETINFO"))
         } finally {
             coordinator.close()
             control.close()
