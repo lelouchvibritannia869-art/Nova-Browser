@@ -103,6 +103,7 @@ internal fun IsolatedGeckoActivity.closeGuestRuntimeIfUnsafe() {
     // runtime to guarantee no traffic leaks outside Tor.
     runOnUiThread {
         session?.let { currentSession ->
+            GeckoFirewallBridge.unregisterSession(currentSession)
             GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
             GeckoPageReaderBridge.unregisterSession(currentSession)
             runCatching { currentSession.close() }

@@ -166,7 +166,11 @@ internal fun IsolatedGeckoActivity.navigate(input: String) {
         resolved == "about:home" || resolved == "nova://home" -> homeUrl()
         else -> resolved
     }
-    if (BrowserNetworkRoutingPolicy.blocksNonPublicDestination(route, target)) {
+    // Exempt only Nova's generated local home document. Other data: URIs and
+    // all non-public destinations remain subject to the fail-closed route policy.
+    val isGeneratedHome = (saved.homePage.isBlank() || saved.homePage == "nova://home" || saved.homePage == "about:home") &&
+        target == NovaHomePage.dataUri(saved.searchProvider, saved.homePageTheme, NovaHomePage.bestScore(this), NovaHomePage.isOffline(this))
+    if (!isGeneratedHome && BrowserNetworkRoutingPolicy.blocksNonPublicDestination(route, target)) {
         Toast.makeText(this, "Local-device addresses are blocked in this mode.", Toast.LENGTH_LONG).show()
         return
     }
