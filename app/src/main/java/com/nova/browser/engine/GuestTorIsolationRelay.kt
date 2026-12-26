@@ -25,6 +25,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -99,6 +100,7 @@ internal class GuestTorIsolationRelay(
         ThreadFactory { task -> Thread(task, "Nova-Guest-Tor-Write-Deadline").apply { isDaemon = true } },
     )
     private var listener: ServerSocket? = null
+    private var readinessWatchdog: ScheduledFuture<*>? = null
     private var activeSite: String? = null
     private var pendingSiteNavigation: PendingSiteNavigation? = null
     private var closed = false
@@ -133,6 +135,12 @@ internal class GuestTorIsolationRelay(
             isDaemon = true
             start()
         }
+        readinessWatchdog = writeTimeoutScheduler.scheduleWithFixedDelay(
+            { if (running && !safeTorReady()) invalidate() },
+            READINESS_CHECK_MS,
+            READINESS_CHECK_MS,
+            TimeUnit.MILLISECONDS,
+        )
         localPort
     }
 
@@ -155,11 +163,11 @@ internal class GuestTorIsolationRelay(
      * Begin a top-level navigation without losing the prior site's identity if
      * Gecko later cancels, fails, redirects, or turns the request into a download.
      * Redirects replace the pending destination while preserving the original
-     * pre-navigation identity. The caller must commit on location change or roll
-     * back on failure/download.
+     * pre-navigation identity. The caller commits only after the replacement
+     * document completes successfully, or rolls back on failure/cancellation/download.
      */
     @Suppress("ReturnCount")
-    fun beginSiteNavigation(uri: String): GuestTorNavigationStart {
+    fun beginSiteNavigation(uri: String, isRedirect: Boolean = false): GuestTorNavigationStart {
         val scheme = uri.substringBefore(':', "").lowercase(Locale.ROOT)
         val aboutPage = uri.substringAfter(':', "").substringBefore('#').substringBefore('?')
         if (scheme == "about" && aboutPage.equals("blank", ignoreCase = true)) {
@@ -179,7 +187,11 @@ internal class GuestTorIsolationRelay(
             if (pending == null && activeSite == targetSite) {
                 return GuestTorNavigationStart(true, null)
             }
-            if (pending != null && pending.targetSite == targetSite) {
+            // Only Gecko-confirmed redirects extend the current navigation. A
+            // second user/history navigation, even to the same site, supersedes
+            // the pending transaction and receives a fresh token so late events
+            // from the first request cannot commit or cancel it.
+            if (isRedirect && pending != null && pending.targetSite == targetSite) {
                 return GuestTorNavigationStart(true, pending.token)
             }
             // Freeze proxy admission while navigation is pending. The old page
@@ -196,7 +208,7 @@ internal class GuestTorIsolationRelay(
         return GuestTorNavigationStart(true, transition.first)
     }
 
-    /** Commit the pending site identity after Gecko commits the location. */
+    /** Commit the pending site identity after the replacement document completes. */
     internal fun commitSiteNavigation(token: Long?): Boolean {
         if (token == null) return true
         return synchronized(lock) {
@@ -223,6 +235,14 @@ internal class GuestTorIsolationRelay(
         staleSockets.forEach(::closeTracked)
         return true
     }
+
+    /**
+     * Permanently invalidate this relay generation when Tor readiness is lost.
+     * Recovery must construct and authenticate a fresh relay instance.
+     */
+    fun invalidate() = close()
+
+    internal fun isRunningForTests(): Boolean = running && !closed
 
     /** Immediate activation helper for tests and non-Gecko callers. */
     fun activateSiteForUri(uri: String): Boolean {
@@ -1083,6 +1103,8 @@ internal class GuestTorIsolationRelay(
             clientPassword?.fill(0)
             clientUsername = null
             clientPassword = null
+            readinessWatchdog?.cancel(false)
+            readinessWatchdog = null
             server = listener
             listener = null
             localPort = 0
@@ -1113,6 +1135,7 @@ internal class GuestTorIsolationRelay(
         const val SOCKS_AUTH_SUCCESS = 0
         const val TUNNEL_DIRECTION_COUNT = 2
         const val TUNNEL_READINESS_POLL_MS = 1_000
+        const val READINESS_CHECK_MS = 250L
         const val RFC1929_VERSION = 1
         const val USERNAME_PASSWORD_METHOD = 2
         const val CONNECT_COMMAND = 1

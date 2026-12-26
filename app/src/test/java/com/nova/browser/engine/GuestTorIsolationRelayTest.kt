@@ -19,6 +19,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class GuestTorIsolationRelayTest {
@@ -976,13 +977,48 @@ class GuestTorIsolationRelayTest {
                 relay.start()
                 assertTrue(relay.activateSiteForUri("https://first.example.com"))
                 val first = relay.beginSiteNavigation("https://redirect-one.com")
-                val redirect = relay.beginSiteNavigation("https://redirect-two.com")
+                val redirect = relay.beginSiteNavigation("https://redirect-two.com", isRedirect = true)
                 assertTrue(first.allowed)
                 assertTrue(redirect.allowed)
                 assertFalse(relay.cancelSiteNavigation(first.token))
                 assertEquals("example.com", relay.activeSiteForTests())
                 assertTrue(relay.commitSiteNavigation(redirect.token))
                 assertEquals("redirect-two.com", relay.activeSiteForTests())
+            }
+        }
+    }
+
+    @Test
+    fun independentNavigationToSameSiteSupersedesPendingNavigationToken() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("https://first.example.com"))
+                val first = relay.beginSiteNavigation("https://next.example.net/one")
+                val second = relay.beginSiteNavigation("https://next.example.net/two")
+                assertTrue(first.allowed)
+                assertTrue(second.allowed)
+                assertNotEquals(first.token, second.token)
+                assertFalse(relay.commitSiteNavigation(first.token))
+                assertTrue(relay.commitSiteNavigation(second.token))
+            }
+        }
+    }
+
+    @Test
+    fun readinessWatchdogInvalidatesRelayAndClosesItsListenerWhenTorStops() {
+        FakeTorSocksServer().use { tor ->
+            val ready = AtomicBoolean(true)
+            GuestTorIsolationRelay(tor.port) { ready.get() }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("https://watchdog.example"))
+                assertTrue(relay.isRunningForTests())
+                ready.set(false)
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+                while (relay.isRunningForTests() && System.nanoTime() < deadline) Thread.sleep(20)
+                assertFalse("Tor loss must invalidate the relay within the watchdog bound", relay.isRunningForTests())
+                assertEquals(0, relay.localPort)
+                assertEquals(null, relay.clientCredentialsOrNull())
             }
         }
     }

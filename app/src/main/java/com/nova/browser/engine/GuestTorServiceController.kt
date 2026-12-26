@@ -48,6 +48,8 @@ internal class GuestTorServiceController(
 
     val service: TorService? get() = currentService
     val isBound: Boolean get() = bound
+    /** Changes on every start, disconnect, failure, stop, and recovery attempt. */
+    val generation: Long get() = bindingGeneration.current()
     val controlSnapshot: GuestTorControlSnapshot? get() = controlCoordinator?.snapshot
 
     fun requestNewCircuit(onComplete: (Result<Unit>) -> Unit = {}): Boolean =

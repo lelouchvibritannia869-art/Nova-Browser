@@ -1,6 +1,8 @@
 package com.nova.browser.engine
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -30,19 +32,32 @@ class GuestTorSecurityRegressionTest {
     }
 
     @Test
-    fun daemonLossRejectsNewGuestConnectionsUntilTorReadinessReturns() {
+    fun daemonLossInvalidatesOldRelayAndRecoveryRequiresFreshRelayInstance() {
         val ready = AtomicBoolean(true)
         val destination = "after-recovery.example.onion"
         RecordingTorSocksServer().use { tor ->
-            GuestTorIsolationRelay(tor.port) { ready.get() }.use { relay ->
-                val localPort = relay.start()
-                assertTrue(relay.activateSiteForUri("https://example.com/"))
+            val oldRelay = GuestTorIsolationRelay(tor.port) { ready.get() }
+            try {
+                val oldPort = oldRelay.start()
+                assertTrue(oldRelay.activateSiteForUri("https://example.com/"))
                 ready.set(false)
-                assertLocalConnectionClosed(localPort)
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+                while (oldRelay.isRunningForTests() && System.nanoTime() < deadline) Thread.sleep(20)
+                assertFalse(oldRelay.isRunningForTests())
+                assertEquals(0, oldRelay.localPort)
+                assertEquals(null, oldRelay.clientCredentialsOrNull())
+                assertLocalConnectionClosed(oldPort)
 
                 ready.set(true)
-                connectThroughRelay(relay, "$destination:443")
-                assertTrue(tor.awaitDestination(destination))
+                assertThrows(IllegalStateException::class.java) { oldRelay.start() }
+                GuestTorIsolationRelay(tor.port) { ready.get() }.use { recoveredRelay ->
+                    recoveredRelay.start()
+                    assertTrue(recoveredRelay.activateSiteForUri("https://example.com/"))
+                    connectThroughRelay(recoveredRelay, "$destination:443")
+                    assertTrue(tor.awaitDestination(destination))
+                }
+            } finally {
+                oldRelay.close()
             }
         }
     }
