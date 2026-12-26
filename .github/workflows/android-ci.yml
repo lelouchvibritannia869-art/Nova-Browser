@@ -112,6 +112,12 @@ jobs:
         run: |
           bytes=$(stat -c '%s' app/build/outputs/apk/debug/app-arm64-v8a-debug.apk)
           awk -v bytes="$bytes" 'BEGIN { printf "arm64 debug APK: %.2f MB\n", bytes / 1000000 }'
+      - name: Install Appium
+        run: |
+          npm install -g appium@3
+          appium driver install uiautomator2
+          python3 -m venv .venv
+          .venv/bin/pip install Appium-Python-Client pytest
       - name: Enable KVM for Android emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -130,7 +136,11 @@ jobs:
           emulator-boot-timeout: 900
           disable-animations: true
           disable-spellchecker: true
-          script: ./gradlew --no-daemon :app:connectedDebugAndroidTest --stacktrace --info
+          script: |
+            ./gradlew --no-daemon :app:connectedDebugAndroidTest --stacktrace --info
+            appium > appium.log 2>&1 &
+            timeout 60 sh -c 'until curl -sf http://127.0.0.1:4723/status; do sleep 2; done'
+            .venv/bin/pytest tests/appium
       - name: Upload Android instrumentation test reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -139,6 +149,13 @@ jobs:
           path: |
             app/build/reports/androidTests/connected/debug
             app/build/outputs/androidTest-results/connected/debug
+          if-no-files-found: warn
+      - name: Upload Appium log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nova-appium-log
+          path: appium.log
           if-no-files-found: warn
       - name: Upload debug APK artifact
         if: always()
