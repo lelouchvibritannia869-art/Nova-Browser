@@ -528,6 +528,34 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
+    fun torSocksHandshakeTimeoutReturnsBadGatewayAndReleasesTunnelPermit() {
+        FakeTorSocksServer(stallHandshake = true).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                val token = Base64.getEncoder().encodeToString(
+                    "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+                )
+                Socket().use { socket ->
+                    socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+                    socket.soTimeout = 8_000
+                    socket.getOutputStream().write(
+                        ("CONNECT example.com:443 HTTP/1.1\\r\\nHost: example.com:443\\r\\n" +
+                            "Proxy-Authorization: Basic $token\\r\\n\\r\\n")
+                            .toByteArray(StandardCharsets.US_ASCII),
+                    )
+                    socket.getOutputStream().flush()
+                    assertTrue(readHttpHeader(socket.getInputStream()).startsWith("HTTP/1.1 502"))
+                }
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+                while (relay.activeTunnelReservationsForTests() != 0 && System.nanoTime() < deadline) Thread.sleep(10)
+                assertEquals(0, relay.activeTunnelReservationsForTests())
+            }
+        }
+    }
+
+    @Test
     fun oversizedDeclaredHttpBodyIsRejectedBeforeOpeningTor() {
         FakeTorSocksServer().use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
@@ -1183,6 +1211,7 @@ class GuestTorIsolationRelayTest {
         private val authStatus: Int = 0x00,
         private val replyCode: Int = 0x00,
         private val replyAddressType: Int = 0x01,
+        private val stallHandshake: Boolean = false,
     ) : Closeable {
         data class Record(
             val username: String,
@@ -1219,6 +1248,7 @@ class GuestTorIsolationRelayTest {
                     output.write(byteArrayOf(methodVersion.toByte(), selectedMethod.toByte()))
                     output.flush()
                     if (methodVersion != 0x05 || selectedMethod != 0x02) return
+                    if (stallHandshake) { Thread.sleep(7_000); return }
                     assertEquals(0x01, input.read())
                     val username = readExact(input, input.read()).toString(StandardCharsets.UTF_8)
                     val password = readExact(input, input.read()).toString(StandardCharsets.UTF_8)
