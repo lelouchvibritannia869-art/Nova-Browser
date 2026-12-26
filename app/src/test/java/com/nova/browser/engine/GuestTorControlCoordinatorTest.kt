@@ -69,9 +69,9 @@ class GuestTorControlCoordinatorTest {
         val control = StartupThenSilentControl()
         val coordinator = GuestTorControlCoordinator(TorControlConnection(control.input, control.output))
         try {
-            assertTrue(coordinator.start(timeoutMs = 1_500))
+            assertTrue(coordinator.start(timeoutMs = 1_500, refreshInitialSnapshot = false))
             val before = String(control.outputBytes(), StandardCharsets.UTF_8)
-            assertTrue(coordinator.start(timeoutMs = 1_500))
+            assertTrue(coordinator.start(timeoutMs = 1_500, refreshInitialSnapshot = false))
             val after = String(control.outputBytes(), StandardCharsets.UTF_8)
             assertEquals(before, after)
         } finally {

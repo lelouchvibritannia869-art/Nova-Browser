@@ -164,7 +164,7 @@ internal class GuestTorControlCoordinator(
     }
 
     private fun startBlocking(cancelled: AtomicBoolean, refreshInitialSnapshot: Boolean): Boolean {
-        if (closed.get() || cancelled.get() || !started.compareAndSet(false, true)) return false
+        if (closed.get() || cancelled.get() || started.get()) return false
         return try {
             val handlerToken = Any()
             activeEventHandler.set(handlerToken)
@@ -206,6 +206,8 @@ internal class GuestTorControlCoordinator(
             ensureStartupActive(cancelled)
             connection.setEvents(listOf("STATUS_CLIENT", "CIRC", "STREAM", "ORCONN"))
             ensureStartupActive(cancelled)
+            ensureStartupActive(cancelled)
+            if (!started.compareAndSet(false, true)) throw CancellationException("Tor control startup was superseded.")
             if (refreshInitialSnapshot) refreshNow(cancelled) else refresh()
             ensureStartupActive(cancelled)
             true
