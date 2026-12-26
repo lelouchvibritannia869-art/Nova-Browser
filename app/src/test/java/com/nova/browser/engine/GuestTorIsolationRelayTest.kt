@@ -278,7 +278,7 @@ class GuestTorIsolationRelayTest {
                 val valid = "Host: example.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" +
                     "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="
                 val invalid = listOf(
-                    valid.replace("Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", ""),
+                    valid.replace("\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", ""),
                     valid.replace("Sec-WebSocket-Version: 13", "Sec-WebSocket-Version: 12"),
                     valid.replace("dGhlIHNhbXBsZSBub25jZQ==", "not-base64"),
                     valid + "\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
