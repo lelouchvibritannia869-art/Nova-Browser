@@ -256,6 +256,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         } == true
         val owner = guestTorIsolationState.attachOwner()
         guestLifecycleOwnerGeneration = owner
+        initialNetwork?.let { guestTorIsolationState.onDefaultNetworkAvailable(owner, it.toString()) }
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 if (closing || !guestTorIsolationState.isOwnerCurrent(owner)) return
