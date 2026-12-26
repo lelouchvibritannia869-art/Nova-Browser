@@ -308,6 +308,7 @@ internal class GuestTorIsolationRelay(
     }
 
     internal fun activeSiteForTests(): String? = synchronized(lock) { activeSite }
+    internal fun unauthenticatedAdmissionLimitForTests(): Int = MAX_UNAUTHENTICATED_ADMISSIONS
     internal fun activeTunnelReservationsForTests(): Int = MAX_ACTIVE_TUNNELS - tunnelSlots.availablePermits()
     internal fun activeHandshakeReservationsForTests(): Int = MAX_HANDSHAKE_ADMISSIONS - handshakeSlots.availablePermits()
     internal fun activeUnauthenticatedReservationsForTests(): Int =
