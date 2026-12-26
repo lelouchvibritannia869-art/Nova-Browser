@@ -288,6 +288,7 @@ internal class GuestTorIsolationRelay(
 
     internal fun activeSiteForTests(): String? = synchronized(lock) { activeSite }
     internal fun activeTunnelReservationsForTests(): Int = MAX_ACTIVE_TUNNELS - tunnelSlots.availablePermits()
+    internal fun activeTunnelReleaseCallbacksForTests(): Int = activeTunnelReleases.size
     internal fun listenerAddressForTests(): String? = synchronized(lock) { listener?.inetAddress?.hostAddress }
 
 
@@ -367,8 +368,6 @@ internal class GuestTorIsolationRelay(
                 tunnelSlots.release()
             }
         }
-        releaseSlotRef.set(releaseSlotTask)
-        activeTunnelReleases.add(releaseSlotTask)
         val releaseSlot = { releaseSlotTask.run() }
         try {
             val clientInput = client.getInputStream()
@@ -449,6 +448,10 @@ internal class GuestTorIsolationRelay(
                 return
             }
             tunnelSlotReserved = true
+            // Register only after a permit is acquired; rejected requests must not
+            // leave stale release callbacks or inflate the semaphore during shutdown.
+            releaseSlotRef.set(releaseSlotTask)
+            activeTunnelReleases.add(releaseSlotTask)
             val establishedUpstream = openTorConnection(requestContext, buildSocksConnectRequest(target.host, target.port))
             if (establishedUpstream == null) {
                 writeHttpError(clientOutput, 502, "Bad Gateway")

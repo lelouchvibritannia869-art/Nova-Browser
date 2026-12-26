@@ -68,6 +68,8 @@ class GuestTorIsolationRelayTest {
                 assertProxyRejected(port, null)
                 assertProxyRejected(port, GuestTorProxyCredentials("wrong-user", "wrong-password"))
                 assertEquals(0, tor.records.size)
+                assertEquals(0, relay.activeTunnelReservationsForTests())
+                assertEquals(0, relay.activeTunnelReleaseCallbacksForTests())
             }
         }
     }
