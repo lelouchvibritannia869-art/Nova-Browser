@@ -157,3 +157,21 @@ Source and JVM evidence cover Guest-only policy, isolated Gecko profile configur
 Physical Android-device acceptance, real-world DNS/WebRTC/IPv6/UDP/QUIC leak observation, background/process-death packet verification, and anonymity validation remain **pending**. Emulator and JVM results do not satisfy those device-level checks. Nova is not claimed to be Tor Browser-equivalent or system-wide Tor protection.
 
 **Delivery decision:** software delivery is not complete. Do not merge until final-head CI, emulator/platform checks, required reviews, and repository merge requirements are satisfied.
+
+## Authoritative final-head update — 2026-12-26
+
+This section supersedes the earlier checkpoint above wherever it reports older commit IDs or pending Android emulator results.
+
+- **Main baseline:** `7eb71a0a316005ff95f95cfbf105e133e65a7e62`.
+- **PR #215 head at this checkpoint:** `3ec4d2f36cf3717fdb57a1fe3639ac08472eff1a`, branch `feature/guest-tor-phases-5-6`.
+- **Android CI run 51971455713:** passed on this exact head. JVM tests, Kotlin analysis step, ABI-split debug APK, optimized release APK, 250 MB release APK budget, API 34 GeckoView proxy-auth/full instrumentation, and API 29 RSA-provider instrumentation all succeeded. The final JVM report contains 506 tests with 0 failures, 0 errors and 0 skipped; 181 are Guest Tor/network-isolation tests.
+- **Other successful checks:** CodeQL run 51971455712, Shared Core CI run 51971455737, Release Readiness run 51971455718, and PR Agent run 51971455756.
+- **Platform matrix still pending:** Linux and Windows desktop jobs passed, but the retried macOS desktop/iOS compatibility job remains queued. Linux ARM64 and Windows AAPT2 verification passed; the retried macOS AAPT2 job remains queued.
+- **Analysis caveats:** the Kotlin style/static-analysis workflow step is green, but ktlint is configured with `ignoreFailures=true` and Detekt with `FailOnSeverity.Never`; this is report-only, not a zero-findings guarantee. SonarQube was skipped because `SONAR_TOKEN`, `SONAR_PROJECT_KEY`, and `SONAR_ORGANIZATION` are not configured. The connected Semgrep organization is not eligible for scan tools under its current plan. Greptile repository visibility is confirmed, but review creation failed because the selected account has no review credits. CodeRabbit's latest-head check remains skipped; existing review threads still require source-backed triage and resolution.
+- **Dependency integrity:** this PR includes Gradle dependency lockfiles, SHA-256 verification metadata and a CycloneDX SBOM. The recorded OSV query found no advisories on `releaseRuntimeClasspath`; build/test tooling advisories are tracked separately. A checksum proves downloaded bytes match a recorded digest, not independent publisher authenticity.
+- **Navigation isolation boundary:** the relay keys Tor SOCKS isolation by destination-site eTLD+1, not by top-level document. GeckoView's proxy callback does not provide a per-request top-level-origin token. Requests to the same destination registrable domain therefore share an identity even if initiated by different top-level documents. A cancelled navigation restores the prior active-site state and closes transition sockets for subsequent traffic; it cannot retroactively change the Tor identity of requests already forwarded during the pending interval. Do not describe this as top-level-site partitioning.
+- **Merge gate:** PR #215 is still open and unmerged. Main branch protection requires `web`, `structure`, `rust`, `build`, and `macOS desktop and iOS compatibility tests`, requires conversation resolution, and has strict up-to-date checks.
+
+Physical-device packet observation, real DNS/WebRTC/IPv6/UDP/QUIC leak tests, process-death/background-traffic checks, real onion-service reachability and anonymity validation remain separate device acceptance. Android emulator success does not satisfy them. Nova is not Tor Browser-equivalent and does not provide Android-wide VPN protection.
+
+**Current disposition:** Android software build and emulator validation are green on the final recorded head; overall software delivery is not complete until the platform matrix, review/conversation gates and PR merge are completed. Device acceptance remains explicitly separate.
