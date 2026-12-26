@@ -99,7 +99,7 @@ outstanding, not claimed.
 
 ## Guest Tor routing upgrade — eight-phase roadmap
 
-**Status:** Planned; implementation has not started. This work builds on Nova's existing Guest Tor implementation and adapts selected architectural ideas from [Veil](https://github.com/nishant-Tiwari24/veil) for Android and GeckoView. It is not a replacement browser or a claim of Tor Browser equivalence.
+**Status:** Phases 1–7 are implemented in PR #215; phase 8 integration, automated review and CI/merge gates are in progress. Physical-device leak acceptance remains separate. This work builds on Nova's existing Guest Tor implementation and adapts selected architectural ideas from [Veil](https://github.com/nishant-Tiwari24/veil) for Android and GeckoView. It is not a replacement browser or a claim of Tor Browser equivalence.
 
 **Scope and invariants**
 
@@ -131,3 +131,13 @@ outstanding, not claimed.
 
 **Reference:** [Veil repository](https://github.com/nishant-Tiwari24/veil). Its Electron/Chromium-specific code is architectural reference material only and must not be copied unchanged into Nova's Android/GeckoView stack.
 
+
+
+### Current implementation record — phases 5–6
+
+- Phase 5 source hardening: Guest-only IPv6 resolver disablement, HTTP/3 and Alt-Svc disablement, predictor/prefetch suppression, strict cross-origin referrer trimming, SOCKS remote DNS, no proxy bypass, no direct failover and WebRTC disabled. Tests assert Guest-only settings and verify 1VPN does not inherit the new Guest-only settings.
+- Phase 6 source integration: authenticated `TorService.getTorControlConnection()` is reused; Nova subscribes to `STATUS_CLIENT`, `CIRC`, `STREAM` and `ORCONN`, reports aggregate circuit/stream/relay health, requests fresh circuits with `SIGNAL NEWNYM`, and rotates the relay's per-site credentials/closes existing streams for New Identity. It does not take ownership of or shut down the Tor control connection.
+- Not yet accepted: automated device-level leak tests and live Tor control behavior on physical Android hardware. CI/unit tests are not anonymity or leak-proof certification.
+
+
+Phase 7–8 acceptance details and the automated-versus-device verification boundary are recorded in `docs/TOR_PHASE_7_8_ACCEPTANCE.md`.

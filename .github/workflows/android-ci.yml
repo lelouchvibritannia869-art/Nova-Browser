@@ -54,6 +54,17 @@ jobs:
         run: ./gradlew --no-daemon :app:ktlintCheck :app:detekt :core:browser-policy:ktlintCheck :core:browser-policy:detekt
       - name: Run Android unit tests
         run: ./gradlew --no-daemon :app:testDebugUnitTest :core:browser-policy:testDebugUnitTest
+      - name: Upload Android unit test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nova-android-unit-test-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest
+            app/build/test-results/testDebugUnitTest
+            core/browser-policy/build/reports/tests/testDebugUnitTest
+            core/browser-policy/build/test-results/testDebugUnitTest
+          if-no-files-found: warn
       - name: Build ABI-split debug APKs
         run: ./gradlew --no-daemon :app:assembleDebug
       - name: Build optimized release APKs
@@ -130,7 +141,34 @@ jobs:
           emulator-boot-timeout: 900
           disable-animations: true
           disable-spellchecker: true
-          script: ./gradlew --no-daemon :app:connectedDebugAndroidTest --stacktrace --info
+          # GeckoRuntime is process-singleton. Run the proxy-auth integration test in its own
+          # instrumentation invocation, then run the rest of the suite in a fresh process.
+          script: |
+            ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nova.browser.engine.GuestTorGeckoProxyAuthInstrumentedTest --stacktrace --info
+            mkdir -p app/build/proxy-auth/report app/build/proxy-auth/results
+            cp -r app/build/reports/androidTests/connected/debug/. app/build/proxy-auth/report/
+            cp -r app/build/outputs/androidTest-results/connected/debug/. app/build/proxy-auth/results/
+            ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notClass=com.nova.browser.engine.GuestTorGeckoProxyAuthInstrumentedTest --stacktrace --info
+            mkdir -p app/build/api34-instrumentation/report app/build/api34-instrumentation/results
+            cp -r app/build/reports/androidTests/connected/debug/. app/build/api34-instrumentation/report/
+            cp -r app/build/outputs/androidTest-results/connected/debug/. app/build/api34-instrumentation/results/
+      - name: Run RSA bootstrap provider compatibility test on minimum API 29 emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 29
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          cores: 2
+          ram-size: 2048M
+          heap-size: 512M
+          emulator-boot-timeout: 900
+          disable-animations: true
+          script: |
+            ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nova.browser.engine.GuestTorRsaAuthenticationInstrumentedTest --stacktrace --info
+            mkdir -p app/build/api29-instrumentation/report app/build/api29-instrumentation/results
+            cp -r app/build/reports/androidTests/connected/debug/. app/build/api29-instrumentation/report/
+            cp -r app/build/outputs/androidTest-results/connected/debug/. app/build/api29-instrumentation/results/
       - name: Upload Android instrumentation test reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -139,6 +177,9 @@ jobs:
           path: |
             app/build/reports/androidTests/connected/debug
             app/build/outputs/androidTest-results/connected/debug
+            app/build/proxy-auth
+            app/build/api34-instrumentation
+            app/build/api29-instrumentation
           if-no-files-found: warn
       - name: Upload debug APK artifact
         if: always()
