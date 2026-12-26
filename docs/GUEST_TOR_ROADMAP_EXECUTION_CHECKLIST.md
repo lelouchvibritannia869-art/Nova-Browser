@@ -58,12 +58,13 @@ Legend: `[x]` source and/or focused test evidence inspected; `[~]` partial evide
 
 ## 2. Four independent verification prompts
 
-These are run after the 20 implementation work packages, not substituted by the implementation tests.
+V1–V3 and the PR-head portion of V4 are pre-merge gates. The post-merge portion of V4 verifies the resulting main commit. Physical-device packet observation and device acceptance remain a separate milestone and are not implied by software CI.
 
 - [ ] **V1 — Independent architecture audit.** A reviewer who did not implement the changes traces Guest/Private/Normal runtime ownership, proxy configuration, service lifecycle, navigation identity, 1VPN separation, and all direct-fallback paths.
-- [ ] **V2 — Network-leak verification.** Independently test DNS, IPv4/IPv6, WebRTC, UDP/QUIC, redirects, background requests, downloads, Tor loss, process recreation and direct-fallback behavior. Physical-device packet observation remains mandatory for device-level claims.
+- [ ] **V2 — Software-level network-leak verification (pre-merge).** Run automated proxy-authentication, DNS-routing, IPv4/IPv6 policy, WebRTC/UDP policy, redirects, background-request, download, Tor-loss, process-recreation and direct-fallback tests. Record packet-level physical-device observation separately; it is not a software-CI substitute.
 - [ ] **V3 — Dependency and supply-chain audit.** Verify pinned Tor/GeckoView/crypto dependencies, transitive versions, signatures/checksums, license/security advisories, and that the RSA/SHA-256 protocol uses authenticated key proof without treating a hash as encryption.
-- [ ] **V4 — Final independent acceptance audit.** Re-run the roadmap acceptance matrix on the final PR head and resulting main commit; verify every required check, review disposition, merge SHA and documentation claim.
+- [ ] **V4a — Final PR-head acceptance audit (pre-merge).** Independently re-run the roadmap acceptance matrix on the final PR head; verify required checks, review dispositions, approvals, security findings and documentation claims before merging.
+- [ ] **V4b — Resulting main-commit verification (post-merge).** Re-run the required smoke/build checks against the exact resulting main commit and verify the merge SHA. This is a post-merge integrity check, not a substitute for V4a.
 
 ## 3. Evidence ledger
 
@@ -178,7 +179,8 @@ The source roadmap contains **35 implementation/merge checkboxes** (Stage 1: 9; 
 - [ ] **V1 — Architecture audit:** independently trace Guest/Private/Normal runtime ownership, proxy configuration, service lifecycle, navigation identity, 1VPN separation and direct-fallback paths.
 - [ ] **V2 — Network-leak verification:** independently test DNS, IPv4, IPv6, WebRTC and direct-fallback behavior; physical-device packet observation is required for device-level claims.
 - [ ] **V3 — Dependency/supply-chain audit:** independently verify dependency versions, transitive dependencies, cryptographic protocol choices and known advisories.
-- [ ] **V4 — Final independent acceptance audit:** independently re-run the roadmap acceptance matrix on the final PR head and resulting main commit.
+- [ ] **V4a — PR-head acceptance audit (pre-merge):** independently re-run the roadmap acceptance matrix on the final PR head.
+- [ ] **V4b — Main-commit verification (post-merge):** verify the exact resulting main commit and its required checks.
 
 V1–V4 have not yet been declared complete. The available external reviewer limitations above must be disclosed in the final record.
 
@@ -214,9 +216,13 @@ PR-Agent's latest full review on PR #215 head `c49c82d` reports no security conc
 - No Gradle dependency lockfiles or Gradle verification metadata were found under `gradle/` or repository root. Transitive dependency resolution is therefore not fully locked.
 - Semgrep repository scans are unavailable to the connected organization because its plan does not include the required scan feature. V3 remains partial pending a complete feature-branch SBOM/lockfile and advisory scan.
 
-### V4 — Final independent acceptance audit
+### V4a — Final PR-head acceptance audit (pre-merge)
 
-**Pending.** It cannot pass until the final implementation head has green Android unit/instrumentation/build checks, required CodeQL/structure/Rust/web contexts, review dispositions and approvals, approved merges, and a recheck of the resulting `main` commit. It is not complete merely because this checklist exists.
+**Pending.** It cannot pass until the final implementation head has green Android unit/instrumentation/build checks, required CodeQL/structure/Rust/web contexts, review dispositions and approvals. It is not complete merely because this checklist exists.
+
+### V4b — Resulting main-commit verification (post-merge)
+
+**Pending.** After approved merges, verify the exact resulting `main` commit and re-run required build/smoke checks. Physical-device acceptance remains separate.
 
 ## 9. Latest CI and review snapshot
 
