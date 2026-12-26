@@ -465,9 +465,12 @@ internal class GuestTorIsolationRelay(
                 establishedUpstream.getOutputStream().write(rewriteHttpRequest(request, target, websocketUpgrade))
                 establishedUpstream.getOutputStream().flush()
             }
-            if (!startTunnel(client, establishedUpstream, requestContext, clientByteLimit, releaseSlot)) return
-            handedOff = true
+            val tunnelStarted = startTunnel(client, establishedUpstream, requestContext, clientByteLimit, releaseSlot)
+            // startTunnel owns the reservation once called: submitted pumps or its
+            // rejection path release it. The outer finally must not release it again.
             tunnelSlotReserved = false
+            if (!tunnelStarted) return
+            handedOff = true
             upstream = null
         } catch (_: Exception) {
             // Fail closed without logging proxy credentials, headers, or requested destinations.
@@ -888,6 +891,8 @@ internal class GuestTorIsolationRelay(
         }
         val pumpsSubmitted = synchronized(lock) {
             if (!isCurrentLocked(context) || !safeTorReady()) {
+                // No pump owns the slot on this branch, so release it here.
+                releaseSlot()
                 false
             } else {
                 var submitted = 0
