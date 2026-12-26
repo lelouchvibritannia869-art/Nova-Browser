@@ -121,10 +121,12 @@ class GuestTorSecurityRegressionTest {
             val token = Base64.getEncoder().encodeToString(
                 "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
             )
-            socket.getOutputStream().write(
-                ("CONNECT $authority HTTP/1.1\r\nHost: $authority\r\n" +
-                    "Proxy-Authorization: Basic $token\r\n\r\n").toByteArray(StandardCharsets.US_ASCII),
-            )
+            val request = """
+                CONNECT $authority HTTP/1.1
+                Host: $authority
+                Proxy-Authorization: Basic $token
+            """.trimIndent().replace("\n", "\r\n") + "\r\n\r\n"
+            socket.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
             socket.getOutputStream().flush()
             assertTrue(readHttpHeader(socket.getInputStream()).startsWith("HTTP/1.1 200"))
         }
@@ -157,7 +159,9 @@ class GuestTorSecurityRegressionTest {
                 2 -> if (next == 13) 3 else 0
                 else -> if (next == 10) 4 else if (next == 13) 1 else 0
             }
-            if (state == 4) return String(bytes.toByteArray(), StandardCharsets.ISO_8859_1)
+            if (state == 4) {
+                return String(bytes.toByteArray(), StandardCharsets.ISO_8859_1)
+            }
         }
         throw IllegalStateException("HTTP response headers exceeded test limit.")
     }

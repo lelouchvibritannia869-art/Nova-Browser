@@ -62,10 +62,12 @@ class GuestTorIsolationRelayTest {
                 Socket().use { socket ->
                     socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
                     socket.soTimeout = 3_000
-                    socket.getOutputStream().write(
-                        ("GET http://127.0.0.1/private HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
-                            "Proxy-Authorization: Basic $token\r\n\r\n").toByteArray(StandardCharsets.US_ASCII),
-                    )
+                    val request = """
+                        GET http://127.0.0.1/private HTTP/1.1
+                        Host: 127.0.0.1
+                        Proxy-Authorization: Basic $token
+                    """.trimIndent().replace("\n", "\r\n") + "\r\n\r\n"
+                    socket.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
                     socket.getOutputStream().flush()
                     assertTrue(readHttpHeader(socket.getInputStream()).startsWith("HTTP/1.1 400"))
                 }
@@ -187,7 +189,10 @@ class GuestTorIsolationRelayTest {
                 val tunnel = openConnect(relay, "stalled-write.example:443")
                 val writer = Thread {
                     runCatching { tunnel.getOutputStream().write(ByteArray(24 * 1024 * 1024) { 0x5a }) }
-                }.apply { isDaemon = true; start() }
+                }.apply {
+                    isDaemon = true
+                    start()
+                }
                 try {
                     writer.join(5_000)
                     assertFalse("Stalled upstream must unblock the client writer", writer.isAlive)
@@ -213,11 +218,15 @@ class GuestTorIsolationRelayTest {
                 Socket().use { socket ->
                     socket.connect(InetSocketAddress("127.0.0.1", relay.localPort), 2_000)
                     socket.soTimeout = 5_000
-                    socket.getOutputStream().write(
-                        ("POST http://example.com/upload HTTP/1.1\r\nHost: example.com\r\n" +
-                            "Content-Length: 3\r\nProxy-Authorization: Basic $token\r\n\r\n" +
-                            "abcMUST-NOT-FORWARD").toByteArray(StandardCharsets.US_ASCII),
-                    )
+                    val request = """
+                        POST http://example.com/upload HTTP/1.1
+                        Host: example.com
+                        Content-Length: 3
+                        Proxy-Authorization: Basic $token
+
+                        abcMUST-NOT-FORWARD
+                    """.trimIndent().replace("\n", "\r\n").removeSuffix("\r\n")
+                    socket.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
                     socket.getOutputStream().flush()
                     val echoed = readHttpHeader(socket.getInputStream()) +
                         String(socket.getInputStream().readBytes(), StandardCharsets.ISO_8859_1)
@@ -239,7 +248,10 @@ class GuestTorIsolationRelayTest {
             val tunnel = openConnect(relay, "interrupted-transfer.example:443")
             val writer = Thread {
                 runCatching { tunnel.getOutputStream().write(ByteArray(16 * 1024 * 1024) { 0x33 }) }
-            }.apply { isDaemon = true; start() }
+            }.apply {
+                isDaemon = true
+                start()
+            }
             writer.interrupt()
             relay.close()
             writer.join(4_000)
@@ -1224,7 +1236,9 @@ class GuestTorIsolationRelayTest {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
         while ((relay.activeTunnelReservationsForTests() != 0 || relay.activeTunnelReleaseCallbacksForTests() != 0) &&
             System.nanoTime() < deadline
-        ) Thread.sleep(10)
+        ) {
+            Thread.sleep(10)
+        }
         assertEquals(0, relay.activeTunnelReservationsForTests())
         assertEquals(0, relay.activeTunnelReleaseCallbacksForTests())
     }

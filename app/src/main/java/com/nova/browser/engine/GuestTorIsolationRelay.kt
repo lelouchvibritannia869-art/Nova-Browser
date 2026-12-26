@@ -517,8 +517,10 @@ internal class GuestTorIsolationRelay(
             // Never tell Gecko that CONNECT succeeded until both forwarding directions
             // have been accepted by the bounded pump executor.
             if (isConnect) {
-                clientOutput.write("HTTP/1.1 200 Connection Established\r\nProxy-Agent: Nova\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
-                clientOutput.flush()
+                writeHttpResponse(
+                    clientOutput,
+                    listOf("HTTP/1.1 200 Connection Established", "Proxy-Agent: Nova"),
+                )
             }
             handedOff = true
             upstream = null
@@ -644,14 +646,27 @@ internal class GuestTorIsolationRelay(
     }
 
     private fun writeProxyAuthRequired(output: java.io.OutputStream) {
-        output.write(("HTTP/1.1 407 Proxy Authentication Required\r\n" +
-            "Proxy-Authenticate: Basic realm=\"Nova Guest Tor\"\r\n" +
-            "Connection: close\r\nContent-Length: 0\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
-        output.flush()
+        writeHttpResponse(
+            output,
+            listOf(
+                "HTTP/1.1 407 Proxy Authentication Required",
+                "Proxy-Authenticate: Basic realm=\"Nova Guest Tor\"",
+                "Connection: close",
+                "Content-Length: 0",
+            ),
+        )
     }
 
     private fun writeHttpError(output: java.io.OutputStream, code: Int, reason: String) {
-        output.write("HTTP/1.1 $code $reason\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+        writeHttpResponse(
+            output,
+            listOf("HTTP/1.1 $code $reason", "Connection: close", "Content-Length: 0"),
+        )
+    }
+
+    private fun writeHttpResponse(output: java.io.OutputStream, headers: List<String>) {
+        val response = headers.joinToString(separator = "\r\n", postfix = "\r\n\r\n")
+        output.write(response.toByteArray(StandardCharsets.US_ASCII))
         output.flush()
     }
 
