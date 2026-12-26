@@ -1,6 +1,10 @@
 package com.nova.browser.engine
 
-/** Process-wide Tor readiness survives in-place Gecko Activity configuration changes. */
+/**
+ * Process-wide bootstrap signal survives in-place Gecko Activity recreation.
+ * This is deliberately not the verified Tor-ready signal: the controller must
+ * still probe the active SOCKS route before publishing Guest Tor readiness.
+ */
 internal object IsolatedGeckoProcessState {
-    @Volatile var torReady: Boolean = false
+    @Volatile var torBootstrapped: Boolean = false
 }

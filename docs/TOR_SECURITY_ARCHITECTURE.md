@@ -1,6 +1,6 @@
 # Nova Guest Mode Tor Security Architecture
 
-Status: source-level design. Device-level verification pending.
+Status: source-level implementation. Device-level verification pending.
 
 ## Verification level distinction
 
@@ -9,22 +9,31 @@ tests) unless explicitly marked as device-level. No claim is made about
 device-level anonymity, Tor Browser equivalence, or system-wide protection until
 verified on a physical Android device running the signed APK.
 
-## State machine
+## Runtime lifecycle
 
-Guest networking uses a fail-closed state machine: STOPPED → STARTING → BOOTSTRAPPING → READY → STOPPING / FAILED.
+Guest Tor runtime ownership is handled by `GuestTorServiceController`, with
+lifecycle transitions represented by `GuestTorRuntimeState`:
 
-- Guest GeckoView runtime is created only after Tor bootstrap completes and the Tor Project check API returns IsTor=true through the same SOCKS listener.
+`STOPPED → STARTING → BOOTSTRAPPING → VERIFYING → READY`
+
+Failure and shutdown paths are:
+
+`STARTING / BOOTSTRAPPING / VERIFYING / READY → FAILED → STOPPING → STOPPED`
+
+- `TorService.STATUS_ON` means the embedded service reports bootstrap completion. It is not the verified-ready signal.
+- The controller probes the selected SOCKS port through the Tor Project check endpoint and requires the response to contain the JSON boolean `IsTor=true`.
+- Guest GeckoView runtime creation is allowed only after that probe succeeds for the active service, port and binding generation.
+- A stale probe result cannot move a failed or stopping lifecycle back to READY.
 - On failure, Guest mode is unavailable; no direct fallback is attempted.
-- Tor readiness is revalidated after network changes and after process recreation.
-- On unexpected Tor loss (STATUS_OFF or service disconnection), the dedicated thread-safe Tor-loss handler in `IsolatedGeckoActivity.kt` immediately suspends Guest navigation and network activity, deactivates the Gecko session, cancels in-flight Guest network operations (AI planning token + runtime task, pending downloads/exports), closes the Guest runtime when safe suspension cannot be guaranteed, and never allows direct network fallback. Restoration requires a fresh Tor bootstrap and IsTor=true verification.
-- Recovery lifecycle: `handleTorLoss()` sets `torLost`, `torLossHandled`, `guestNavigationSuspended` and disables navigation. Recovery is triggered via the fail() retry (`stopTor(); startTor()`), which re-boots Tor, verifies the SOCKS exit and IsTor=true, and only then resets `torLost`/`torLossHandled`/`guestNavigationSuspended` and re-enables navigation/controls. Flags are NOT reset at the start of `startTor()` — only after a genuinely verified recovery. A previous failure is cleared on genuine recovery so a later failure is still handled. Executors are not permanently shut down during loss; they are recreated if needed.
+- On unexpected Tor loss (status loss or service disconnection), Guest navigation and network activity are suspended. Restoration requires an explicit retry, fresh service startup and a fresh successful exit probe.
+- Retry is explicit and user-triggered; this implementation does not claim an automatic daemon restart loop.
 
 ## Components
 
 - Guardian Project TorService (bundled) provides SOCKS5.
 - GeckoView preferences: SOCKS5, remote DNS through SOCKS, no proxy bypass, no direct failover, TRR disabled, DNS prefetch/speculative connections disabled, HTTP/3 and WebRTC disabled, fingerprinting resistance and first-party isolation enabled.
 - Isolated Gecko profile per Guest session; no profile sharing with Normal/Private.
-- `network.proxy.failover_direct: false` and `network.proxy.no_proxies_on: ""` guarantee traffic cannot escape the Tor SOCKS route.
+- `network.proxy.failover_direct: false` and an empty `network.proxy.no_proxies_on` list prevent Gecko's configured direct failover and bypass exceptions within this Guest runtime. They are not proof of system-wide traffic containment.
 
 ## Destination policy
 
@@ -35,8 +44,15 @@ non-direct (TOR / ONE_VPN) routes. IP literals are classified via
 `InetAddress` (not string matching); hostnames are not DNS-resolved here to
 avoid leaks. Navigation and the agent navigation gate use this policy.
 
-## Limitations
+## Per-site circuit isolation
+
+Guest GeckoView traffic is routed through `GuestTorIsolationRelay`, bound only to loopback. Before each top-level HTTP(S) navigation, the navigation delegate sets the active registrable domain (eTLD+1); `blob:` and inherited `about:blank` documents retain their creator/current site identity. The relay derives a pseudonymous Tor SOCKS username with HMAC-SHA256(site eTLD+1, per-Guest-session nonce) and uses the nonce as the password, so raw site names are not sent to the local Tor daemon. Tor SOCKS username/password isolation keeps unrelated first-party sites in separate circuit contexts while third-party resources requested under the active page share its context. The relay forwards hostname requests unchanged to Tor for remote DNS resolution. The mapping is session-global; GeckoView does not provide this relay with a per-request top-level-origin token, so background service-worker traffic overlapping a cross-site transition remains unverified.
+
+Handshake and tunnel-pump work use separate bounded executors (8 handshake workers; 48 pump workers with a 128-task queue), so active tunnels cannot starve new SOCKS handshakes. Stale queued pumps are discarded on site/identity changes. Site changes, identity rotation, Tor loss and activity teardown invalidate the relay generation and close active sockets. Old-generation connections cannot be forwarded after a switch. The controller now requires successful Tor SOCKS username/password negotiation before marking Guest ready. Guardian Project's bundled `TorService` generates `SOCKSPort auto` without `NoIsolateSOCKSAuth`; Tor's documented `IsolateSOCKSAuth` default is enabled and Nova does not override it. The effective daemon configuration still needs ControlPort introspection and physical-device verification.
+
+## Limitations and remaining work
 
 - Protection applies to Guest GeckoView traffic only. App-level services, OS traffic, and engine updates are out of scope.
-- Device-level DNS/WebRTC/anonymity verification not yet completed.
+- Tor Control Protocol/circuit introspection is not implemented by this phase; the relay relies on Tor SOCKS authentication isolation and the daemon default.
+- Device-level DNS/WebRTC/anonymity verification is not yet completed.
 - Source-level checks confirm the intended fail-closed design; they do not substitute for physical-device testing.

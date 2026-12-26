@@ -7,6 +7,8 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
 import java.net.URL
+import java.security.SecureRandom
+import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.FutureTask
@@ -90,6 +92,31 @@ object TorProxyAvailability {
         verifiesTorExit(remainingMs)
     }.getOrDefault(false)
 
+    /** Confirms the Tor SOCKS listener accepts the username/password method required for circuit isolation. */
+    fun supportsSocksUsernamePassword(port: Int, timeoutMs: Int = 3_000): Boolean {
+        if (port !in 1..65_535) return false
+        return runCatching {
+            Socket().use { socket ->
+                val phaseTimeout = (timeoutMs / 2).coerceAtLeast(1)
+                socket.connect(InetSocketAddress(SOCKS_HOST, port), phaseTimeout)
+                socket.soTimeout = phaseTimeout
+                val input = socket.getInputStream()
+                val output = socket.getOutputStream()
+                output.write(byteArrayOf(0x05, 0x01, 0x02))
+                output.flush()
+                if (input.read() != 0x05 || input.read() != 0x02) return@use false
+                val username = randomProbeCredential()
+                val password = randomProbeCredential()
+                output.write(byteArrayOf(0x01, username.size.toByte()))
+                output.write(username)
+                output.write(password.size)
+                output.write(password)
+                output.flush()
+                input.read() == 0x01 && input.read() == 0x00
+            }
+        }.getOrDefault(false)
+    }
+
     fun hasSocksHandshake(timeoutMs: Int = 1_000): Boolean = hasSocksHandshake(SOCKS_PORT, timeoutMs)
 
     fun hasSocksHandshake(port: Int, timeoutMs: Int = 1_000): Boolean {
@@ -155,4 +182,15 @@ object TorProxyAvailability {
         // restored on a weakly-typed or coerced value.
         JSONObject(payload).opt("IsTor") == true
     }.getOrDefault(false)
+
+    private fun randomProbeCredential(): ByteArray {
+        val bytes = ByteArray(24)
+        PROBE_RANDOM.nextBytes(bytes)
+        return bytes.joinToString("") { value ->
+            "%02x".format(Locale.ROOT, value.toInt() and 0xff)
+        }.toByteArray(Charsets.US_ASCII)
+    }
+
+    private val PROBE_RANDOM = SecureRandom()
+
 }
