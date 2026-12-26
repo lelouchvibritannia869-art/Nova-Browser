@@ -155,9 +155,9 @@ class IsolatedGeckoActivity : ComponentActivity() {
     }
 
     private fun cleanupStaleIsolatedArtifacts() {
-        cacheDir.listFiles()?.filter {
-            it.name.startsWith("nova-gecko-profile-") || it.name.startsWith("nova-guest-gecko-tor-")
-        }?.forEach { runCatching { if (it.isDirectory) it.deleteRecursively() else it.delete() } }
+        // This Activity shares :gecko_browser with other isolated-mode Activities.
+        // Only crash leftovers from before this process started are safe to remove.
+        IsolatedGeckoArtifactCleanup.cleanupOnce(cacheDir)
     }
 
     private fun buildUi() {
