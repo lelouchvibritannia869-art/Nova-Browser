@@ -159,3 +159,7 @@ These are review signals, not hard compiler limits:
 - Cefrium page-resource accounting and load-start generation tracking are isolated from the engine adapter and covered by focused unit tests.
 - GeckoView's isolated toolbar and find-in-page UI are extracted from the isolated activity. Tor startup, profile ownership, and fail-closed routing remain in the isolated runtime path.
 - See SECURITY_AUDIT.md for the source-level Vault, Autofill, Guest Tor, and browser-policy review.
+
+## Advanced review and quality automation
+
+See [`REVIEW_AUTOMATION.md`](REVIEW_AUTOMATION.md) for the current PR Agent event model, SonarQube Cloud configuration requirements, KtLint/Detekt adoption gate, Qodo integration status, and the five architecture workstreams. Keep this guide aligned whenever CI checks or ownership boundaries change.
