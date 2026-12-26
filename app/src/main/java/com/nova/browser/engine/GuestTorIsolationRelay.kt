@@ -21,11 +21,13 @@ import java.util.Base64
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -55,8 +57,9 @@ internal class GuestTorIsolationRelay(
 
     private val lock = Any()
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val activeTunnelReleases = ConcurrentHashMap.newKeySet<Runnable>()
     private val threadIds = AtomicInteger()
-    private val tunnelSlots = java.util.concurrent.Semaphore(24)
+    private val tunnelSlots = java.util.concurrent.Semaphore(MAX_ACTIVE_TUNNELS)
     // Unauthenticated loopback clients get a bounded, separate admission budget.
     // Sixteen short-lived header slots support normal parallel browser fetches while
     // the strict header deadline prevents unrelated local apps from holding them indefinitely.
@@ -92,6 +95,9 @@ internal class GuestTorIsolationRelay(
     ).apply {
         allowCoreThreadTimeOut(true)
     }
+    private val writeTimeoutScheduler = Executors.newSingleThreadScheduledExecutor(
+        ThreadFactory { task -> Thread(task, "Nova-Guest-Tor-Write-Deadline").apply { isDaemon = true } },
+    )
     private var listener: ServerSocket? = null
     private var activeSite: String? = null
     private var pendingSiteNavigation: PendingSiteNavigation? = null
@@ -281,6 +287,7 @@ internal class GuestTorIsolationRelay(
     }
 
     internal fun activeSiteForTests(): String? = synchronized(lock) { activeSite }
+    internal fun activeTunnelReservationsForTests(): Int = MAX_ACTIVE_TUNNELS - tunnelSlots.availablePermits()
     internal fun listenerAddressForTests(): String? = synchronized(lock) { listener?.inetAddress?.hostAddress }
 
 
@@ -353,7 +360,16 @@ internal class GuestTorIsolationRelay(
         var handedOff = false
         var tunnelSlotReserved = false
         val slotReleased = AtomicBoolean(false)
-        val releaseSlot = { if (slotReleased.compareAndSet(false, true)) tunnelSlots.release() }
+        val releaseSlotRef = AtomicReference<Runnable?>()
+        val releaseSlotTask = Runnable {
+            if (slotReleased.compareAndSet(false, true)) {
+                releaseSlotRef.get()?.let(activeTunnelReleases::remove)
+                tunnelSlots.release()
+            }
+        }
+        releaseSlotRef.set(releaseSlotTask)
+        activeTunnelReleases.add(releaseSlotTask)
+        val releaseSlot = { releaseSlotTask.run() }
         try {
             val clientInput = client.getInputStream()
             val clientOutput = client.getOutputStream()
@@ -420,6 +436,10 @@ internal class GuestTorIsolationRelay(
                 }
                 if (length == null || length < 0 || (websocketUpgrade && length != 0L)) {
                     writeHttpError(clientOutput, 400, "Bad Request")
+                    return
+                }
+                if (length > MAX_HTTP_REQUEST_BODY_BYTES) {
+                    writeHttpError(clientOutput, 413, "Payload Too Large")
                     return
                 }
                 clientByteLimit = if (websocketUpgrade) null else length
@@ -940,8 +960,15 @@ internal class GuestTorIsolationRelay(
                 if (count < 0) break
                 if (draining) break
                 if (remaining != null) remaining -= count
-                output.write(buffer, 0, count)
-                output.flush()
+                // Java sockets have no portable SO_SNDTIMEO. A shared watchdog closes
+                // both endpoints if a peer stops reading and a pump blocks in write.
+                val writeDeadline = writeTimeoutScheduler.schedule(closePair, WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                try {
+                    output.write(buffer, 0, count)
+                    output.flush()
+                } finally {
+                    writeDeadline.cancel(false)
+                }
             }
             runCatching { destination.shutdownOutput() }
             if (closePairOnEnd) closePair()
@@ -1054,8 +1081,11 @@ internal class GuestTorIsolationRelay(
         }
         runCatching { server?.close() }
         staleSockets.forEach { runCatching { it.close() } }
+        // Release reservations held by queued pump tasks that shutdownNow() will not run.
+        activeTunnelReleases.toList().forEach { runCatching { it.run() } }
         handshakeWorkers.shutdownNow()
         tunnelWorkers.shutdownNow()
+        writeTimeoutScheduler.shutdownNow()
         rsaAuthenticator.close()
     }
 
@@ -1110,16 +1140,20 @@ internal class GuestTorIsolationRelay(
         val NUMERIC_LABEL = Regex("[0-9]+|0x[0-9a-f]*")
         val FRAMING_HEADERS = setOf("content-length", "transfer-encoding", "host")
         val HTTP_TOKEN = Regex("[!#$%&'*+.^_|~0-9A-Za-z-]+")
+        // Conservative bounded pools for low-memory Android devices (~4 GB RAM).
         const val HANDSHAKE_CORE_THREADS = 2
-        const val MAX_HANDSHAKE_THREADS = 8
-        const val MAX_QUEUED_HANDSHAKES = 64
+        const val MAX_HANDSHAKE_THREADS = 4
+        const val MAX_QUEUED_HANDSHAKES = 16
         const val MAX_HANDSHAKE_ADMISSIONS = MAX_HANDSHAKE_THREADS + MAX_QUEUED_HANDSHAKES
-        const val MAX_UNAUTHENTICATED_ADMISSIONS = 16
-        const val MAX_TUNNEL_WORKER_THREADS = 48
-        const val MAX_QUEUED_TUNNEL_PUMPS = 128
-        const val HANDSHAKE_TIMEOUT_MS = 10_000
+        const val MAX_UNAUTHENTICATED_ADMISSIONS = 8
+        const val MAX_ACTIVE_TUNNELS = 12
+        const val MAX_TUNNEL_WORKER_THREADS = MAX_ACTIVE_TUNNELS * TUNNEL_DIRECTION_COUNT
+        const val MAX_QUEUED_TUNNEL_PUMPS = MAX_ACTIVE_TUNNELS * TUNNEL_DIRECTION_COUNT
+        const val HANDSHAKE_TIMEOUT_MS = 5_000
         const val HEADER_DEADLINE_MS = 3_000L
         const val UPSTREAM_CONNECT_TIMEOUT_MS = 5_000
+        const val WRITE_TIMEOUT_MS = 10_000L
+        const val MAX_HTTP_REQUEST_BODY_BYTES = 32L * 1024L * 1024L
         const val COPY_BUFFER_BYTES = 16 * 1024
         val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         val SECURE_RANDOM = SecureRandom()

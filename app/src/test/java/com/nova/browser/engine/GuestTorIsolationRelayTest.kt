@@ -512,12 +512,61 @@ class GuestTorIsolationRelayTest {
                 assertTrue(relay.activateSiteForUri("https://example.com"))
                 val tunnels = mutableListOf<Socket>()
                 try {
-                    repeat(24) { index -> tunnels += openConnect(relay, "asset$index.example.net:443") }
-                    awaitRecords(tor, 24)
+                    repeat(12) { index -> tunnels += openConnect(relay, "asset$index.example.net:443") }
+                    awaitRecords(tor, 12)
+                    assertEquals(12, relay.activeTunnelReservationsForTests())
                     assertProxyStatus(port, requireNotNull(relay.clientCredentialsOrNull()), 503)
-                    assertEquals(24, tor.records.size)
+                    assertEquals(12, tor.records.size)
                 } finally {
                     tunnels.forEach { runCatching { it.close() } }
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                    while (relay.activeTunnelReservationsForTests() != 0 && System.nanoTime() < deadline) Thread.sleep(10)
+                    assertEquals(0, relay.activeTunnelReservationsForTests())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun oversizedDeclaredHttpBodyIsRejectedBeforeOpeningTor() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("http://example.com"))
+                val rejected = proxyHttpExchange(
+                    relay,
+                    "POST http://example.com/upload HTTP/1.1",
+                    "Host: example.com\r\nContent-Length: 33554433",
+                    "",
+                )
+                assertTrue(rejected.startsWith("HTTP/1.1 413"))
+                assertEquals(0, tor.records.size)
+                assertEquals(0, relay.activeTunnelReservationsForTests())
+            }
+        }
+    }
+
+    @Test
+    fun idleUnauthenticatedClientsAreBoundedAndExpireWithoutStarvingValidClients() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val blocked = (0 until 8).map {
+                    Socket().apply {
+                        connect(InetSocketAddress("127.0.0.1", port), 2_000)
+                        soTimeout = 5_000
+                    }
+                }
+                try {
+                    assertSocketClosed(port)
+                    Thread.sleep(3_500)
+                    blocked.forEach { socket -> assertEquals(-1, socket.getInputStream().read()) }
+                    openConnect(relay, "after-timeout.example:443").use { }
+                    assertEquals(0, relay.activeTunnelReservationsForTests())
+                    awaitRecords(tor, 1)
+                } finally {
+                    blocked.forEach { runCatching { it.close() } }
                 }
             }
         }
