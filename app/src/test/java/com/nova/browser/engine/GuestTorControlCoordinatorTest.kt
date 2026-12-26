@@ -65,6 +65,22 @@ class GuestTorControlCoordinatorTest {
     }
 
     @Test(timeout = 5_000)
+    fun repeatedStartIsIdempotentAndDoesNotRepeatControlQueries() {
+        val control = StartupThenSilentControl()
+        val coordinator = GuestTorControlCoordinator(TorControlConnection(control.input, control.output))
+        try {
+            assertTrue(coordinator.start(timeoutMs = 1_500))
+            val before = String(control.outputBytes(), StandardCharsets.UTF_8)
+            assertTrue(coordinator.start(timeoutMs = 1_500))
+            val after = String(control.outputBytes(), StandardCharsets.UTF_8)
+            assertEquals(before, after)
+        } finally {
+            coordinator.close()
+            control.close()
+        }
+    }
+
+    @Test(timeout = 5_000)
     fun successfulNewCircuitReportsTorControlSuccess() {
         val control = StartupThenSilentControl()
         val coordinator = GuestTorControlCoordinator(TorControlConnection(control.input, control.output))
@@ -269,6 +285,8 @@ private class StartupThenSilentControl : java.io.Closeable {
     @Volatile
     private var silent = false
 
+    private val allCommands = ByteArrayOutputStream()
+    fun outputBytes(): ByteArray = synchronized(allCommands) { allCommands.toByteArray() }
     val newnymSeen = CountDownLatch(1)
 
     val output = object : OutputStream() {
@@ -278,6 +296,7 @@ private class StartupThenSilentControl : java.io.Closeable {
             if (value == '\n'.code) {
                 val line = String(command.toByteArray(), StandardCharsets.US_ASCII).trim()
                 command.reset()
+                synchronized(allCommands) { allCommands.write((line + "\\n").toByteArray(StandardCharsets.US_ASCII)) }
                 if (line.startsWith("SIGNAL NEWNYM")) newnymSeen.countDown()
                 if (!silent) respond(line)
             } else {

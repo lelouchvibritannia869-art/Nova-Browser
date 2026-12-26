@@ -110,6 +110,8 @@ internal class GuestTorControlCoordinator(
     private val stateLock = Any()
     private val refreshTracker = GuestTorControlRefreshTracker()
     private val startupCancellation = AtomicReference<AtomicBoolean?>()
+    private val startupInProgress = AtomicBoolean(false)
+    private val activeEventHandler = AtomicReference<Any?>()
     private val startupThread = AtomicReference<Thread?>()
 
     val snapshot: GuestTorControlSnapshot get() = current.get()
@@ -118,11 +120,17 @@ internal class GuestTorControlCoordinator(
      * jtorctl waits for replies without a timeout, so initialization runs on its own
      * thread and is interrupted if Tor does not answer in time.
      */
-    fun start(timeoutMs: Long = START_TIMEOUT_MS): Boolean {
-        if (closed.get() || startupThread.get()?.isAlive == true) return false
+    fun start(timeoutMs: Long = START_TIMEOUT_MS, refreshInitialSnapshot: Boolean = true): Boolean {
+        if (closed.get()) return false
+        if (started.get()) return true
+        if (!startupInProgress.compareAndSet(false, true)) return false
+        if (startupThread.get()?.isAlive == true) {
+            startupInProgress.set(false)
+            return false
+        }
         val cancelled = AtomicBoolean(false)
         startupCancellation.set(cancelled)
-        val task = FutureTask { startBlocking(cancelled) }
+        val task = FutureTask { startBlocking(cancelled, refreshInitialSnapshot) }
         val worker = Thread({
             try {
                 task.run()
@@ -137,6 +145,7 @@ internal class GuestTorControlCoordinator(
             task.get(timeoutMs, TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
             cancelled.set(true)
+            activeEventHandler.set(null)
             task.cancel(true)
             worker.interrupt()
             false
@@ -144,20 +153,25 @@ internal class GuestTorControlCoordinator(
             false
         } catch (_: InterruptedException) {
             cancelled.set(true)
+            activeEventHandler.set(null)
             task.cancel(true)
             worker.interrupt()
             Thread.currentThread().interrupt()
             false
+        } finally {
+            startupInProgress.set(false)
         }
     }
 
-    private fun startBlocking(cancelled: AtomicBoolean): Boolean {
+    private fun startBlocking(cancelled: AtomicBoolean, refreshInitialSnapshot: Boolean): Boolean {
         if (closed.get() || cancelled.get() || !started.compareAndSet(false, true)) return false
         return try {
+            val handlerToken = Any()
+            activeEventHandler.set(handlerToken)
             connection.setEventHandler(object : EventHandler {
                 override fun circuitStatus(status: String, circID: String, path: String) {
                     synchronized(stateLock) {
-                        if (closed.get()) return@synchronized
+                        if (closed.get() || activeEventHandler.get() !== handlerToken) return@synchronized
                         if (status == "CLOSED" || status == "FAILED") circuits.remove(circID)
                         else circuits[circID] = status
                         refreshTracker.recordCircuit(circID)
@@ -166,7 +180,7 @@ internal class GuestTorControlCoordinator(
                 }
                 override fun streamStatus(status: String, streamID: String, target: String) {
                     synchronized(stateLock) {
-                        if (closed.get()) return@synchronized
+                        if (closed.get() || activeEventHandler.get() !== handlerToken) return@synchronized
                         if (status == "CLOSED" || status == "FAILED") streams.remove(streamID)
                         else streams[streamID] = status
                         refreshTracker.recordStream(streamID)
@@ -175,7 +189,7 @@ internal class GuestTorControlCoordinator(
                 }
                 override fun orConnStatus(status: String, orName: String) {
                     synchronized(stateLock) {
-                        if (closed.get()) return@synchronized
+                        if (closed.get() || activeEventHandler.get() !== handlerToken) return@synchronized
                         if (status == "CLOSED" || status == "FAILED") relays.remove(orName)
                         else relays[orName] = status
                         refreshTracker.recordRelay(orName)
@@ -192,10 +206,11 @@ internal class GuestTorControlCoordinator(
             ensureStartupActive(cancelled)
             connection.setEvents(listOf("STATUS_CLIENT", "CIRC", "STREAM", "ORCONN"))
             ensureStartupActive(cancelled)
-            refreshNow(cancelled)
+            if (refreshInitialSnapshot) refreshNow(cancelled) else refresh()
+            ensureStartupActive(cancelled)
             true
         } catch (_: Exception) {
-            runCatching { connection.setEventHandler(null) }
+            activeEventHandler.compareAndSet(handlerToken, null)
             started.set(false)
             false
         }
@@ -356,6 +371,7 @@ internal class GuestTorControlCoordinator(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         startupCancellation.getAndSet(null)?.set(true)
+        activeEventHandler.set(null)
         val startupWorker = startupThread.getAndSet(null)
         val commandWorker = commandThread.getAndSet(null)
         startupWorker?.interrupt()
