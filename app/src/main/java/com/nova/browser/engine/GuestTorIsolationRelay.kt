@@ -44,6 +44,7 @@ internal data class GuestTorNavigationStart(val allowed: Boolean, val token: Lon
 internal class GuestTorIsolationRelay(
     private val torPort: Int,
     private val isTorReady: () -> Boolean,
+    private val writeTimeoutMs: Long = WRITE_TIMEOUT_MS,
 ) : Closeable {
     private data class SiteContext(val site: String, val nonce: String, val generation: Long)
     private data class PendingSiteNavigation(
@@ -110,6 +111,10 @@ internal class GuestTorIsolationRelay(
     private val rsaAuthenticator = GuestTorRsaRelayAuthenticator()
     private var clientUsername: ByteArray? = null
     private var clientPassword: ByteArray? = null
+
+    init {
+        require(writeTimeoutMs > 0L) { "Tunnel write deadline must be positive." }
+    }
 
     @Volatile
     private var running = false
@@ -397,7 +402,7 @@ internal class GuestTorIsolationRelay(
         try {
             val clientInput = client.getInputStream()
             val clientOutput = client.getOutputStream()
-            val request = try {
+            var request = try {
                 readHttpRequest(clientInput) {
                     val remainingNanos = headerDeadline - System.nanoTime()
                     if (remainingNanos <= 0) throw SocketTimeoutException("HTTP proxy header deadline exceeded.")
@@ -419,6 +424,11 @@ internal class GuestTorIsolationRelay(
                 writeProxyAuthRequired(clientOutput)
                 return
             }
+            // Drop the authenticated secret header immediately; it is never needed
+            // for destination validation or upstream request rewriting.
+            request = request.copy(headers = request.headers.filterNot {
+                it.first.equals("Proxy-Authorization", ignoreCase = true)
+            })
             releasePreAuth()
             if (!isCurrent(context)) {
                 writeHttpError(clientOutput, 503, "Service Unavailable")
@@ -734,38 +744,7 @@ internal class GuestTorIsolationRelay(
         return canonicalHost to port
     }
 
-    private fun canonicalizeProxyHost(host: String): String? {
-        // Headers are decoded as ISO-8859-1, so raw UTF-8 names would become a different domain.
-        // Internationalized names must arrive as A-labels (xn--).
-        if (host.isEmpty() || host.length > MAX_PROXY_HOST_CHARS ||
-            host.any { it !in VISIBLE_ASCII || it == '%' || it == '/' || it == '@' || it == '\\' }
-        ) return null
-        if (host.contains(':')) {
-            // Only literal characters may reach InetAddress, so it can never attempt local DNS.
-            if (!IPV6_LITERAL_CHARS.matches(host)) return null
-            val address = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return null
-            return address.takeIf { it.address.size == IPV6_ADDRESS_BYTES }?.hostAddress?.substringBefore('%')
-        }
-        if (host.all { it.isDigit() || it == '.' }) {
-            val parts = host.split('.')
-            if (parts.size != IPV4_PART_COUNT || parts.any { part ->
-                    val number = part.toIntOrNull()
-                    part.isEmpty() || part.length > 3 || !part.all(Char::isDigit) || number == null || number !in IPV4_MIN_VALUE..IPV4_MAX_VALUE
-                }
-            ) return null
-            return parts.joinToString(".") { it.toInt().toString() }
-        }
-        val ascii = runCatching { IDN.toASCII(host.removeSuffix("."), IDN.USE_STD3_ASCII_RULES).lowercase(Locale.ROOT) }.getOrNull() ?: return null
-        if (ascii.isEmpty() || ascii.length > MAX_DNS_NAME_CHARS || ascii.split('.').any { label ->
-                label.isEmpty() || label.length > MAX_DNS_LABEL_CHARS || label.startsWith('-') || label.endsWith('-')
-            }
-        ) return null
-        val labels = ascii.split('.')
-        // A numeric or hex final label is an ambiguous IPv4 spelling, not a domain name.
-        if (NUMERIC_LABEL.matches(labels.last())) return null
-        if (labels.any { it.startsWith("xn--") && IDN.toUnicode(it) == it }) return null
-        return ascii
-    }
+    private fun canonicalizeProxyHost(host: String): String? = GuestTorDestinationPolicy.canonicalize(host)
 
     private fun buildSocksConnectRequest(host: String, port: Int): ByteArray {
         require(port in MIN_PORT..MAX_PORT)
@@ -899,43 +878,51 @@ internal class GuestTorIsolationRelay(
     private fun authenticateTorConnection(upstream: Socket, context: SiteContext) {
         val torInput = upstream.getInputStream()
         val torOutput = upstream.getOutputStream()
-        // Keep the site name out of the local Tor daemon's SOCKS logs. The HMAC
-        // is stable for one site/session and differs across sites/sessions.
+        // Tor's per-site SOCKS credentials are separate from the browser-facing
+        // Basic credentials. Keep them out of logs and wipe every mutable copy.
         val username = isolationUsername(context)
         val password = context.nonce.toByteArray(StandardCharsets.US_ASCII)
-        val usernameValid = username.isNotEmpty() && username.size <= MAX_SOCKS_CREDENTIAL_BYTES
-        val passwordValid = password.isNotEmpty() && password.size <= MAX_SOCKS_CREDENTIAL_BYTES
-        require(usernameValid && passwordValid)
+        try {
+            require(username.isNotEmpty() && username.size <= MAX_SOCKS_CREDENTIAL_BYTES &&
+                password.isNotEmpty() && password.size <= MAX_SOCKS_CREDENTIAL_BYTES)
 
-        // Offer only RFC 1929 auth so Tor cannot select no-auth for this stream.
-        torOutput.write(
-            byteArrayOf(
-                SOCKS_VERSION.toByte(),
-                SINGLE_AUTH_METHOD_COUNT.toByte(),
-                USERNAME_PASSWORD_METHOD.toByte(),
-            ),
-        )
-        torOutput.flush()
-        val method = readExact(torInput, SOCKS_METHOD_SELECTION_BYTES)
-        val methodVersionMatches = (method[0].toInt() and 0xff) == SOCKS_VERSION
-        val methodSelectionMatches = (method[1].toInt() and 0xff) == USERNAME_PASSWORD_METHOD
-        check(methodVersionMatches && methodSelectionMatches) {
-            "Tor SOCKS endpoint does not support isolation authentication."
-        }
+            torOutput.write(
+                byteArrayOf(
+                    SOCKS_VERSION.toByte(),
+                    SINGLE_AUTH_METHOD_COUNT.toByte(),
+                    USERNAME_PASSWORD_METHOD.toByte(),
+                ),
+            )
+            torOutput.flush()
+            val method = readExact(torInput, SOCKS_METHOD_SELECTION_BYTES)
+            val methodVersionMatches = (method[0].toInt() and 0xff) == SOCKS_VERSION
+            val methodSelectionMatches = (method[1].toInt() and 0xff) == USERNAME_PASSWORD_METHOD
+            check(methodVersionMatches && methodSelectionMatches) {
+                "Tor SOCKS endpoint does not support isolation authentication."
+            }
 
-        val auth = ByteArrayOutputStream().apply {
-            write(byteArrayOf(RFC1929_VERSION.toByte(), username.size.toByte()))
-            write(username)
-            write(password.size)
-            write(password)
-        }.toByteArray()
-        torOutput.write(auth)
-        torOutput.flush()
-        val authReply = readExact(torInput, SOCKS_METHOD_SELECTION_BYTES)
-        val authVersionMatches = (authReply[0].toInt() and 0xff) == RFC1929_VERSION
-        val authSucceeded = authReply[1].toInt() == SOCKS_AUTH_SUCCESS
-        check(authVersionMatches && authSucceeded) {
-            "Tor SOCKS isolation authentication failed."
+            val auth = ByteArray(3 + username.size + password.size)
+            try {
+                auth[0] = RFC1929_VERSION.toByte()
+                auth[1] = username.size.toByte()
+                username.copyInto(auth, 2)
+                val passwordLengthOffset = 2 + username.size
+                auth[passwordLengthOffset] = password.size.toByte()
+                password.copyInto(auth, passwordLengthOffset + 1)
+                torOutput.write(auth)
+                torOutput.flush()
+            } finally {
+                auth.fill(0)
+            }
+            val authReply = readExact(torInput, SOCKS_METHOD_SELECTION_BYTES)
+            val authVersionMatches = (authReply[0].toInt() and 0xff) == RFC1929_VERSION
+            val authSucceeded = authReply[1].toInt() == SOCKS_AUTH_SUCCESS
+            check(authVersionMatches && authSucceeded) {
+                "Tor SOCKS isolation authentication failed."
+            }
+        } finally {
+            username.fill(0)
+            password.fill(0)
         }
     }
 
@@ -1034,7 +1021,7 @@ internal class GuestTorIsolationRelay(
                 if (remaining != null) remaining -= count
                 // Java sockets have no portable SO_SNDTIMEO. A shared watchdog closes
                 // both endpoints if a peer stops reading and a pump blocks in write.
-                val writeDeadline = writeTimeoutScheduler.schedule(closePair, WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                val writeDeadline = writeTimeoutScheduler.schedule(closePair, writeTimeoutMs, TimeUnit.MILLISECONDS)
                 try {
                     output.write(buffer, 0, count)
                     output.flush()
@@ -1196,8 +1183,6 @@ internal class GuestTorIsolationRelay(
         const val MAX_HTTP_HEADER_COUNT = 100
         const val MAX_PROXY_AUTHORIZATION_CHARS = 512
         const val MAX_PROXY_HOST_CHARS = 253
-        const val MAX_DNS_NAME_CHARS = 253
-        const val MAX_DNS_LABEL_CHARS = 63
         val CONTENT_LENGTH = Regex("[0-9]{1,19}")
         val PROXY_PORT = Regex("[0-9]{1,5}")
         val HOP_BY_HOP_HEADERS = setOf("connection", "keep-alive", "te", "trailer", "transfer-encoding", "upgrade", "proxy-connection")
@@ -1211,8 +1196,6 @@ internal class GuestTorIsolationRelay(
         const val IPV4_ADDRESS_BYTES = 4
         const val IPV6_ADDRESS_BYTES = 16
         val VISIBLE_ASCII = '!'..'~'
-        val IPV6_LITERAL_CHARS = Regex("[0-9A-Fa-f:.]+")
-        val NUMERIC_LABEL = Regex("[0-9]+|0x[0-9a-f]*")
         val FRAMING_HEADERS = setOf("content-length", "transfer-encoding", "host")
         val HTTP_TOKEN = Regex("[!#$%&'*+.^_|~0-9A-Za-z-]+")
         // Conservative bounded pools for low-memory Android devices (~4 GB RAM).
@@ -1232,6 +1215,103 @@ internal class GuestTorIsolationRelay(
         const val COPY_BUFFER_BYTES = 16 * 1024
         val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         val SECURE_RANDOM = SecureRandom()
+    }
+}
+
+/**
+ * Shared, non-resolving destination policy for HTTP absolute-form, CONNECT and
+ * the final SOCKS5 encoder. Hostnames remain names and are resolved by Tor;
+ * numeric literals are canonicalized and checked before they can reach SOCKS.
+ */
+internal object GuestTorDestinationPolicy {
+    private const val MAX_HOST_CHARS = 253
+    private const val MAX_LABEL_CHARS = 63
+    private const val IPV4_PARTS = 4
+    private const val IPV6_BYTES = 16
+    private val numericFinalLabel = Regex("[0-9]+|0x[0-9a-f]*")
+    private val ipv6Characters = Regex("[0-9A-Fa-f:.]+")
+
+    fun canonicalize(rawHost: String): String? {
+        if (rawHost.isEmpty() || rawHost.length > MAX_HOST_CHARS ||
+            rawHost.any { it !in '!'..'~' || it == '%' || it == '/' || it == '@' || it == '\\' }
+        ) return null
+
+        if (rawHost.contains(':')) {
+            if (!ipv6Characters.matches(rawHost)) return null
+            val parsed = runCatching { InetAddress.getByName(rawHost) }.getOrNull() ?: return null
+            val bytes = parsed.address
+            // Some JDK/Android implementations normalize ::ffff:a.b.c.d to
+            // Inet4Address. Treat both representations identically.
+            if (bytes.size == IPV4_PARTS) return canonicalizeIpv4(bytes)
+            if (bytes.size != IPV6_BYTES) return null
+            if (isIpv4Embedded(bytes)) return canonicalizeIpv4(bytes.copyOfRange(12, 16))
+            if (isBlockedIpv6(bytes)) return null
+            return runCatching {
+                InetAddress.getByAddress(bytes).hostAddress.substringBefore('%').lowercase(Locale.ROOT)
+            }.getOrNull()
+        }
+
+        if (rawHost.all { it.isDigit() || it == '.' }) {
+            val parts = rawHost.split('.')
+            if (parts.size != IPV4_PARTS || parts.any { part ->
+                    part.isEmpty() || part.length > 3 || (part.length > 1 && part.startsWith('0')) ||
+                        !part.all(Char::isDigit) || part.toIntOrNull()?.let { it in 0..255 } != true
+                }
+            ) return null
+            val bytes = parts.map { it.toInt().toByte() }.toByteArray()
+            return canonicalizeIpv4(bytes)
+        }
+
+        val withoutRootDot = rawHost.removeSuffix(".")
+        val ascii = runCatching {
+            IDN.toASCII(withoutRootDot, IDN.USE_STD3_ASCII_RULES).lowercase(Locale.ROOT)
+        }.getOrNull() ?: return null
+        if (ascii.isEmpty() || ascii.length > MAX_HOST_CHARS ||
+            ascii.split('.').any { label ->
+                label.isEmpty() || label.length > MAX_LABEL_CHARS || label.startsWith('-') || label.endsWith('-')
+            }
+        ) return null
+        if (ascii == "localhost" || ascii.endsWith(".localhost") || ascii == "localdomain" ||
+            ascii.endsWith(".localdomain") || ascii == "local" || ascii.endsWith(".local")
+        ) return null
+        val labels = ascii.split('.')
+        if (numericFinalLabel.matches(labels.last())) return null
+        if (labels.any { it.startsWith("xn--") && IDN.toUnicode(it) == it }) return null
+        return ascii
+    }
+
+    private fun canonicalizeIpv4(bytes: ByteArray): String? {
+        if (bytes.size != IPV4_PARTS) return null
+        val octets = bytes.map { it.toInt() and 0xff }
+        val first = octets[0]
+        val second = octets[1]
+        val blocked = first == 0 || first == 10 || first == 127 ||
+            (first == 169 && second == 254) ||
+            (first == 172 && second in 16..31) ||
+            (first == 192 && second == 168) ||
+            (first == 100 && second in 64..127) ||
+            first in 224..239 || octets.all { it == 255 }
+        if (blocked) return null
+        return octets.joinToString(".")
+    }
+
+    private fun isIpv4Embedded(bytes: ByteArray): Boolean {
+        val mapped = (0 until 10).all { bytes[it] == 0.toByte() } &&
+            bytes[10] == 0xff.toByte() && bytes[11] == 0xff.toByte()
+        val compatible = (0 until 12).all { bytes[it] == 0.toByte() }
+        return mapped || compatible
+    }
+
+    private fun isBlockedIpv6(bytes: ByteArray): Boolean {
+        val first = bytes[0].toInt() and 0xff
+        val second = bytes[1].toInt() and 0xff
+        val unspecified = bytes.all { it == 0.toByte() }
+        val loopback = (0 until 15).all { bytes[it] == 0.toByte() } && bytes[15] == 1.toByte()
+        val uniqueLocal = (first and 0xfe) == 0xfc
+        val linkLocal = first == 0xfe && (second and 0xc0) == 0x80
+        val siteLocal = first == 0xfe && (second and 0xc0) == 0xc0
+        val multicast = first == 0xff
+        return unspecified || loopback || uniqueLocal || linkLocal || siteLocal || multicast
     }
 }
 

@@ -1,5 +1,6 @@
 package com.nova.browser.engine
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -23,6 +24,260 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class GuestTorIsolationRelayTest {
+    @Test
+    fun destinationPolicyRejectsNonPublicLiteralsAndAmbiguousLocalNames() {
+        val rejected = listOf(
+            "0.0.0.0", "0.1.2.3", "10.1.2.3", "127.0.0.1", "172.16.0.1", "172.31.255.254",
+            "192.168.1.1", "169.254.10.20", "100.64.0.1", "224.0.0.1", "239.255.255.255",
+            "255.255.255.255", "::", "::1", "fc00::1", "fd12:3456::1", "fe80::1", "fec0::1", "ff02::1",
+            "::ffff:127.0.0.1", "::ffff:192.168.1.1", "::127.0.0.1",
+            "127.1", "0177.0.0.1", "0x7f000001", "999.1.1.1", "bad..example", "-bad.example",
+            "bad_name.example", "localhost", "printer.local", "host.localdomain", "example.com..",
+        )
+        rejected.forEach { host ->
+            assertEquals("Must reject unsafe destination: $host", null, GuestTorDestinationPolicy.canonicalize(host))
+        }
+        assertEquals("192.0.2.10", GuestTorDestinationPolicy.canonicalize("::ffff:192.0.2.10"))
+        assertEquals("2001:db8:0:0:0:0:0:1", GuestTorDestinationPolicy.canonicalize("2001:db8::1"))
+        assertEquals("xn--bcher-kva.example", GuestTorDestinationPolicy.canonicalize("xn--bcher-kva.example"))
+        assertEquals("example.com", GuestTorDestinationPolicy.canonicalize("EXAMPLE.COM."))
+    }
+
+    @Test
+    fun httpAndConnectRejectLocalAndMalformedDestinationsBeforeTor() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                listOf(
+                    "127.0.0.1:443", "0.0.0.0:443", "10.0.0.1:443", "172.16.1.1:443", "192.168.1.1:443",
+                    "169.254.1.1:443", "224.0.0.1:443", "[::]:443", "[::1]:443", "[fc00::1]:443",
+                    "[fe80::1]:443", "[ff02::1]:443", "[::ffff:127.0.0.1]:443", "127.1:443",
+                    "0177.0.0.1:443", "bad..example:443", "localhost:443",
+                ).forEach { authority -> assertProxyStatus(port, credentials, 400, target = authority) }
+                val token = Base64.getEncoder().encodeToString(
+                    "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+                )
+                Socket().use { socket ->
+                    socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+                    socket.soTimeout = 3_000
+                    socket.getOutputStream().write(
+                        ("GET http://127.0.0.1/private HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+                            "Proxy-Authorization: Basic $token\r\n\r\n").toByteArray(StandardCharsets.US_ASCII),
+                    )
+                    socket.getOutputStream().flush()
+                    assertTrue(readHttpHeader(socket.getInputStream()).startsWith("HTTP/1.1 400"))
+                }
+                assertTrue("Unsafe destinations must never reach Tor SOCKS", tor.records.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun mappedPublicIpv4IsNormalizedAndRemoteDnsUsesSocksDomainAddress() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                openConnect(relay, "[::ffff:192.0.2.10]:443").use { }
+                openConnect(relay, "remote-dns-only.example:443").use { }
+                awaitRecords(tor, 2)
+                assertEquals("192.0.2.10", tor.records[0].destinationHost)
+                assertEquals(0x01, tor.records[0].destinationAddressType)
+                assertEquals("remote-dns-only.example", tor.records[1].destinationHost)
+                assertEquals(0x03, tor.records[1].destinationAddressType)
+            }
+        }
+    }
+
+    @Test
+    fun proxyCredentialDiagnosticsAreRedactedAndLifecycleRevokesIssuedValues() {
+        FakeTorSocksServer().use { tor ->
+            val relay = GuestTorIsolationRelay(tor.port) { true }
+            relay.start()
+            val credentials = requireNotNull(relay.clientCredentialsOrNull())
+            val rendered = credentials.toString()
+            assertFalse(rendered.contains(credentials.username))
+            assertFalse(rendered.contains(credentials.password))
+            assertTrue(rendered.contains("redacted", ignoreCase = true))
+            relay.close()
+            assertEquals(null, relay.clientCredentialsOrNull())
+            assertEquals(0, tor.records.size)
+        }
+    }
+
+    @Test
+    fun tunnelPreservesFragmentedBytesAndSupportsClientHalfClose() {
+        FakeTorSocksServer(holdOpen = true).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val tunnel = openConnect(relay, "fragmented-transfer.example:443")
+                val payload = ByteArray(128 * 1024) { index -> ((index * 31) and 0xff).toByte() }
+                try {
+                    var offset = 0
+                    while (offset < payload.size) {
+                        val count = minOf(997, payload.size - offset)
+                        tunnel.getOutputStream().write(payload, offset, count)
+                        tunnel.getOutputStream().flush()
+                        offset += count
+                    }
+                    tunnel.shutdownOutput()
+                    val echoed = tunnel.getInputStream().readBytes()
+                    assertArrayEquals("Fragmented tunnel bytes must remain byte-for-byte intact", payload, echoed)
+                } finally {
+                    runCatching { tunnel.close() }
+                }
+                awaitTunnelCleanup(relay)
+            }
+        }
+    }
+
+    @Test
+    fun upstreamResetAndClientDisconnectReleaseTunnelReservations() {
+        FakeTorSocksServer(resetAfterHandshake = true).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val tunnel = openConnect(relay, "reset-upstream.example:443")
+                try {
+                    runCatching { tunnel.getInputStream().read() }
+                } finally {
+                    tunnel.close()
+                }
+                awaitTunnelCleanup(relay)
+            }
+        }
+        FakeTorSocksServer(holdOpen = true).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val tunnel = openConnect(relay, "client-disconnect.example:443")
+                tunnel.getOutputStream().write("before-disconnect".toByteArray(StandardCharsets.US_ASCII))
+                tunnel.close()
+                awaitTunnelCleanup(relay)
+            }
+        }
+    }
+
+    @Test
+    fun relayCloseCancelsActiveTransferAndReleasesAllTunnelResources() {
+        FakeTorSocksServer(holdOpen = true).use { tor ->
+            val relay = GuestTorIsolationRelay(tor.port) { true }
+            relay.start()
+            assertTrue(relay.activateSiteForUri("https://example.com"))
+            val tunnel = openConnect(relay, "cancelled-transfer.example:443")
+            tunnel.getOutputStream().write("active".toByteArray(StandardCharsets.US_ASCII))
+            relay.close()
+            runCatching { tunnel.getInputStream().read() }
+            tunnel.close()
+            assertEquals(0, relay.activeTunnelReservationsForTests())
+            assertEquals(0, relay.activeTunnelReleaseCallbacksForTests())
+            assertEquals(null, relay.clientCredentialsOrNull())
+        }
+    }
+
+    @Test
+    fun boundedWriteDeadlineClosesAStalledUpstreamWithoutLeakingPermits() {
+        FakeTorSocksServer(stallTunnelRead = true).use { tor ->
+            GuestTorIsolationRelay(tor.port, { true }, 300L).use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val tunnel = openConnect(relay, "stalled-write.example:443")
+                val writer = Thread {
+                    runCatching { tunnel.getOutputStream().write(ByteArray(24 * 1024 * 1024) { 0x5a }) }
+                }.apply { isDaemon = true; start() }
+                try {
+                    writer.join(5_000)
+                    assertFalse("Stalled upstream must unblock the client writer", writer.isAlive)
+                    runCatching { tunnel.getInputStream().read() }
+                } finally {
+                    tunnel.close()
+                }
+                awaitTunnelCleanup(relay)
+            }
+        }
+    }
+
+    @Test
+    fun excessBytesAfterDeclaredHttpBodyAreNeverForwarded() {
+        FakeTorSocksServer(holdOpen = true).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("http://example.com"))
+                val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                val token = Base64.getEncoder().encodeToString(
+                    "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+                )
+                Socket().use { socket ->
+                    socket.connect(InetSocketAddress("127.0.0.1", relay.localPort), 2_000)
+                    socket.soTimeout = 5_000
+                    socket.getOutputStream().write(
+                        ("POST http://example.com/upload HTTP/1.1\r\nHost: example.com\r\n" +
+                            "Content-Length: 3\r\nProxy-Authorization: Basic $token\r\n\r\n" +
+                            "abcMUST-NOT-FORWARD").toByteArray(StandardCharsets.US_ASCII),
+                    )
+                    socket.getOutputStream().flush()
+                    val echoed = readHttpHeader(socket.getInputStream()) +
+                        String(socket.getInputStream().readBytes(), StandardCharsets.ISO_8859_1)
+                    assertTrue(echoed.contains("abc"))
+                    assertFalse("Bytes after Content-Length must not reach Tor", echoed.contains("MUST-NOT-FORWARD"))
+                }
+                awaitRecords(tor, 1)
+                awaitTunnelCleanup(relay)
+            }
+        }
+    }
+
+    @Test
+    fun interruptedTunnelWriterIsUnblockedByRelayCancellation() {
+        FakeTorSocksServer(stallTunnelRead = true).use { tor ->
+            val relay = GuestTorIsolationRelay(tor.port, { true }, 500L)
+            relay.start()
+            assertTrue(relay.activateSiteForUri("https://example.com"))
+            val tunnel = openConnect(relay, "interrupted-transfer.example:443")
+            val writer = Thread {
+                runCatching { tunnel.getOutputStream().write(ByteArray(16 * 1024 * 1024) { 0x33 }) }
+            }.apply { isDaemon = true; start() }
+            writer.interrupt()
+            relay.close()
+            writer.join(4_000)
+            tunnel.close()
+            assertFalse("Relay shutdown must unblock the interrupted transfer worker", writer.isAlive)
+            assertEquals(0, relay.activeTunnelReservationsForTests())
+            assertEquals(0, relay.activeTunnelReleaseCallbacksForTests())
+        }
+    }
+
+    @Test
+    fun readPollingTimeoutDoesNotDropAnOtherwiseHealthyIdleTunnel() {
+        FakeTorSocksServer(holdOpen = true).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val tunnel = openConnect(relay, "idle-read.example:443")
+                try {
+                    Thread.sleep(1_250)
+                    val bytes = "still-alive".toByteArray(StandardCharsets.US_ASCII)
+                    tunnel.getOutputStream().write(bytes)
+                    tunnel.getOutputStream().flush()
+                    val echoed = ByteArray(bytes.size)
+                    var offset = 0
+                    while (offset < echoed.size) {
+                        val count = tunnel.getInputStream().read(echoed, offset, echoed.size - offset)
+                        if (count < 0) throw EOFException("Tunnel closed after a read poll timeout.")
+                        offset += count
+                    }
+                    assertArrayEquals(bytes, echoed)
+                } finally {
+                    tunnel.close()
+                }
+                awaitTunnelCleanup(relay)
+            }
+        }
+    }
+
     @Test
     fun relayBindsOnlyToLoopbackOnAnEphemeralPort() {
         FakeTorSocksServer().use { tor ->
@@ -965,6 +1220,15 @@ class GuestTorIsolationRelayTest {
         }
     }
 
+    private fun awaitTunnelCleanup(relay: GuestTorIsolationRelay) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
+        while ((relay.activeTunnelReservationsForTests() != 0 || relay.activeTunnelReleaseCallbacksForTests() != 0) &&
+            System.nanoTime() < deadline
+        ) Thread.sleep(10)
+        assertEquals(0, relay.activeTunnelReservationsForTests())
+        assertEquals(0, relay.activeTunnelReleaseCallbacksForTests())
+    }
+
     private fun openConnect(relay: GuestTorIsolationRelay, authority: String): Socket {
         val credentials = requireNotNull(relay.clientCredentialsOrNull())
         val socket = Socket()
@@ -1350,6 +1614,8 @@ class GuestTorIsolationRelayTest {
         private val replyCode: Int = 0x00,
         private val replyAddressType: Int = 0x01,
         private val stallHandshake: Boolean = false,
+        private val resetAfterHandshake: Boolean = false,
+        private val stallTunnelRead: Boolean = false,
     ) : Closeable {
         data class Record(
             val username: String,
@@ -1421,6 +1687,15 @@ class GuestTorIsolationRelayTest {
                     val replyPort = if (zeroBoundReply) byteArrayOf(0, 0) else byteArrayOf(0x01, 0xbb.toByte())
                     output.write(byteArrayOf(0x05, replyCode.toByte(), 0x00, replyAddressType.toByte()) + replyAddress + replyPort)
                     output.flush()
+                    if (resetAfterHandshake) {
+                        Thread.sleep(100)
+                        socket.setSoLinger(true, 0)
+                        return
+                    }
+                    if (stallTunnelRead) {
+                        Thread.sleep(10_000)
+                        return
+                    }
                     if (holdOpen) {
                         val buffer = ByteArray(256)
                         while (true) {
