@@ -231,15 +231,15 @@ class GuestTorIsolationRelayTest {
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 relay.start()
                 assertTrue(relay.activateSiteForUri("http://example.com"))
-                val echoed = proxyHttpExchange(
+                val rejected = proxyHttpExchange(
                     relay,
                     "POST http://example.com/socket HTTP/1.1",
-                    "Host: example.com\r\nContent-Length: 0\r\nConnection: Upgrade\r\nUpgrade: websocket",
+                    "Host: example.com\r\nContent-Length: 0\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" +
+                        "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
                     "SECOND-REQUEST-MUST-NOT-FORWARD",
                 )
-                assertTrue(echoed.contains("Connection: close"))
-                assertFalse(echoed.contains("Upgrade: websocket"))
-                assertFalse("Non-GET upgrade must not forward unbounded bytes: $echoed", echoed.contains("SECOND-REQUEST-MUST-NOT-FORWARD"))
+                assertTrue("Non-GET WebSocket attempt must be rejected: $rejected", rejected.startsWith("HTTP/1.1 400"))
+                assertEquals(0, tor.records.size)
             }
         }
     }
@@ -270,6 +270,101 @@ class GuestTorIsolationRelayTest {
     }
 
     @Test
+    fun malformedWebSocketHandshakesAreRejectedBeforeOpeningTor() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("http://example.com"))
+                val valid = "Host: example.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" +
+                    "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="
+                val invalid = listOf(
+                    valid.replace("Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", ""),
+                    valid.replace("Sec-WebSocket-Version: 13", "Sec-WebSocket-Version: 12"),
+                    valid.replace("dGhlIHNhbXBsZSBub25jZQ==", "not-base64"),
+                    valid + "\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+                    valid.replace("Connection: Upgrade", "Connection: keep-alive"),
+                    valid + "\r\nContent-Length: 1",
+                    valid + "\r\nTransfer-Encoding: chunked",
+                )
+                invalid.forEach { headers ->
+                    val rejected = proxyHttpExchange(relay, "GET http://example.com/socket HTTP/1.1", headers, "FRAME")
+                    assertTrue("Malformed WebSocket handshake reached upstream: $headers / $rejected", rejected.startsWith("HTTP/1.1 400"))
+                }
+                assertEquals("No malformed upgrade may open a Tor stream", 0, tor.records.size)
+            }
+        }
+    }
+
+    @Test
+    fun websocketStripsHopByHopAndConnectionNominatedHeadersButPreservesEndToEndHeaders() {
+        FakeTorSocksServer(holdOpen = true).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("http://example.com"))
+                val forwarded = proxyHttpExchange(
+                    relay,
+                    "GET http://example.com/chat HTTP/1.1",
+                    "Host: example.com\r\nConnection: keep-alive, Upgrade, X-Remove-Me\r\n" +
+                        "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n" +
+                        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+                        "X-Remove-Me: nominated\r\nKeep-Alive: timeout=5\r\n" +
+                        "Proxy-Connection: keep-alive\r\nTE: trailers\r\nTrailer: X-Trailer\r\n" +
+                        "X-End-To-End: preserve-me",
+                    "",
+                )
+                assertTrue(forwarded.contains("Connection: Upgrade"))
+                assertTrue(forwarded.contains("Upgrade: websocket"))
+                assertTrue(forwarded.contains("Sec-WebSocket-Version: 13"))
+                assertTrue(forwarded.contains("Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="))
+                assertTrue(forwarded.contains("X-End-To-End: preserve-me"))
+                listOf("X-Remove-Me:", "Keep-Alive:", "Proxy-Connection:", "TE:", "Trailer:").forEach {
+                    assertFalse("Hop-by-hop/nominated header leaked: $it / $forwarded", forwarded.contains(it))
+                }
+                assertFalse(forwarded.contains("Proxy-Authorization:"))
+                awaitRecords(tor, 1)
+            }
+        }
+    }
+
+    @Test
+    fun websocketFramePayloadPreservesArbitraryBytesAfterHandshake() {
+        FakeTorSocksServer(holdOpen = true).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("http://example.com"))
+                val payload = String(charArrayOf(0.toChar(), 0x00ff.toChar(), 0x0080.toChar(), 'N', 'V'), 0, 5)
+                val echoed = proxyHttpExchange(
+                    relay,
+                    "GET http://example.com/socket HTTP/1.1",
+                    "Host: example.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" +
+                        "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+                    payload,
+                )
+                assertTrue("Binary frame payload was modified or truncated", echoed.endsWith(payload))
+            }
+        }
+    }
+
+    @Test
+    fun oversizedWebSocketHandshakeHeadersAreRejectedBeforeTor() {
+        FakeTorSocksServer().use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                relay.start()
+                assertTrue(relay.activateSiteForUri("http://example.com"))
+                val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                val token = Base64.getEncoder().encodeToString(
+                    "${credentials.username}:${credentials.password}".toByteArray(StandardCharsets.US_ASCII),
+                )
+                val prefix = "GET http://example.com/socket HTTP/1.1\r\nHost: example.com\r\n" +
+                    "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n" +
+                    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nProxy-Authorization: Basic $token\r\n"
+                assertRawRequestClosed(relay.localPort, prefix + "X-Oversized: ${"a".repeat(17 * 1024)}\r\n\r\n")
+                assertEquals(0, tor.records.size)
+            }
+        }
+    }
+
+    @Test
     fun websocketUpgradeHeadersArePreservedByTheHttpProxy() {
         FakeTorSocksServer(holdOpen = true).use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
@@ -285,6 +380,7 @@ class GuestTorIsolationRelayTest {
                     socket.getOutputStream().write(
                         ("GET http://example.com/chat HTTP/1.1\r\nHost: example.com\r\n" +
                             "Connection: Upgrade\r\nUpgrade: websocket\r\n" +
+                            "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
                             "Proxy-Authorization: Basic $token\r\n\r\n")
                             .toByteArray(StandardCharsets.ISO_8859_1),
                     )
@@ -591,15 +687,14 @@ class GuestTorIsolationRelayTest {
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 relay.start()
                 assertTrue(relay.activateSiteForUri("http://example.com"))
-                val echoed = proxyHttpExchange(
+                val rejected = proxyHttpExchange(
                     relay,
                     "GET http://example.com/ HTTP/1.1",
                     "Host: example.com\r\nConnection: Upgrade\r\nUpgrade: h2c",
                     "SECOND-REQUEST-MUST-NOT-FORWARD",
                 )
-                assertTrue(echoed.contains("Connection: close"))
-                assertFalse(echoed.contains("Upgrade: h2c"))
-                assertFalse("Unsupported upgrade forwarded bytes outside the declared body: $echoed", echoed.contains("SECOND-REQUEST-MUST-NOT-FORWARD"))
+                assertTrue("Unsupported protocol upgrade must be rejected: $rejected", rejected.startsWith("HTTP/1.1 400"))
+                assertEquals(0, tor.records.size)
             }
         }
     }
@@ -613,7 +708,8 @@ class GuestTorIsolationRelayTest {
                 val echoed = proxyHttpExchange(
                     relay,
                     "GET http://example.com/socket HTTP/1.1",
-                    "Host: example.com\r\nConnection: keep-alive, Upgrade\r\nUpgrade: websocket",
+                    "Host: example.com\r\nConnection: keep-alive, Upgrade\r\nUpgrade: websocket\r\n" +
+                        "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
                     "FRAME-DATA",
                 )
                 assertTrue(echoed.contains("Upgrade: websocket"))

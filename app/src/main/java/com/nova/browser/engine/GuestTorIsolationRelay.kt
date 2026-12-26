@@ -395,10 +395,19 @@ internal class GuestTorIsolationRelay(
             val plainHttp = !request.method.equals("CONNECT", ignoreCase = true)
             val contentLengths = request.headers.filter { it.first.equals("Content-Length", ignoreCase = true) }
             val transferEncoded = request.headers.any { it.first.equals("Transfer-Encoding", ignoreCase = true) }
+            val websocketIntent = hasWebSocketUpgradeIntent(request.headers)
             val websocketUpgrade = isWebSocketUpgrade(request)
+            // An attempted but invalid upgrade is not ordinary HTTP. Reject it before
+            // opening a Tor stream so malformed handshakes cannot reach an origin.
+            if (websocketIntent && !websocketUpgrade) {
+                writeHttpError(clientOutput, 400, "Bad Request")
+                return
+            }
             if (!plainHttp && (contentLengths.isNotEmpty() || transferEncoded || request.headers.any {
                     it.first.equals("Expect", ignoreCase = true) || it.first.equals("Upgrade", ignoreCase = true)
-                }) || (plainHttp && transferEncoded)) {
+                }) || (plainHttp && transferEncoded) || (websocketUpgrade && request.headers.any {
+                    it.first.equals("Expect", ignoreCase = true)
+                })) {
                 writeHttpError(clientOutput, 400, "Bad Request")
                 return
             }
@@ -705,17 +714,42 @@ internal class GuestTorIsolationRelay(
         }
     }
 
-    private fun isWebSocketUpgrade(request: HttpRequest): Boolean =
-        request.method == "GET" && request.version == "HTTP/1.1" && isWebSocketUpgrade(request.headers)
+    private fun hasWebSocketUpgradeIntent(headers: List<Pair<String, String>>): Boolean =
+        headers.any { it.first.equals("Upgrade", ignoreCase = true) } ||
+            headers.filter { it.first.equals("Connection", ignoreCase = true) }
+                .any { (_, value) -> value.split(',').any { it.trim().equals("Upgrade", ignoreCase = true) } }
 
-    private fun isWebSocketUpgrade(headers: List<Pair<String, String>>): Boolean {
-        val connectionRequestsUpgrade = headers.any { (name, value) ->
-            name.equals("Connection", ignoreCase = true) &&
-                value.split(',').any { it.trim().equals("Upgrade", ignoreCase = true) }
-        }
+    /** Strict RFC 6455 HTTP/1.1 client handshake admission; used for both limits and rewriting. */
+    @Suppress("ReturnCount")
+    private fun isWebSocketUpgrade(request: HttpRequest): Boolean {
+        if (request.method != "GET" || request.version != "HTTP/1.1") return false
+        val headers = request.headers
+        val connectionHeaders = headers.filter { it.first.equals("Connection", ignoreCase = true) }
+        if (connectionHeaders.isEmpty()) return false
+        val connectionTokens = connectionHeaders.flatMap { (_, value) -> value.split(',') }.map { it.trim() }
+        if (connectionTokens.any { !HTTP_TOKEN.matches(it) } ||
+            connectionTokens.count { it.equals("Upgrade", ignoreCase = true) } != 1
+        ) return false
+        if (connectionTokens.any {
+                it.equals("Host", ignoreCase = true) || it.equals("Sec-WebSocket-Key", ignoreCase = true) ||
+                    it.equals("Sec-WebSocket-Version", ignoreCase = true)
+            }) return false
+
         val upgradeHeaders = headers.filter { it.first.equals("Upgrade", ignoreCase = true) }
-        return connectionRequestsUpgrade && upgradeHeaders.size == 1 &&
-            upgradeHeaders.single().second.trim().equals("websocket", ignoreCase = true)
+        if (upgradeHeaders.size != 1 || !upgradeHeaders.single().second.equals("websocket", ignoreCase = true)) return false
+        val keys = headers.filter { it.first.equals("Sec-WebSocket-Key", ignoreCase = true) }
+        if (keys.size != 1) return false
+        val key = keys.single().second
+        val decodedKey = runCatching { Base64.getDecoder().decode(key) }.getOrNull() ?: return false
+        if (decodedKey.size != 16 || Base64.getEncoder().encodeToString(decodedKey) != key) return false
+        val versions = headers.filter { it.first.equals("Sec-WebSocket-Version", ignoreCase = true) }
+        if (versions.size != 1 || versions.single().second != "13") return false
+        val lengths = headers.filter { it.first.equals("Content-Length", ignoreCase = true) }
+        if (lengths.size > 1 || (lengths.isNotEmpty() && lengths.single().second != "0")) return false
+        if (headers.any { it.first.equals("Transfer-Encoding", ignoreCase = true) || it.first.equals("Expect", ignoreCase = true) }) {
+            return false
+        }
+        return true
     }
 
     private fun rewriteHttpRequest(request: HttpRequest, target: HttpTarget, websocketUpgrade: Boolean): ByteArray {
