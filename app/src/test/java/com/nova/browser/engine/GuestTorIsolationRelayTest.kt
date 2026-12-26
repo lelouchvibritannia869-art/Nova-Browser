@@ -121,8 +121,77 @@ class GuestTorIsolationRelayTest {
                 openConnect(relay, "xn--bcher-kva.example:443").use { }
                 awaitRecords(tor, 3)
                 assertEquals("192.0.2.10", tor.records[0].destinationHost)
+                assertEquals(0x01, tor.records[0].destinationCommand)
+                assertEquals(0x01, tor.records[0].destinationAddressType)
                 assertEquals("2001:db8:0:0:0:0:0:1", tor.records[1].destinationHost)
+                assertEquals(0x01, tor.records[1].destinationCommand)
+                assertEquals(0x04, tor.records[1].destinationAddressType)
                 assertEquals("xn--bcher-kva.example", tor.records[2].destinationHost)
+                assertEquals(0x01, tor.records[2].destinationCommand)
+                assertEquals(0x03, tor.records[2].destinationAddressType)
+            }
+        }
+    }
+
+    @Test
+    fun torSocksNegotiationRejectsWrongVersionAndUnsupportedAuthenticationMethod() {
+        listOf(
+            FakeTorSocksServer(methodVersion = 4),
+            FakeTorSocksServer(selectedMethod = 0),
+        ).forEach { tor ->
+            tor.use {
+                GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                    val port = relay.start()
+                    assertTrue(relay.activateSiteForUri("https://example.com"))
+                    val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                    assertProxyStatus(port, credentials, 502)
+                    assertTrue(tor.records.isEmpty())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun torSocksUsernamePasswordAuthenticationFailureIsFailClosed() {
+        FakeTorSocksServer(authStatus = 1).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                assertProxyStatus(port, credentials, 502)
+                assertTrue(tor.records.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun torDnsFailureIsReturnedAsBadGatewayWithoutDirectFallback() {
+        FakeTorSocksServer(replyCode = 4).use { tor ->
+            GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                val port = relay.start()
+                assertTrue(relay.activateSiteForUri("https://example.com"))
+                val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                assertProxyStatus(port, credentials, 502, target = "unresolvable.invalid:443")
+                awaitRecords(tor, 1)
+                assertEquals("unresolvable.invalid", tor.records.single().destinationHost)
+                assertEquals(0x03, tor.records.single().destinationAddressType)
+            }
+        }
+    }
+
+    @Test
+    fun malformedTorSocksReplyAndUnknownReplyCodeAreRejected() {
+        listOf(
+            FakeTorSocksServer(replyAddressType = 5),
+            FakeTorSocksServer(replyCode = 9),
+        ).forEach { tor ->
+            tor.use {
+                GuestTorIsolationRelay(tor.port) { true }.use { relay ->
+                    val port = relay.start()
+                    assertTrue(relay.activateSiteForUri("https://example.com"))
+                    val credentials = requireNotNull(relay.clientCredentialsOrNull())
+                    assertProxyStatus(port, credentials, 502)
+                }
             }
         }
     }
@@ -1060,8 +1129,19 @@ class GuestTorIsolationRelayTest {
     private class FakeTorSocksServer(
         private val holdOpen: Boolean = false,
         private val zeroBoundReply: Boolean = false,
+        private val methodVersion: Int = 0x05,
+        private val selectedMethod: Int = 0x02,
+        private val authStatus: Int = 0x00,
+        private val replyCode: Int = 0x00,
+        private val replyAddressType: Int = 0x01,
     ) : Closeable {
-        data class Record(val username: String, val password: String, val destinationHost: String)
+        data class Record(
+            val username: String,
+            val password: String,
+            val destinationHost: String,
+            val destinationCommand: Int,
+            val destinationAddressType: Int,
+        )
         private val server = ServerSocket(0)
         private val workers = Executors.newCachedThreadPool()
         val records = CopyOnWriteArrayList<Record>()
@@ -1087,17 +1167,20 @@ class GuestTorIsolationRelayTest {
                     assertEquals(0x05, input.read())
                     assertEquals(0x01, input.read())
                     assertEquals(0x02, input.read())
-                    output.write(byteArrayOf(0x05, 0x02))
+                    output.write(byteArrayOf(methodVersion.toByte(), selectedMethod.toByte()))
                     output.flush()
+                    if (methodVersion != 0x05 || selectedMethod != 0x02) return
                     assertEquals(0x01, input.read())
                     val username = readExact(input, input.read()).toString(StandardCharsets.UTF_8)
                     val password = readExact(input, input.read()).toString(StandardCharsets.UTF_8)
-                    output.write(byteArrayOf(0x01, 0x00))
+                    output.write(byteArrayOf(0x01, authStatus.toByte()))
                     output.flush()
+                    if (authStatus != 0x00) return
                     val header = readExact(input, 4)
                     assertEquals(0x05, header[0].toInt() and 0xff)
                     assertEquals(0x01, header[1].toInt() and 0xff)
-                    val host = when (header[3].toInt() and 0xff) {
+                    val addressType = header[3].toInt() and 0xff
+                    val host = when (addressType) {
                         0x01 -> readExact(input, 4).joinToString(".") { it.toInt().and(0xff).toString() }
                         0x03 -> readExact(input, input.read()).toString(StandardCharsets.US_ASCII)
                         0x04 -> {
@@ -1111,11 +1194,15 @@ class GuestTorIsolationRelayTest {
                         else -> throw IllegalStateException("Invalid request address type")
                     }
                     readExact(input, 2)
-                    records.add(Record(username, password, host))
-                    output.write(
-                        if (zeroBoundReply) byteArrayOf(0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0)
-                        else byteArrayOf(0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0x01, 0xbb.toByte()),
-                    )
+                    records.add(Record(username, password, host, header[1].toInt() and 0xff, addressType))
+                    val replyAddress = when (replyAddressType) {
+                        0x01 -> byteArrayOf(127, 0, 0, 1)
+                        0x03 -> "tor-bound.test".toByteArray(StandardCharsets.US_ASCII).let { byteArrayOf(it.size.toByte()) + it }
+                        0x04 -> ByteArray(16)
+                        else -> byteArrayOf()
+                    }
+                    val replyPort = if (zeroBoundReply) byteArrayOf(0, 0) else byteArrayOf(0x01, 0xbb.toByte())
+                    output.write(byteArrayOf(0x05, replyCode.toByte(), 0x00, replyAddressType.toByte()) + replyAddress + replyPort)
                     output.flush()
                     if (holdOpen) {
                         val buffer = ByteArray(256)

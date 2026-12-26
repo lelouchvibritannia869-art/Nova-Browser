@@ -689,7 +689,8 @@ internal class GuestTorIsolationRelay(
                 type = IPV6_ADDRESS
             }
             isIpv4Literal(normalized) -> {
-                address = InetAddress.getByName(normalized).address
+                // Encode numeric octets directly. Never send a hostname to the platform resolver.
+                address = normalized.split('.').map { it.toInt().toByte() }.toByteArray()
                 require(address.size == IPV4_ADDRESS_BYTES)
                 type = IPV4_ADDRESS
             }
@@ -978,20 +979,27 @@ internal class GuestTorIsolationRelay(
     @Suppress("ThrowsCount")
     private fun readSocksMessage(input: java.io.InputStream): SocksMessage {
         val header = readExact(input, 4)
-        if ((header[0].toInt() and 0xff) != SOCKS_VERSION || header[2].toInt() != 0) {
-            throw IllegalStateException("Invalid SOCKS5 message.")
+        val version = header[0].toInt() and 0xff
+        val replyCode = header[1].toInt() and 0xff
+        val reserved = header[2].toInt() and 0xff
+        if (version != SOCKS_VERSION || reserved != 0 || replyCode !in SOCKS_REPLY_MIN..SOCKS_REPLY_MAX) {
+            throw IllegalStateException("Invalid SOCKS5 reply header.")
         }
         val address = when (header[3].toInt() and 0xff) {
-            IPV4_ADDRESS -> readExact(input, 4)
+            IPV4_ADDRESS -> readExact(input, IPV4_ADDRESS_BYTES)
             DOMAIN_ADDRESS -> {
                 val length = readExact(input, 1)
                 val size = length[0].toInt() and 0xff
-                if (size == 0) {
-                    throw IllegalStateException("Empty SOCKS5 destination host.")
+                if (size !in 1..MAX_SOCKS_CREDENTIAL_BYTES) {
+                    throw IllegalStateException("Invalid SOCKS5 bound domain length.")
                 }
-                byteArrayOf(length[0]) + readExact(input, size)
+                val domain = readExact(input, size)
+                if (domain.any { (it.toInt() and 0xff) !in SOCKS_DOMAIN_ASCII_MIN..SOCKS_DOMAIN_ASCII_MAX }) {
+                    throw IllegalStateException("Invalid SOCKS5 bound domain address.")
+                }
+                byteArrayOf(length[0]) + domain
             }
-            IPV6_ADDRESS -> readExact(input, 16)
+            IPV6_ADDRESS -> readExact(input, IPV6_ADDRESS_BYTES)
             else -> throw IllegalStateException("Unsupported SOCKS5 address type.")
         }
         val port = readExact(input, 2)
@@ -1071,6 +1079,10 @@ internal class GuestTorIsolationRelay(
         const val USERNAME_PASSWORD_METHOD = 2
         const val CONNECT_COMMAND = 1
         const val SUCCEEDED_REPLY = 0
+        const val SOCKS_REPLY_MIN = 0
+        const val SOCKS_REPLY_MAX = 8
+        const val SOCKS_DOMAIN_ASCII_MIN = 0x21
+        const val SOCKS_DOMAIN_ASCII_MAX = 0x7e
         const val IPV4_ADDRESS = 1
         const val DOMAIN_ADDRESS = 3
         const val IPV6_ADDRESS = 4
