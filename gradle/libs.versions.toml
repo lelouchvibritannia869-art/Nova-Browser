@@ -19,6 +19,7 @@ rhino = "1.7.15"
 androidxTestRunner = "1.6.2"
 androidxTestCore = "1.6.1"
 androidxTestJunit = "1.2.1"
+espresso = "3.6.1"
 
 [plugins]
 android-library = { id = "com.android.library", version.ref = "agp" }
@@ -28,6 +29,7 @@ detekt = { id = "dev.detekt", version.ref = "detekt" }
 cefrium = { id = "com.cefrium", version.ref = "cefrium" }
 
 [libraries]
+androidx-espresso-core = { module = "androidx.test.espresso:espresso-core", version.ref = "espresso" }
 core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompat" }
 material = { module = "com.google.android.material:material", version.ref = "material" }
