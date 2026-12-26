@@ -304,6 +304,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
         } catch (_: RuntimeException) {
             guestTorIsolationState.closeOwner(owner)
             guestLifecycleOwnerGeneration = 0L
+            guestNetworkValidated = false
             return false
         }
     }
@@ -322,8 +323,15 @@ class IsolatedGeckoActivity : ComponentActivity() {
     }
 
     private fun startTor() {
-        if (guest && !guestNetworkValidated) {
-            fail("Android network is not validated. Guest Tor cannot start or reconnect yet.")
+        if (closing) return
+        if (guest && guestNetworkCallback == null && !registerGuestNetworkCallback()) {
+            guestNetworkValidated = false
+            fail("Android network monitoring could not be established. Guest Tor remains blocked.")
+            return
+        }
+        val owner = guestLifecycleOwnerGeneration
+        if (guest && (owner == 0L || !guestTorIsolationState.isOwnerCurrent(owner) || !guestNetworkValidated)) {
+            fail("Android default network is not validated. Guest Tor cannot start or reconnect yet.")
             return
         }
         torController?.start() ?: fail("Guest Tor controller is unavailable.")
