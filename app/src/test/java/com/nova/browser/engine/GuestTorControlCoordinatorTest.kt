@@ -47,6 +47,16 @@ class GuestTorControlCoordinatorTest {
             })
             assertTrue("New Circuit did not report the silent control channel.", completed.await(1, TimeUnit.SECONDS))
             assertTrue("A silent Tor control channel must report failure.", result.get()?.isFailure == true)
+            val workerExitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+            while (System.nanoTime() < workerExitDeadline &&
+                Thread.getAllStackTraces().keys.any { it.name == "Nova-Guest-Tor-Control-Command" && it.isAlive }
+            ) {
+                Thread.sleep(10)
+            }
+            assertFalse(
+                "Timed-out command worker must exit after its interruptible response wait is cancelled.",
+                Thread.getAllStackTraces().keys.any { it.name == "Nova-Guest-Tor-Control-Command" && it.isAlive },
+            )
             assertFalse("Timed-out control channel must reject later work.", coordinator.requestNewCircuit())
         } finally {
             coordinator.close()
