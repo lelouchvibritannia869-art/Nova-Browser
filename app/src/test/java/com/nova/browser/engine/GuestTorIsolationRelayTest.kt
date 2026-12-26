@@ -181,7 +181,7 @@ class GuestTorIsolationRelayTest {
     @Test
     fun boundedWriteDeadlineClosesAStalledUpstreamWithoutLeakingPermits() {
         FakeTorSocksServer(stallTunnelRead = true).use { tor ->
-            GuestTorIsolationRelay(tor.port, { true }, 300L).use { relay ->
+            GuestTorIsolationRelay(tor.port, 300L) { true }.use { relay ->
                 relay.start()
                 assertTrue(relay.activateSiteForUri("https://example.com"))
                 val tunnel = openConnect(relay, "stalled-write.example:443")
@@ -233,7 +233,7 @@ class GuestTorIsolationRelayTest {
     @Test
     fun interruptedTunnelWriterIsUnblockedByRelayCancellation() {
         FakeTorSocksServer(stallTunnelRead = true).use { tor ->
-            val relay = GuestTorIsolationRelay(tor.port, { true }, 500L)
+            val relay = GuestTorIsolationRelay(tor.port, 500L) { true }
             relay.start()
             assertTrue(relay.activateSiteForUri("https://example.com"))
             val tunnel = openConnect(relay, "interrupted-transfer.example:443")

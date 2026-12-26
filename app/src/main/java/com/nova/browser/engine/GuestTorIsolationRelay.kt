@@ -43,8 +43,8 @@ internal data class GuestTorNavigationStart(val allowed: Boolean, val token: Lon
 
 internal class GuestTorIsolationRelay(
     private val torPort: Int,
-    private val isTorReady: () -> Boolean,
     private val writeTimeoutMs: Long = WRITE_TIMEOUT_MS,
+    private val isTorReady: () -> Boolean,
 ) : Closeable {
     private data class SiteContext(val site: String, val nonce: String, val generation: Long)
     private data class PendingSiteNavigation(
