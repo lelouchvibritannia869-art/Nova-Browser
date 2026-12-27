@@ -1,7 +1,7 @@
 # Guest Tor Software Completion Roadmap
 
 **Scope:** Complete Nova's Guest-only Tor networking and authenticated local relay at the software/CI level.  
-**Status at 2026-12-26 checkpoint:** Implementation is on PR #215 at `c873c5c13befd516181493f377660e6adc48ddc9`; the full JVM suite, Kotlin analysis, debug/release packaging and APK budget checks passed. Final Android emulator checks, remaining platform matrix jobs, external-review closure, and merge are not complete. This is not a completion declaration.
+**Status at publication:** In progress. The relay implementation and substantial tests exist on the Guest Tor feature branch; review findings, latest-main synchronization, and final acceptance gates remain.  
 **Estimate:** 1–3 focused engineering days (approximately 8–20 engineering hours). This is an estimate, not a completion guarantee.
 
 ## 1. Definition of 100% software completion
@@ -132,46 +132,3 @@ These remain separate acceptance items. Software completion must never be report
 - [ ] Main-branch commit rechecked.
 - [ ] Documentation updated with verified status.
 - [ ] Physical-device acceptance explicitly pending until actually performed.
-
-
-## 8. Verified delivery checkpoint — 2026-12-26
-
-**Implementation PR:** [#215](https://github.com/lelouchvibritannia869-art/Nova-Browser/pull/215)  
-**Evidence commit:** `c873c5c13befd516181493f377660e6adc48ddc9`  
-**Main at synchronization:** `7eb71a0a316005ff95f95cfbf105e133e65a7e62`
-
-### Stage 4 disposition
-
-- [x] **16 — Main synchronization:** the implementation branch was compared with current `main`; it was zero commits behind and already contained the recorded main SHA. No rebase, force-push, or conflict resolution was necessary.
-- [x] **17 — JVM suite:** the exact Gradle invocation `./gradlew --no-daemon :app:testDebugUnitTest :core:browser-policy:testDebugUnitTest` passed. The uploaded XML reports contain 506 tests, 0 failures, 0 errors and 0 skipped; 180 tests are in Guest Tor/network-isolation suites.
-- [~] **17 — Android build/instrumentation:** ABI-split debug APKs and optimized release APKs built; the 250 MB release APK budget check passed. API 34 instrumentation was still running and API 29 RSA-provider compatibility was pending at this checkpoint. These checks must be rerun/confirmed on the final documentation commit.
-- [~] **18 — CI/security:** Kotlin style/static analysis, CodeQL workflow, repository structure, Rust workspace and web tests passed on the implementation head. Linux ARM64 and Windows AAPT2 verification passed; macOS AAPT2 and macOS/iOS platform jobs were queued. Semgrep scanning was unavailable because the connected Semgrep organization does not qualify for scan tools (Teams/Enterprise or active Guardian trial required). SonarQube was skipped because repository project/token configuration was absent; the workflow's required inputs are `SONAR_TOKEN`, `SONAR_PROJECT_KEY`, and `SONAR_ORGANIZATION`.
-- [~] **19 — External reviews:** the Qodo PR-Agent action actually ran on the implementation head and completed successfully. CodeRabbit's check on this head was skipped; earlier CodeRabbit review submissions apply to older commits. Greptile repository indexing was visible, but its review request failed because the Greptile app could not access this repository on the SCM. No Greptile review is claimed.
-- [~] **19 — Finding disposition:** the current PR has 28 review threads; 27 are resolved. The remaining open thread is outdated and concerns semaphore release on executor rejection. Current source transfers reservation ownership to `startTunnel` immediately after the call and clears the outer reservation flag, preventing the former outer-finally double release. Existing tests cover tunnel cleanup, resets, capacity and bounded-write failure; a dedicated executor-rejection regression remains desirable before treating the finding as fully closed.
-- [ ] **20 — Merge and main verification:** PR #215 remains open and GitHub reports it blocked. No implementation PR has been merged as part of this checkpoint. Main has not received the Guest Tor implementation.
-
-### Required acceptance boundaries
-
-Source and JVM evidence cover Guest-only policy, isolated Gecko profile configuration, fail-closed state transitions, loopback listener setup, authenticated proxy admission, HTTP/CONNECT and WebSocket parsing, SOCKS5 username/password negotiation, remote-DNS domain forwarding, bounded worker/tunnel resources, lifecycle cleanup, destination-site identity transactions, credential redaction/revocation, and cross-mode regression tests. The source-level navigation model is destination-site eTLD+1 isolation; it is **not** top-level-site partitioning because the pinned GeckoView proxy callback does not expose a per-request top-level origin.
-
-Physical Android-device acceptance, real-world DNS/WebRTC/IPv6/UDP/QUIC leak observation, background/process-death packet verification, and anonymity validation remain **pending**. Emulator and JVM results do not satisfy those device-level checks. Nova is not claimed to be Tor Browser-equivalent or system-wide Tor protection.
-
-**Delivery decision:** software delivery is not complete. Do not merge until final-head CI, emulator/platform checks, required reviews, and repository merge requirements are satisfied.
-
-## Authoritative final-head update — 2026-12-26
-
-This section supersedes the earlier checkpoint above wherever it reports older commit IDs or pending Android emulator results.
-
-- **Main baseline:** `7eb71a0a316005ff95f95cfbf105e133e65a7e62`.
-- **PR #215 head at this checkpoint:** `3ec4d2f36cf3717fdb57a1fe3639ac08472eff1a`, branch `feature/guest-tor-phases-5-6`.
-- **Android CI run 51971455713:** passed on this exact head. JVM tests, Kotlin analysis step, ABI-split debug APK, optimized release APK, 250 MB release APK budget, API 34 GeckoView proxy-auth/full instrumentation, and API 29 RSA-provider instrumentation all succeeded. The final JVM report contains 506 tests with 0 failures, 0 errors and 0 skipped; 181 are Guest Tor/network-isolation tests.
-- **Other successful checks:** CodeQL run 51971455712, Shared Core CI run 51971455737, Release Readiness run 51971455718, and PR Agent run 51971455756.
-- **Platform matrix still pending:** Linux and Windows desktop jobs passed, but the retried macOS desktop/iOS compatibility job remains queued. Linux ARM64 and Windows AAPT2 verification passed; the retried macOS AAPT2 job remains queued.
-- **Analysis caveats:** the Kotlin style/static-analysis workflow step is green, but ktlint is configured with `ignoreFailures=true` and Detekt with `FailOnSeverity.Never`; this is report-only, not a zero-findings guarantee. SonarQube was skipped because `SONAR_TOKEN`, `SONAR_PROJECT_KEY`, and `SONAR_ORGANIZATION` are not configured. The connected Semgrep organization is not eligible for scan tools under its current plan. Greptile repository visibility is confirmed, but review creation failed because the selected account has no review credits. CodeRabbit's latest-head check remains skipped; existing review threads still require source-backed triage and resolution.
-- **Dependency integrity:** this PR includes Gradle dependency lockfiles, SHA-256 verification metadata and a CycloneDX SBOM. The recorded OSV query found no advisories on `releaseRuntimeClasspath`; build/test tooling advisories are tracked separately. A checksum proves downloaded bytes match a recorded digest, not independent publisher authenticity.
-- **Navigation isolation boundary:** the relay keys Tor SOCKS isolation by destination-site eTLD+1, not by top-level document. GeckoView's proxy callback does not provide a per-request top-level-origin token. Requests to the same destination registrable domain therefore share an identity even if initiated by different top-level documents. A cancelled navigation restores the prior active-site state and closes transition sockets for subsequent traffic; it cannot retroactively change the Tor identity of requests already forwarded during the pending interval. Do not describe this as top-level-site partitioning.
-- **Merge gate:** PR #215 is still open and unmerged. Main branch protection requires `web`, `structure`, `rust`, `build`, and `macOS desktop and iOS compatibility tests`, requires conversation resolution, and has strict up-to-date checks.
-
-Physical-device packet observation, real DNS/WebRTC/IPv6/UDP/QUIC leak tests, process-death/background-traffic checks, real onion-service reachability and anonymity validation remain separate device acceptance. Android emulator success does not satisfy them. Nova is not Tor Browser-equivalent and does not provide Android-wide VPN protection.
-
-**Current disposition:** Android software build and emulator validation are green on the final recorded head; overall software delivery is not complete until the platform matrix, review/conversation gates and PR merge are completed. Device acceptance remains explicitly separate.

@@ -58,12 +58,13 @@ Legend: `[x]` source and/or focused test evidence inspected; `[~]` partial evide
 
 ## 2. Four independent verification prompts
 
-These are run after the 20 implementation work packages, not substituted by the implementation tests.
+V1–V3 and the PR-head portion of V4 are pre-merge gates. The post-merge portion of V4 verifies the resulting main commit. Physical-device packet observation and device acceptance remain a separate milestone and are not implied by software CI.
 
 - [ ] **V1 — Independent architecture audit.** A reviewer who did not implement the changes traces Guest/Private/Normal runtime ownership, proxy configuration, service lifecycle, navigation identity, 1VPN separation, and all direct-fallback paths.
-- [ ] **V2 — Network-leak verification.** Independently test DNS, IPv4/IPv6, WebRTC, UDP/QUIC, redirects, background requests, downloads, Tor loss, process recreation and direct-fallback behavior. Physical-device packet observation remains mandatory for device-level claims.
+- [ ] **V2 — Software-level network-leak verification (pre-merge).** Run automated proxy-authentication, DNS-routing, IPv4/IPv6 policy, WebRTC/UDP policy, redirects, background-request, download, Tor-loss, process-recreation and direct-fallback tests. Record packet-level physical-device observation separately; it is not a software-CI substitute.
 - [ ] **V3 — Dependency and supply-chain audit.** Verify pinned Tor/GeckoView/crypto dependencies, transitive versions, signatures/checksums, license/security advisories, and that the RSA/SHA-256 protocol uses authenticated key proof without treating a hash as encryption.
-- [ ] **V4 — Final independent acceptance audit.** Re-run the roadmap acceptance matrix on the final PR head and resulting main commit; verify every required check, review disposition, merge SHA and documentation claim.
+- [ ] **V4a — Final PR-head acceptance audit (pre-merge).** Independently re-run the roadmap acceptance matrix on the final PR head; verify required checks, review dispositions, approvals, security findings and documentation claims before merging.
+- [ ] **V4b — Resulting main-commit verification (post-merge).** Re-run the required smoke/build checks against the exact resulting main commit and verify the merge SHA. This is a post-merge integrity check, not a substitute for V4a.
 
 ## 3. Evidence ledger
 
@@ -178,7 +179,8 @@ The source roadmap contains **35 implementation/merge checkboxes** (Stage 1: 9; 
 - [ ] **V1 — Architecture audit:** independently trace Guest/Private/Normal runtime ownership, proxy configuration, service lifecycle, navigation identity, 1VPN separation and direct-fallback paths.
 - [ ] **V2 — Network-leak verification:** independently test DNS, IPv4, IPv6, WebRTC and direct-fallback behavior; physical-device packet observation is required for device-level claims.
 - [ ] **V3 — Dependency/supply-chain audit:** independently verify dependency versions, transitive dependencies, cryptographic protocol choices and known advisories.
-- [ ] **V4 — Final independent acceptance audit:** independently re-run the roadmap acceptance matrix on the final PR head and resulting main commit.
+- [ ] **V4a — PR-head acceptance audit (pre-merge):** independently re-run the roadmap acceptance matrix on the final PR head.
+- [ ] **V4b — Main-commit verification (post-merge):** verify the exact resulting main commit and its required checks.
 
 V1–V4 have not yet been declared complete. The available external reviewer limitations above must be disclosed in the final record.
 
@@ -214,9 +216,13 @@ PR-Agent's latest full review on PR #215 head `c49c82d` reports no security conc
 - No Gradle dependency lockfiles or Gradle verification metadata were found under `gradle/` or repository root. Transitive dependency resolution is therefore not fully locked.
 - Semgrep repository scans are unavailable to the connected organization because its plan does not include the required scan feature. V3 remains partial pending a complete feature-branch SBOM/lockfile and advisory scan.
 
-### V4 — Final independent acceptance audit
+### V4a — Final PR-head acceptance audit (pre-merge)
 
-**Pending.** It cannot pass until the final implementation head has green Android unit/instrumentation/build checks, required CodeQL/structure/Rust/web contexts, review dispositions and approvals, approved merges, and a recheck of the resulting `main` commit. It is not complete merely because this checklist exists.
+**Pending.** It cannot pass until the final implementation head has green Android unit/instrumentation/build checks, required CodeQL/structure/Rust/web contexts, review dispositions and approvals. It is not complete merely because this checklist exists.
+
+### V4b — Resulting main-commit verification (post-merge)
+
+**Pending.** After approved merges, verify the exact resulting `main` commit and re-run required build/smoke checks. Physical-device acceptance remains separate.
 
 ## 9. Latest CI and review snapshot
 
@@ -252,76 +258,3 @@ At the latest report inspection for PR #215 head `c49c82d77fa9569edca6864f92d02e
 PR #215 checks on `c49c82d`: CodeQL, Shared Core CI, Desktop/iOS CI, Release Readiness and PR Agent are successful; Android CI remains in progress. PR #224 checks on `5ea2889`: Shared Core, Desktop/iOS, Release Readiness and PR Agent are successful; Android CI and CodeQL remain in progress.
 
 CodeRabbit has not produced a new review on either current head. Its existing bot comments report that the included OSS review limit was reached; manual review requests remain unanswered. The two outdated PR #215 review threads have a source-backed disposition comment, but the connected GitHub review API denied thread-resolution permission. No PR is merged.
-
-
-## 5. Authoritative checkpoint — 2026-12-26
-
-This section supersedes the historical branch/SHA snapshot in section 0 and the earlier Stage 4 checkboxes above.
-
-| Item | Current evidence |
-|---|---|
-| Main SHA at synchronization | `7eb71a0a316005ff95f95cfbf105e133e65a7e62` |
-| Implementation PR/head | [#215](https://github.com/lelouchvibritannia869-art/Nova-Browser/pull/215), `c873c5c13befd516181493f377660e6adc48ddc9` |
-| Main comparison | 0 commits behind; implementation branch already contained latest recorded main |
-| JVM suite | 506 passed; 0 failures/errors/skips; 180 Guest Tor/network-isolation tests |
-| Debug/release | ABI-split debug and optimized release builds passed |
-| APK budget | 250 MB budget enforcement passed |
-| API 34 / API 29 | API 34 instrumentation in progress; API 29 RSA provider test pending at checkpoint |
-| Kotlin / CodeQL / structure / Rust / web | Passed |
-| AAPT2 / desktop | Linux ARM64 and Windows passed; macOS AAPT2 and macOS/iOS queued |
-| SonarQube | Skipped: missing `SONAR_TOKEN`, `SONAR_PROJECT_KEY`, `SONAR_ORGANIZATION` |
-| Semgrep | Scan tools unavailable for connected org plan; no Semgrep scan claimed |
-| Qodo PR-Agent | Action executed successfully on this head |
-| CodeRabbit | Current-head check skipped; earlier reviews are on older commits |
-| Greptile | Request failed: Greptile app lacks SCM access to this repository |
-| Merge | PR #215 blocked and open; no Guest Tor implementation merge |
-| Device acceptance | Pending: physical device, DNS/WebRTC/IPv6/UDP/QUIC observation and anonymity validation |
-
-### Work-package state at this checkpoint
-
-- [x] 16 — branch synchronized with latest recorded main.
-- [x] 17 — full JVM/Guest Tor suite, debug/release builds and APK budget passed.
-- [~] 17 — API 34 and API 29 emulator checks not both complete on the evidence commit.
-- [~] 18 — Kotlin, CodeQL, structure, Rust and web checks passed; Semgrep and Sonar external scans unavailable/skipped; platform matrix partly queued.
-- [~] 19 — PR-Agent ran; CodeRabbit skipped on current head; Greptile could not access SCM; one open review thread is outdated and its source-level issue appears fixed, but a dedicated executor-rejection test is still desirable.
-- [ ] 20 — docs are being synchronized here; merge/main verification cannot be completed while PR #215 is blocked.
-
-No PR merge or 100% software-completion claim is authorized by this evidence.
-
-## 11. Authoritative reconciliation — 2026-12-26
-
-This section supersedes earlier snapshot tables and statements in this ledger when they refer to an older `main`, PR head, CI run, dependency inventory or review status.
-
-| Item | Current evidence |
-|---|---|
-| Main baseline | `7eb71a0a316005ff95f95cfbf105e133e65a7e62` |
-| PR #215 head at this checkpoint | `3ec4d2f36cf3717fdb57a1fe3639ac08472eff1a` |
-| Android CI | Run `51971455713` succeeded on the recorded head. |
-| JVM tests | 506 tests; 0 failures, 0 errors, 0 skipped; 181 Guest Tor/network-isolation tests. |
-| Android builds | ABI-split debug and optimized release builds passed; the 250 MB release APK budget passed. |
-| Android instrumentation | API 34 GeckoView proxy-auth/full instrumentation passed; API 29 RSA-provider instrumentation passed. |
-| Other CI | CodeQL `51971455712`, Shared Core `51971455737`, Release Readiness `51971455718`, and PR Agent `51971455756` succeeded. |
-| Desktop/iOS | Linux and Windows jobs passed; macOS desktop/iOS job was retried and remains queued. |
-| AAPT2 | Linux ARM64 and Windows passed; macOS verification was retried and remains queued. |
-| SonarQube | Skipped: required repository secret/variables are absent. |
-| Semgrep | Repository scanning unavailable to the connected organization under its current plan. |
-| Greptile | Current repository is visible to the Primary account, but review creation failed because that account has no review credits. |
-| CodeRabbit | Latest-head check remains skipped; current review conversations must be triaged and resolved only when source evidence supports closure. |
-| Merge | PR #215 remains open and unmerged. Main requires `web`, `structure`, `rust`, `build`, and `macOS desktop and iOS compatibility tests`; conversation resolution is required. |
-
-### Corrections to earlier dependency and navigation notes
-
-- The consolidated PR contains Gradle dependency lockfiles, SHA-256 verification metadata and a CycloneDX SBOM. Older statements in this ledger saying those files were absent describe an earlier branch snapshot and are superseded.
-- The recorded OSV query found no advisories on `releaseRuntimeClasspath`; tooling dependencies are assessed separately. SHA-256 verification metadata confirms byte equality to recorded digests, not independent publisher authenticity.
-- The navigation model is destination-site eTLD+1 isolation, not top-level-site partitioning. Requests to the same destination registrable domain share the same SOCKS identity regardless of the top-level document that initiated them. A cancelled navigation restores prior active-site state and closes transition sockets for subsequent traffic, but cannot retroactively change requests already forwarded during the pending interval. GeckoView does not expose a per-request top-level-origin token through the proxy callback.
-
-### Remaining software gates
-
-1. Wait for the retried macOS desktop/iOS compatibility job and macOS AAPT2 verification to finish successfully.
-2. Resolve only review threads whose findings are demonstrably fixed or obsolete; keep the navigation/isolation limitation visible and obtain an explicit reviewer disposition. Do not mark all 28 threads resolved without triage.
-3. Obtain any fresh independent review available, and re-run final-head checks if source changes are made.
-4. Satisfy required branch-protection contexts and conversation resolution, merge PR #215, then verify the resulting `main` commit and its checks.
-
-### Device acceptance remains separate
-
-Physical-device packet capture and controlled tests for DNS, IPv4/IPv6, WebRTC, UDP/QUIC, background requests, process death/recovery, storage isolation, real onion-service reachability and actual Tor exit behavior remain unverified. Emulator and JVM evidence are not a substitute. No anonymity guarantee or Tor Browser equivalence is claimed.
