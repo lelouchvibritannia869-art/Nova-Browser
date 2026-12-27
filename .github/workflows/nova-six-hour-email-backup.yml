@@ -13,40 +13,63 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  backup:
+  check:
+    name: Check for source changes
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
+      commit_sha: ${{ steps.check.outputs.commit_sha }}
+      created_utc: ${{ steps.check.outputs.created_utc }}
+      zip_url: ${{ steps.check.outputs.zip_url }}
     steps:
-      - name: Check out latest Nova source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: main
-          fetch-depth: 1
-
-      - name: Prepare exact GitHub source ZIP link
-        id: backup
+      - name: Compare main with the last emailed backup
+        id: check
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          SHA="$(git rev-parse HEAD)"
-          STAMP="$(date -u +'%Y%m%dT%H%M%SZ')"
-          ZIP_URL="https://github.com/${GITHUB_REPOSITORY}/archive/${SHA}.zip"
-          {
-            echo "commit_sha=${SHA}"
-            echo "created_utc=${STAMP}"
-            echo "zip_url=${ZIP_URL}"
-          } >> "${GITHUB_OUTPUT}"
-          echo "Prepared source ZIP link for commit ${SHA}."
+          REPO="${GITHUB_REPOSITORY}"
+          read -r SHA TREE < <(gh api "repos/${REPO}/commits/main" --jq '.sha + " " + .commit.tree.sha')
 
+          # Any failure to read the record leaves LAST empty, so the backup is sent.
+          LAST=""
+          if LAST_SHA="$(gh api "repos/${REPO}/git/ref/backup-state/last" --jq .object.sha)"; then
+            LAST="$(gh api "repos/${REPO}/git/commits/${LAST_SHA}" --jq .tree.sha)" || LAST=""
+          fi
+
+          CHANGED=true
+          if [[ "${TREE}" == "${LAST}" && "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ]]; then
+            CHANGED=false
+            echo "::notice::No source change since the last emailed backup. Skipping."
+            echo "### Backup skipped: no source change since the last email" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+          {
+            echo "changed=${CHANGED}"
+            echo "commit_sha=${SHA}"
+            echo "created_utc=$(date -u +'%Y%m%dT%H%M%SZ')"
+            echo "zip_url=https://github.com/${REPO}/archive/${SHA}.zip"
+          } >> "${GITHUB_OUTPUT}"
+
+  backup:
+    name: Email backup
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
       - name: Email the current GitHub source ZIP link
-        if: env.GMAIL_APP_PASSWORD != ''
         env:
-          COMMIT_SHA: ${{ steps.backup.outputs.commit_sha }}
-          CREATED_UTC: ${{ steps.backup.outputs.created_utc }}
-          ZIP_URL: ${{ steps.backup.outputs.zip_url }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          COMMIT_SHA: ${{ needs.check.outputs.commit_sha }}
+          CREATED_UTC: ${{ needs.check.outputs.created_utc }}
+          ZIP_URL: ${{ needs.check.outputs.zip_url }}
         run: |
+          if [[ -z "${GMAIL_APP_PASSWORD}" ]]; then
+            echo "::error::GMAIL_APP_PASSWORD is missing. No email was sent."
+            exit 1
+          fi
           python3 <<'PY'
           import os, smtplib
           from email.message import EmailMessage
@@ -84,8 +107,21 @@ jobs:
           print(f"Backup email with GitHub ZIP link sent to {recipient}.")
           PY
 
-      - name: Warn if Gmail secret is missing
-        if: env.GMAIL_APP_PASSWORD == ''
+  record:
+    name: Record emailed commit
+    needs: [check, backup]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Save the emailed commit in refs/backup-state/last
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ needs.check.outputs.commit_sha }}
         run: |
-          echo "::error::GMAIL_APP_PASSWORD is missing. No email was sent."
-          exit 1
+          set -euo pipefail
+          REF="repos/${GITHUB_REPOSITORY}/git"
+          gh api -X PATCH "${REF}/refs/backup-state/last" -f sha="${COMMIT_SHA}" -F force=true ||
+            gh api -X POST "${REF}/refs" -f ref=refs/backup-state/last -f sha="${COMMIT_SHA}"
