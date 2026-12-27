@@ -59,6 +59,7 @@ dependencies {
     implementation(libs.browser)
     implementation(libs.work.runtime)
     implementation(libs.okhttp)
+    implementation(libs.guava)
     testImplementation(libs.junit)
     testImplementation(libs.json)
     testImplementation(libs.rhino)

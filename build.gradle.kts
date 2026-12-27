@@ -5,3 +5,5 @@ plugins {
     alias(libs.plugins.detekt) apply false
     alias(libs.plugins.cefrium) apply false
 }
+
+allprojects { dependencyLocking { lockAllConfigurations() } }
