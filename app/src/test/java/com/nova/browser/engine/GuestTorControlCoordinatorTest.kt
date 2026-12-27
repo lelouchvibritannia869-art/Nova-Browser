@@ -183,7 +183,7 @@ class GuestTorControlCoordinatorTest {
     @Test(timeout = 5_000)
     fun concurrentShutdownIsIdempotentAndDoesNotWaitForSilentControlReads() {
         val input = ReplyThenInterruptInputStream()
-        val coordinator = GuestTorControlCoordinator(TorControlConnection(input, ByteArrayOutputStream()))
+        val coordinator = GuestTorControlCoordinator(TorControlConnection(input, input.output))
         val starter = Thread { coordinator.start(timeoutMs = 4_000) }
         starter.start()
         assertTrue("Startup did not reach the simulated silent control read.", input.blocked.await(1, TimeUnit.SECONDS))
@@ -244,17 +244,12 @@ class GuestTorControlCoordinatorTest {
     @Test(timeout = 5_000)
     fun startupTimeoutDoesNotContinueIssuingStatusQueriesAfterInterruptedRead() {
         val input = ReplyThenInterruptInputStream()
-        // jtorctl starts its reader before registering the waiter, and drops a reply that arrives
-        // in between. Release the fake reply only after the first command has been flushed.
-        val output = object : ByteArrayOutputStream() {
-            override fun flush() = input.commandSent.countDown()
-        }
-        val coordinator = GuestTorControlCoordinator(TorControlConnection(input, output))
+        val coordinator = GuestTorControlCoordinator(TorControlConnection(input, input.output))
 
         assertFalse(coordinator.start(timeoutMs = 2_000))
         assertTrue("Tor control read never started", input.blocked.await(1, TimeUnit.SECONDS))
         Thread.sleep(100)
-        val commands = String(output.toByteArray(), StandardCharsets.UTF_8)
+        val commands = String(input.output.toByteArray(), StandardCharsets.UTF_8)
         assertEquals(
             "Startup continued issuing GETINFO after cancellation: $commands",
             1,
@@ -313,7 +308,13 @@ private class ReplyThenInterruptInputStream : InputStream() {
     private var offset = 0
     val blocked = CountDownLatch(1)
     val blockedReads = AtomicInteger()
-    val commandSent = CountDownLatch(1)
+    private val commandSent = CountDownLatch(1)
+
+    // jtorctl starts its reader before registering the waiter, and drops a reply that arrives in
+    // between. The reply is released only after the first command has been flushed to this stream.
+    val output = object : ByteArrayOutputStream() {
+        override fun flush() = commandSent.countDown()
+    }
 
     override fun read(): Int {
         if (offset >= reply.size) return blockUntilInterrupted()
