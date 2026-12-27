@@ -244,10 +244,13 @@ class GuestTorControlCoordinatorTest {
     @Test(timeout = 5_000)
     fun startupTimeoutDoesNotContinueIssuingStatusQueriesAfterInterruptedRead() {
         val input = ReplyThenInterruptInputStream()
-        val output = ByteArrayOutputStream()
+        // jtorctl starts its reader before registering the waiter, and drops a reply that arrives
+        // in between. Release the fake reply only after the first command has been flushed.
+        val output = object : ByteArrayOutputStream() {
+            override fun flush() = input.commandSent.countDown()
+        }
         val coordinator = GuestTorControlCoordinator(TorControlConnection(input, output))
 
-        // Long enough for a loaded CI runner to reach the first GETINFO before cancellation.
         assertFalse(coordinator.start(timeoutMs = 2_000))
         assertTrue("Tor control read never started", input.blocked.await(1, TimeUnit.SECONDS))
         Thread.sleep(100)
@@ -310,14 +313,19 @@ private class ReplyThenInterruptInputStream : InputStream() {
     private var offset = 0
     val blocked = CountDownLatch(1)
     val blockedReads = AtomicInteger()
+    val commandSent = CountDownLatch(1)
 
-    override fun read(): Int =
-        if (offset < reply.size) reply[offset++].toInt() and 0xff else blockUntilInterrupted()
+    override fun read(): Int {
+        if (offset >= reply.size) return blockUntilInterrupted()
+        commandSent.await()
+        return reply[offset++].toInt() and 0xff
+    }
 
     override fun read(buffer: ByteArray, start: Int, length: Int): Int = when {
         length == 0 -> 0
         offset >= reply.size -> blockUntilInterrupted()
         else -> {
+            commandSent.await()
             val count = minOf(length, reply.size - offset)
             System.arraycopy(reply, offset, buffer, start, count)
             offset += count
