@@ -25,6 +25,13 @@ jobs:
           ref: main
           fetch-depth: 1
 
+      - name: Restore last emailed source state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .nova-backup-state
+          key: nova-backup-state-${{ github.run_id }}
+          restore-keys: nova-backup-state-
+
       - name: Prepare exact GitHub source ZIP link
         id: backup
         shell: bash
@@ -33,7 +40,19 @@ jobs:
           SHA="$(git rev-parse HEAD)"
           STAMP="$(date -u +'%Y%m%dT%H%M%SZ')"
           ZIP_URL="https://github.com/${GITHUB_REPOSITORY}/archive/${SHA}.zip"
+
+          # Compare file contents (tree hash), so empty commits do not count as a change.
+          TREE="$(git rev-parse 'HEAD^{tree}')"
+          LAST="$(cat .nova-backup-state 2>/dev/null || true)"
+          CHANGED=true
+          if [[ "${TREE}" == "${LAST}" && "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ]]; then
+            CHANGED=false
+            echo "::notice::No source change since the last emailed backup. Skipping."
+          fi
+
           {
+            echo "tree_sha=${TREE}"
+            echo "changed=${CHANGED}"
             echo "commit_sha=${SHA}"
             echo "created_utc=${STAMP}"
             echo "zip_url=${ZIP_URL}"
@@ -41,7 +60,7 @@ jobs:
           echo "Prepared source ZIP link for commit ${SHA}."
 
       - name: Email the current GitHub source ZIP link
-        if: env.GMAIL_APP_PASSWORD != ''
+        if: env.GMAIL_APP_PASSWORD != '' && steps.backup.outputs.changed == 'true'
         env:
           COMMIT_SHA: ${{ steps.backup.outputs.commit_sha }}
           CREATED_UTC: ${{ steps.backup.outputs.created_utc }}
@@ -83,6 +102,19 @@ jobs:
               smtp.send_message(message)
           print(f"Backup email with GitHub ZIP link sent to {recipient}.")
           PY
+
+      - name: Record emailed source state
+        if: env.GMAIL_APP_PASSWORD != '' && steps.backup.outputs.changed == 'true'
+        env:
+          TREE_SHA: ${{ steps.backup.outputs.tree_sha }}
+        run: echo "${TREE_SHA}" > .nova-backup-state
+
+      - name: Save emailed source state
+        if: env.GMAIL_APP_PASSWORD != '' && steps.backup.outputs.changed == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .nova-backup-state
+          key: nova-backup-state-${{ github.run_id }}
 
       - name: Warn if Gmail secret is missing
         if: env.GMAIL_APP_PASSWORD == ''
