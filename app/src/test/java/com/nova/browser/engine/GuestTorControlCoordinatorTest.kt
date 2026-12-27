@@ -3,9 +3,10 @@ package com.nova.browser.engine
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.io.OutputStream
-import java.io.PipedInputStream
 import java.io.PipedOutputStream
+import java.io.PipedInputStream
+import java.util.concurrent.LinkedBlockingQueue
+import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -101,7 +102,10 @@ class GuestTorControlCoordinatorTest {
                 completed.countDown()
             })
             assertTrue("New Circuit did not complete", completed.await(1, TimeUnit.SECONDS))
-            assertTrue("New Circuit should report the Tor control success reply", result.get()?.isSuccess == true)
+            assertTrue(
+                "New Circuit should report the Tor control success reply: ${result.get()?.exceptionOrNull()}",
+                result.get()?.isSuccess == true,
+            )
         } finally {
             coordinator.close()
             control.close()
@@ -243,7 +247,8 @@ class GuestTorControlCoordinatorTest {
         val output = ByteArrayOutputStream()
         val coordinator = GuestTorControlCoordinator(TorControlConnection(input, output))
 
-        assertFalse(coordinator.start(timeoutMs = 250))
+        // Long enough for a loaded CI runner to reach the first GETINFO before cancellation.
+        assertFalse(coordinator.start(timeoutMs = 2_000))
         assertTrue("Tor control read never started", input.blocked.await(1, TimeUnit.SECONDS))
         Thread.sleep(100)
         val commands = String(output.toByteArray(), StandardCharsets.UTF_8)
@@ -335,8 +340,10 @@ private class ReplyThenInterruptInputStream : InputStream() {
 }
 
 private class StartupThenSilentControl : java.io.Closeable {
-    val input = PipedInputStream(64 * 1024)
-    private val replies = PipedOutputStream(input)
+    // Not a PipedInputStream: that fails with "Pipe broken" once the last writing thread exits,
+    // and each coordinator command writes from its own short-lived thread.
+    private val replies = QueueInputStream()
+    val input: InputStream = replies
 
     @Volatile
     private var silent = false
@@ -378,8 +385,7 @@ private class StartupThenSilentControl : java.io.Closeable {
                     "250+orconn-status=\r\n.\r\n250 OK\r\n"
                 else -> "250 OK\r\n"
             }
-            replies.write(response.toByteArray(StandardCharsets.US_ASCII))
-            replies.flush()
+            replies.send(response.toByteArray(StandardCharsets.US_ASCII))
         }
     }
 
@@ -389,6 +395,38 @@ private class StartupThenSilentControl : java.io.Closeable {
 
     override fun close() {
         replies.close()
-        input.close()
+    }
+}
+
+private class QueueInputStream : InputStream() {
+    private val bytes = LinkedBlockingQueue<Int>()
+
+    fun send(data: ByteArray) = data.forEach { bytes.put(it.toInt() and 0xff) }
+
+    override fun read(): Int {
+        val next = bytes.take()
+        if (next == END) bytes.put(END)
+        return next
+    }
+
+    override fun read(buffer: ByteArray, start: Int, length: Int): Int {
+        if (length == 0) return 0
+        val first = read()
+        if (first == END) return END
+        buffer[start] = first.toByte()
+        var count = 1
+        while (count < length) {
+            val next = bytes.peek()
+            if (next == null || next == END) break
+            buffer[start + count] = bytes.take().toByte()
+            count++
+        }
+        return count
+    }
+
+    override fun close() = bytes.put(END)
+
+    private companion object {
+        const val END = -1
     }
 }

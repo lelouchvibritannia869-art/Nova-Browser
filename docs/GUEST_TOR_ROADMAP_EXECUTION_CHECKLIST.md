@@ -258,3 +258,14 @@ At the latest report inspection for PR #215 head `c49c82d77fa9569edca6864f92d02e
 PR #215 checks on `c49c82d`: CodeQL, Shared Core CI, Desktop/iOS CI, Release Readiness and PR Agent are successful; Android CI remains in progress. PR #224 checks on `5ea2889`: Shared Core, Desktop/iOS, Release Readiness and PR Agent are successful; Android CI and CodeQL remain in progress.
 
 CodeRabbit has not produced a new review on either current head. Its existing bot comments report that the included OSS review limit was reached; manual review requests remain unanswered. The two outdated PR #215 review threads have a source-backed disposition comment, but the connected GitHub review API denied thread-resolution permission. No PR is merged.
+
+## 11. Post-merge record for PR #215 (27 December 2026)
+
+PR #215 was merged as `3d1753c9c145eb3b3441414eaf843406f143accd`. **V1, V2, V3 and V4a were not independently completed before merge**, contrary to section 2. V4b is partial and its box stays unchecked.
+
+- The merge commit tree `1232159f6a7f0115c75920108f35b36f837c76ff` is identical to the final PR head tree (`e9570963690b93b1dffa4933e42c4a8b4a4c5585`).
+- Passed on the merge commit: Android `build`, Java/Kotlin CodeQL, structure, Rust, web, and the Linux and Windows desktop builds.
+- Not run: macOS desktop and iOS compatibility tests (cancelled; no hosted runner was assigned). macOS AAPT2 was also never run on the final PR head.
+- Open Dependabot alerts at the time of writing: none. This is not a full V3 audit.
+- Physical-device packet observation has not been performed.
+
