@@ -22,7 +22,15 @@ jobs:
       commit_sha: ${{ steps.check.outputs.commit_sha }}
       created_utc: ${{ steps.check.outputs.created_utc }}
       zip_url: ${{ steps.check.outputs.zip_url }}
+      tree_sha: ${{ steps.check.outputs.tree_sha }}
     steps:
+      - name: Restore last emailed source state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .nova-backup-state
+          key: nova-backup-state-${{ github.run_id }}
+          restore-keys: nova-backup-state-
+
       - name: Compare main with the last emailed backup
         id: check
         shell: bash
@@ -33,11 +41,7 @@ jobs:
           REPO="${GITHUB_REPOSITORY}"
           read -r SHA TREE < <(gh api "repos/${REPO}/commits/main" --jq '.sha + " " + .commit.tree.sha')
 
-          # Any failure to read the record leaves LAST empty, so the backup is sent.
-          LAST=""
-          if LAST_SHA="$(gh api "repos/${REPO}/git/ref/backup-state/last" --jq .object.sha)"; then
-            LAST="$(gh api "repos/${REPO}/git/commits/${LAST_SHA}" --jq .tree.sha)" || LAST=""
-          fi
+          LAST="$(cat .nova-backup-state 2>/dev/null || true)"
 
           CHANGED=true
           if [[ "${TREE}" == "${LAST}" && "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ]]; then
@@ -47,6 +51,7 @@ jobs:
           fi
           {
             echo "changed=${CHANGED}"
+            echo "tree_sha=${TREE}"
             echo "commit_sha=${SHA}"
             echo "created_utc=$(date -u +'%Y%m%dT%H%M%SZ')"
             echo "zip_url=https://github.com/${REPO}/archive/${SHA}.zip"
@@ -108,20 +113,18 @@ jobs:
           PY
 
   record:
-    name: Record emailed commit
+    name: Record emailed source
     needs: [check, backup]
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: write
     steps:
-      - name: Save the emailed commit in refs/backup-state/last
-        shell: bash
+      - name: Write emailed tree hash
         env:
-          GH_TOKEN: ${{ github.token }}
-          COMMIT_SHA: ${{ needs.check.outputs.commit_sha }}
-        run: |
-          set -euo pipefail
-          REF="repos/${GITHUB_REPOSITORY}/git"
-          gh api -X PATCH "${REF}/refs/backup-state/last" -f sha="${COMMIT_SHA}" -F force=true ||
-            gh api -X POST "${REF}/refs" -f ref=refs/backup-state/last -f sha="${COMMIT_SHA}"
+          TREE_SHA: ${{ needs.check.outputs.tree_sha }}
+        run: echo "${TREE_SHA}" > .nova-backup-state
+
+      - name: Save emailed source state
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .nova-backup-state
+          key: nova-backup-state-${{ github.run_id }}
