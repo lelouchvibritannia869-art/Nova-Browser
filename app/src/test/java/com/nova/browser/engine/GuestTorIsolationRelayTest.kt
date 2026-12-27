@@ -1267,7 +1267,18 @@ class GuestTorIsolationRelayTest {
                     .toByteArray(StandardCharsets.US_ASCII),
             )
             socket.getOutputStream().flush()
-            val response = readHttpHeader(socket.getInputStream())
+            val response = try {
+                readHttpHeader(socket.getInputStream())
+            } catch (error: EOFException) {
+                // Intermittent in CI: record which tunnel was dropped and what the relay still held.
+                throw AssertionError(
+                    "Relay closed CONNECT $authority without a response: " +
+                        "running=${relay.isRunningForTests()}, site=${relay.activeSiteForTests()}, " +
+                        "tunnels=${relay.activeTunnelReservationsForTests()}, " +
+                        "handshakes=${relay.activeHandshakeReservationsForTests()}",
+                    error,
+                )
+            }
             assertTrue("Expected 200 CONNECT response but got $response", response.startsWith("HTTP/1.1 200"))
             return socket
         } catch (error: Throwable) {
