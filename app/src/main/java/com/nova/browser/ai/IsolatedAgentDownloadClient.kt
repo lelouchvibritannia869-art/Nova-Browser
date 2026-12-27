@@ -41,6 +41,24 @@ internal data class PendingAgentDownload(
 }
 internal data class AgentDownloadPayload(val file: File, val mimeType: String, val displayName: String)
 
+/** Selects the isolated-download route without ever degrading Guest to DIRECT. */
+internal object IsolatedAgentDownloadRoutePolicy {
+    fun createProxy(
+        isGuest: Boolean,
+        torSocksPort: Int?,
+        isTorReady: Boolean,
+        isTorBound: Boolean,
+        socksProbe: (Int, Int) -> Boolean
+    ): Proxy {
+        if (!isGuest) return Proxy.NO_PROXY
+        val port = torSocksPort ?: 0
+        check(isTorReady && isTorBound && port in 1..65_535 && socksProbe(port, 1_000)) {
+            "Guest Tor is unavailable. The download was not sent directly."
+        }
+        return Proxy(Proxy.Type.SOCKS, InetSocketAddress(TorProxyAvailability.SOCKS_HOST, port))
+    }
+}
+
 internal class IsolatedAgentDownloadClient(
     private val isGuest: () -> Boolean,
     private val torSocksPort: () -> Int?,
@@ -51,13 +69,13 @@ internal class IsolatedAgentDownloadClient(
     fun validateUrl(value: String): String? = BrowserAgentDownloadUrlPolicy.rejectionReason(value)
 
     fun fetch(waiter: PendingAgentDownload): AgentDownloadPayload {
-        val proxy = if (isGuest()) {
-            val port = torSocksPort() ?: 0
-            check(isTorReady() && isTorBound() && port in 1..65_535 && TorProxyAvailability.hasSocksHandshake(port, 1_000)) {
-                "Guest Tor is unavailable. The download was not sent directly."
-            }
-            Proxy(Proxy.Type.SOCKS, InetSocketAddress(TorProxyAvailability.SOCKS_HOST, port))
-        } else Proxy.NO_PROXY
+        val proxy = IsolatedAgentDownloadRoutePolicy.createProxy(
+            isGuest = isGuest(),
+            torSocksPort = torSocksPort(),
+            isTorReady = isTorReady(),
+            isTorBound = isTorBound(),
+            socksProbe = TorProxyAvailability::hasSocksHandshake
+        )
         val clientBuilder = OkHttpClient.Builder()
             .proxy(proxy)
             .retryOnConnectionFailure(false)

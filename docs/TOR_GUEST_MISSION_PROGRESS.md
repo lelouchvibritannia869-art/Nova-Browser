@@ -156,3 +156,32 @@ suite.
 - Existing unit tests: TorProxyAvailabilityTest, GeckoTorRuntimeConfigTest,
   BrowserNetworkRoutingPolicyTest, TorSocksRemoteDnsTest.
 - No build/test execution possible in current environment.
+
+
+## Phase 7–8 implementation update
+
+- Phase 7: added `GuestTorSecurityRegressionTest.kt` for onion SOCKS forwarding, Tor daemon readiness loss/recovery, Guest-only routing, and leak-sensitive Gecko preferences. Existing relay/runtime/config tests cover per-site isolation, identity rotation, remote DNS forwarding, IPv6 address forwarding, UDP/BIND rejection and fail-closed transitions.
+- Phase 8: consolidated changes remain on PR #215 against `main`; CI and automated review are required before merge.
+- Evidence matrix: `docs/TOR_PHASE_7_8_ACCEPTANCE.md`.
+- Still unverified: real Tor exit-IP/DNS observation, physical-device IPv6/WebRTC/UDP/background leak checks, abnormal process termination, storage isolation and real onion-service reachability. JVM/fake-SOCKS tests are not an anonymity audit.
+
+
+## Guest Tor delivery checkpoint — 2026-12-26
+
+Implementation PR #215 is at `c873c5c13befd516181493f377660e6adc48ddc9`; synchronized with main SHA `7eb71a0a316005ff95f95cfbf105e133e65a7e62` (zero commits behind at comparison).
+
+Verified:
+- JVM suite: 506 tests, zero failures/errors/skips; 180 Guest Tor/network-isolation tests.
+- Kotlin style/static analysis, CodeQL workflow, repository structure, Rust workspace and web tests passed.
+- ABI-split debug and optimized release APKs built; 250 MB APK budget check passed.
+- Qodo PR-Agent workflow executed successfully on the implementation head.
+
+Pending/blocked:
+- API 34 instrumentation and API 29 RSA-provider compatibility were not both complete at checkpoint; macOS AAPT2 and macOS/iOS jobs remained queued.
+- SonarQube skipped because `SONAR_TOKEN`, `SONAR_PROJECT_KEY` and `SONAR_ORGANIZATION` are not configured.
+- Semgrep scan APIs are unavailable to the connected organization plan.
+- CodeRabbit current-head check was skipped; Greptile review request failed because its app cannot access the repository through the SCM.
+- PR #215 remains blocked and unmerged; no Guest Tor code is yet on main.
+- Physical-device routing/isolation acceptance, real-world DNS/WebRTC/IPv6/UDP/QUIC leak observation, background/process-death network capture and anonymity validation remain pending.
+
+The source-level identity model is destination-site eTLD+1, not top-level-site partitioning. Do not describe this as Tor Browser equivalence or system-wide Tor protection.

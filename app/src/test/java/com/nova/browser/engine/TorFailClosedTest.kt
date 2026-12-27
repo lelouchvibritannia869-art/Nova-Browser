@@ -45,10 +45,11 @@ class TorFailClosedTest {
     fun geckoTorRuntimeConfigFailsClosedNeverDirect() {
         val yaml = GeckoTorRuntimeConfig.yaml(9157)
         assertTrue(yaml.contains("network.proxy.type: 1"))
-        assertTrue(yaml.contains("network.proxy.socks: \"127.0.0.1\""))
-        assertTrue(yaml.contains("network.proxy.socks_port: 9157"))
-        assertTrue(yaml.contains("network.proxy.socks_version: 5"))
-        assertTrue(yaml.contains("network.proxy.socks_remote_dns: true"))
+        assertTrue(yaml.contains("network.proxy.http: \"127.0.0.1\""))
+        assertTrue(yaml.contains("network.proxy.http_port: 9157"))
+        assertTrue(yaml.contains("network.proxy.ssl: \"127.0.0.1\""))
+        assertTrue(yaml.contains("network.proxy.ssl_port: 9157"))
+        assertFalse(yaml.contains("network.proxy.socks_port"))
         // No direct failover and no proxy bypass: traffic cannot escape Tor.
         assertTrue(yaml.contains("network.proxy.failover_direct: false"))
         assertTrue(yaml.contains("network.proxy.no_proxies_on: \"\""))

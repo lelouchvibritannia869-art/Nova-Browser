@@ -19,7 +19,7 @@ internal class IsolatedGeckoRuntimeOwner(
         fingerprintingProtection: Boolean
     ): Resources {
         val builder = GeckoRuntimeSettings.Builder()
-        val profileDirectory = File(cacheDirectory, "nova-gecko-profile-${UUID.randomUUID()}")
+        val profileDirectory = IsolatedGeckoProfilePolicy.newProfileDirectory(cacheDirectory)
         var torConfigFile: File? = null
         var ownedRuntime: GeckoRuntime? = null
         try {
