@@ -71,7 +71,7 @@ class IsolatedGeckoActivity : ComponentActivity() {
     internal val geckoRuntimeOwner by lazy { IsolatedGeckoRuntimeOwner(applicationContext, cacheDir) }
     internal var isolatedProfileDir: File? = null
     internal var torConfigFile: File? = null
-    @Volatile private var closing = false
+    @Volatile internal var closing = false
     internal var torController: GuestTorServiceController? = null
     internal var guestTorRelay: GuestTorIsolationRelay? = null
     internal var guestTorNavigation: GuestTorSiteNavigationLifecycle? = null
@@ -88,17 +88,17 @@ class IsolatedGeckoActivity : ComponentActivity() {
     internal val torBound get() = torController?.isBound == true
     internal val torReady get() = torController?.isReady == true
     internal val guestTorIsolationState = GuestTorLifecycleCoordinator()
-    @Volatile private var guestLifecycleOwnerGeneration = 0L
-    @Volatile private var guestNetworkValidated = false
+    @Volatile internal var guestLifecycleOwnerGeneration = 0L
+    @Volatile internal var guestNetworkValidated = false
     internal var guestNetworkCallback: ConnectivityManager.NetworkCallback? = null
-    @Volatile private var guestRelayPreparing = false
-    @Volatile private var guestRelayPreparingGeneration: Long? = null
+    @Volatile internal var guestRelayPreparing = false
+    @Volatile internal var guestRelayPreparingGeneration: Long? = null
     internal var runtimeStarted = false
-    @Volatile private var loadedPageUrl = ""
-    @Volatile private var pageLoading = false
-    @Volatile private var activeAgentRuntime: BrowserAgentRuntime? = null
-    @Volatile private var activeAgentTaskId: String? = null
-    @Volatile private var activeAgentPlanningCancellation: AiRequestCancellation? = null
+    @Volatile internal var loadedPageUrl = ""
+    @Volatile internal var pageLoading = false
+    @Volatile internal var activeAgentRuntime: BrowserAgentRuntime? = null
+    @Volatile internal var activeAgentTaskId: String? = null
+    @Volatile internal var activeAgentPlanningCancellation: AiRequestCancellation? = null
     internal val agentStateLock = Any()
     internal var agentTaskGeneration = 0L
     internal var agentProgressDialog: AlertDialog? = null
@@ -109,9 +109,9 @@ class IsolatedGeckoActivity : ComponentActivity() {
         val file: File, val mimeType: String, val displayName: String,
         val waiter: PendingAgentDownload?, val onComplete: (Boolean) -> Unit
     )
-    @Volatile private var loadedPageGeneration = 0L
+    @Volatile internal var loadedPageGeneration = 0L
     internal var findDialogPageInvalidation: (() -> Unit)? = null
-    @Volatile private var activityResumed = false
+    @Volatile internal var activityResumed = false
     internal val guest get() = mode == TabMode.GUEST
     internal val route get() = if (guest) BrowserNetworkRoute.TOR else BrowserNetworkRoute.DIRECT
     /** Guest browsing is suspended because Tor is unavailable. Fail-closed: never direct. */
