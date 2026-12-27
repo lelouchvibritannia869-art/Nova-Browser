@@ -99,22 +99,29 @@ internal fun IsolatedGeckoActivity.cancelInFlightGuestNetworkOperations() {
 }
 
 internal fun IsolatedGeckoActivity.closeGuestRuntimeIfUnsafe() {
-    // If the session could not be cleanly suspended, shut down the Guest
-    // runtime to guarantee no traffic leaks outside Tor.
+    // Session teardown and runtime release must run in the same UI-thread
+    // operation. runOnUiThread may enqueue the block when called off-thread;
+    // releasing the runtime outside it could otherwise race session.close().
     runOnUiThread {
+        val closingRuntime = runtime
+        val closingProfileDir = isolatedProfileDir
+        val closingTorConfigFile = torConfigFile
+
         session?.let { currentSession ->
             GeckoFirewallBridge.unregisterSession(currentSession)
             GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
             GeckoPageReaderBridge.unregisterSession(currentSession)
             runCatching { currentSession.close() }
-        }; session = null
+        }
+        session = null
+
+        geckoRuntimeOwner.release(closingRuntime, closingProfileDir, closingTorConfigFile)
+        if (runtime === closingRuntime) runtime = null
+        runtimeStarted = false
+        if (isolatedProfileDir === closingProfileDir) isolatedProfileDir = null
+        if (torConfigFile === closingTorConfigFile) torConfigFile = null
+        agentEngineAdapter = null
     }
-    geckoRuntimeOwner.release(runtime, isolatedProfileDir, torConfigFile)
-    runtime = null
-    runtimeStarted = false
-    isolatedProfileDir = null
-    torConfigFile = null
-    agentEngineAdapter = null
 }
 
 /**
