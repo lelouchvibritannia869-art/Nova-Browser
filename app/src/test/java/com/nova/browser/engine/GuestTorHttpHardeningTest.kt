@@ -114,6 +114,50 @@ class GuestTorHttpHardeningTest {
     }
 
     @Test
+    fun connectSuccessResponseIsFlushedBeforeImmediateTorPayload() {
+        val banner = "TOR-BANNER".toByteArray(Charsets.ISO_8859_1)
+        withRelay(initialTunnelPayload = banner) { relay, _ ->
+            val credentials = requireNotNull(relay.clientCredentialsOrNull())
+            val token = Base64.getEncoder().encodeToString(
+                "${credentials.username}:${credentials.password}".toByteArray(),
+            )
+            Socket(InetAddress.getByName("127.0.0.1"), ports.getValue(relay)).use { socket ->
+                socket.soTimeout = 3_000
+                socket.getOutputStream().write(
+                    ("CONNECT example.com:443 HTTP/1.1\r\n" +
+                        "Host: example.com:443\r\nProxy-Authorization: Basic $token\r\n\r\n")
+                        .toByteArray(Charsets.ISO_8859_1),
+                )
+                val responseHeader = ByteArrayOutputStream()
+                var state = 0
+                while (state != 4) {
+                    val next = socket.getInputStream().read()
+                    assertTrue("Relay closed before CONNECT response", next >= 0)
+                    responseHeader.write(next)
+                    state = when (state) {
+                        0 -> if (next == 13) 1 else 0
+                        1 -> if (next == 10) 2 else if (next == 13) 1 else 0
+                        2 -> if (next == 13) 3 else 0
+                        else -> if (next == 10) 4 else if (next == 13) 1 else 0
+                    }
+                }
+                assertTrue(
+                    String(responseHeader.toByteArray(), Charsets.ISO_8859_1)
+                        .startsWith("HTTP/1.1 200 Connection Established"),
+                )
+                val receivedBanner = ByteArray(banner.size)
+                var offset = 0
+                while (offset < receivedBanner.size) {
+                    val count = socket.getInputStream().read(receivedBanner, offset, receivedBanner.size - offset)
+                    assertTrue("Relay closed before forwarding the Tor payload", count >= 0)
+                    offset += count
+                }
+                assertArrayEquals(banner, receivedBanner)
+            }
+        }
+    }
+
+    @Test
     fun failedAuthenticationNeverOpensAnUpstreamConnection() = withRelay { relay, tor ->
         Socket(InetAddress.getByName("127.0.0.1"), ports.getValue(relay)).use { socket ->
             socket.soTimeout = 3_000
@@ -195,9 +239,10 @@ class GuestTorHttpHardeningTest {
     private fun withRelay(
         expectedBody: Int = 0,
         tunnelBytes: Int = 0,
+        initialTunnelPayload: ByteArray = byteArrayOf(),
         block: (GuestTorIsolationRelay, FakeOrigin) -> Unit,
     ) {
-        FakeOrigin(expectedBody, tunnelBytes).use { tor ->
+        FakeOrigin(expectedBody, tunnelBytes, initialTunnelPayload).use { tor ->
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 ports[relay] = relay.start()
                 origins[relay] = tor
@@ -230,8 +275,8 @@ class GuestTorHttpHardeningTest {
                         break
                     }
                 }
-            } catch (_: SocketTimeoutException) {
-                // Assertions on the partial reply report the failure.
+            } catch (error: SocketTimeoutException) {
+                throw AssertionError("Timed out waiting for the relay response to $line.", error)
             } catch (_: SocketException) {
                 // A rejected request may be reset after the error response.
             }
@@ -240,7 +285,11 @@ class GuestTorHttpHardeningTest {
     }
 
     /** Minimal SOCKS5 peer standing in for Tor and the origin server. */
-    private class FakeOrigin(private val expectedBody: Int, private val tunnelBytes: Int) : Closeable {
+    private class FakeOrigin(
+        private val expectedBody: Int,
+        private val tunnelBytes: Int,
+        private val initialTunnelPayload: ByteArray,
+    ) : Closeable {
         private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         private val bytes = ByteArrayOutputStream()
         private val accepted = CopyOnWriteArrayList<Socket>()
@@ -286,6 +335,10 @@ class GuestTorHttpHardeningTest {
             input.exactly(if (header[3].toInt() == 3) input.read() else if (header[3].toInt() == 1) 4 else 16)
             input.exactly(2)
             output.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 1, -69))
+            if (initialTunnelPayload.isNotEmpty()) {
+                output.write(initialTunnelPayload)
+                output.flush()
+            }
             if (tunnelBytes > 0) {
                 record(input.exactly(tunnelBytes))
                 tunnelRecorded.countDown()

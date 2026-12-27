@@ -47,21 +47,31 @@ internal class GuestTorSiteNavigationLifecycle(
                 attempts.addLast(redirectTarget)
             }
         } else {
-            // A new independent navigation supersedes any older transaction that
-            // never reached onPageStart. Retain started documents only so their
-            // eventual URI-less onPageStop callback can retire the correct FIFO item.
-            attempts.filterNot { it.pageStarted }.toList().forEach { stale ->
+            // about:blank may inherit the relay's still-pending navigation token.
+            // Reuse that unstarted attempt rather than cancelling the very token
+            // returned for the replacement load.
+            val reusableAttempt = result.token?.let { token ->
+                attempts.firstOrNull { it.token == token && !it.pageStarted && !it.terminal }
+            }
+            // A new independent navigation supersedes older attempts that never
+            // reached onPageStart, except the exact pending transaction it reuses.
+            attempts.filterNot { it.pageStarted || it === reusableAttempt }.toList().forEach { stale ->
                 attempts.remove(stale)
                 if (!stale.terminal) cancel(stale.token)
             }
-            val attempt = Attempt(result.token, mutableSetOf(normalize(uri)))
-            if (result.token != null) {
-                while (attempts.size >= MAX_TRACKED_NAVIGATIONS) {
-                    attempts.removeFirst().let { stale -> if (!stale.terminal) cancel(stale.token) }
+            if (reusableAttempt != null) {
+                reusableAttempt.uris += normalize(uri)
+                current = reusableAttempt
+            } else {
+                val attempt = Attempt(result.token, mutableSetOf(normalize(uri)))
+                if (result.token != null) {
+                    while (attempts.size >= MAX_TRACKED_NAVIGATIONS) {
+                        attempts.removeFirst().let { stale -> if (!stale.terminal) cancel(stale.token) }
+                    }
+                    attempts.addLast(attempt)
                 }
-                attempts.addLast(attempt)
+                current = attempt
             }
-            current = attempt
         }
         true
     }

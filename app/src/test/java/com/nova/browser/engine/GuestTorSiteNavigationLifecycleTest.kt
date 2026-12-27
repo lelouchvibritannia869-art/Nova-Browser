@@ -14,6 +14,7 @@ class GuestTorSiteNavigationLifecycleTest {
         val committed = mutableListOf<Long>()
         val cancelled = mutableListOf<Long>()
         fun begin(uri: String, redirect: Boolean): GuestTorNavigationStart {
+            if (uri == "about:blank") return GuestTorNavigationStart(true, pending)
             if (uri == "https://a.example/reload" && !redirect) {
                 return GuestTorNavigationStart(true, null)
             }
@@ -40,6 +41,19 @@ class GuestTorSiteNavigationLifecycleTest {
         }
     }
     private fun tracker(fake: FakeRelay) = GuestTorSiteNavigationLifecycle(fake::begin, fake::commit, fake::cancel)
+
+    @Test fun aboutBlankReusesTheUnstartedPendingTokenWithoutCancellingIt() {
+        val fake = FakeRelay()
+        val flow = tracker(fake)
+        assertTrue(flow.onLoadRequest("https://a.example/start", false))
+        val pendingToken = requireNotNull(fake.pending)
+        assertTrue(flow.onLoadRequest("about:blank", false))
+        assertTrue(fake.cancelled.isEmpty())
+        assertEquals(1, flow.pendingCountForTests())
+        flow.onPageStart("about:blank")
+        assertTrue(flow.onPageStop(true))
+        assertEquals(listOf(pendingToken), fake.committed)
+    }
 
     @Test fun rapidNavigationCannotCommitAnOlderAttempt() {
         val fake = FakeRelay()

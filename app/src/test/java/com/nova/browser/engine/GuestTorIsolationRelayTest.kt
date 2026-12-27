@@ -1413,12 +1413,20 @@ class GuestTorIsolationRelayTest {
             GuestTorIsolationRelay(tor.port) { true }.use { relay ->
                 relay.start()
                 assertTrue(relay.activateSiteForUri("https://first.example.com"))
-                val pending = relay.beginSiteNavigation("https://second.example.net")
-                val blank = relay.beginSiteNavigation("about:blank")
-                assertTrue(blank.allowed)
-                assertEquals(pending.token, blank.token)
-                assertTrue(relay.cancelSiteNavigation(blank.token))
+                val navigation = GuestTorSiteNavigationLifecycle(
+                    begin = relay::beginSiteNavigation,
+                    commit = relay::commitSiteNavigation,
+                    cancel = relay::cancelSiteNavigation,
+                )
+                assertTrue(navigation.onLoadRequest("https://second.example.net", isRedirect = false))
                 assertEquals("example.com", relay.activeSiteForTests())
+                // The production relay returns the same pending token for about:blank.
+                // The lifecycle must not cancel that token while replacing its URI.
+                assertTrue(navigation.onLoadRequest("about:blank", isRedirect = false))
+                assertEquals(1, navigation.pendingCountForTests())
+                navigation.onPageStart("about:blank")
+                assertTrue(navigation.onPageStop(success = true))
+                assertEquals("example.net", relay.activeSiteForTests())
             }
         }
     }

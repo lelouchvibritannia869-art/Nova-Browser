@@ -117,6 +117,7 @@ internal class GuestTorControlCoordinator(
     private val startupThread = AtomicReference<Thread?>()
 
     val snapshot: GuestTorControlSnapshot get() = current.get()
+    val isAvailable: Boolean get() = started.get() && !closed.get() && !commandChannelFailed.get()
 
     /**
      * jtorctl waits for replies without a timeout, so initialization runs on its own

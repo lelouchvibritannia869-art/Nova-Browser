@@ -20,6 +20,7 @@ import java.util.Locale
 import java.util.Base64
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
@@ -510,18 +511,35 @@ internal class GuestTorIsolationRelay(
                 establishedUpstream.getOutputStream().write(rewriteHttpRequest(request, target, websocketUpgrade))
                 establishedUpstream.getOutputStream().flush()
             }
-            val tunnelStarted = startTunnel(client, establishedUpstream, requestContext, clientByteLimit, releaseSlot)
+            val connectStartGate = if (isConnect) CountDownLatch(1) else null
+            val abortConnectStart = if (isConnect) AtomicBoolean(false) else null
+            val tunnelStarted = startTunnel(
+                client,
+                establishedUpstream,
+                requestContext,
+                clientByteLimit,
+                releaseSlot,
+                connectStartGate,
+                abortConnectStart,
+            )
             // startTunnel owns the reservation once called: submitted pumps or its
             // rejection path release it. The outer finally must not release it again.
             tunnelSlotReserved = false
             if (!tunnelStarted) return
-            // Never tell Gecko that CONNECT succeeded until both forwarding directions
-            // have been accepted by the bounded pump executor.
             if (isConnect) {
-                writeHttpResponse(
-                    clientOutput,
-                    listOf("HTTP/1.1 200 Connection Established", "Proxy-Agent: Nova"),
-                )
+                try {
+                    writeHttpResponse(
+                        clientOutput,
+                        listOf("HTTP/1.1 200 Connection Established", "Proxy-Agent: Nova"),
+                    )
+                } catch (error: Exception) {
+                    abortConnectStart?.set(true)
+                    throw error
+                } finally {
+                    // Both pumps were admitted, but neither may forward bytes until
+                    // the CONNECT success response has been fully written and flushed.
+                    connectStartGate?.countDown()
+                }
             }
             handedOff = true
             upstream = null
@@ -948,6 +966,8 @@ internal class GuestTorIsolationRelay(
         context: SiteContext,
         clientByteLimit: Long?,
         releaseSlot: () -> Unit,
+        startGate: CountDownLatch? = null,
+        abortBeforeStart: AtomicBoolean? = null,
     ): Boolean {
         client.soTimeout = TUNNEL_READINESS_POLL_MS
         upstream.soTimeout = TUNNEL_READINESS_POLL_MS
@@ -964,23 +984,45 @@ internal class GuestTorIsolationRelay(
             } else {
                 var submitted = 0
                 try {
-                    tunnelWorkers.execute { pump(client, upstream, context, remainingDirections, closePair, releaseSlot, clientByteLimit) }
-                    submitted += 1
                     tunnelWorkers.execute {
-                        // A plain-HTTP exchange is over when the origin closes; free the client and slot.
-                        pump(
-                            upstream,
-                            client,
-                            context,
+                        runPumpAfterGate(
+                            startGate,
+                            abortBeforeStart,
                             remainingDirections,
                             closePair,
                             releaseSlot,
-                            closePairOnEnd = clientByteLimit != null,
-                        )
+                        ) {
+                            pump(client, upstream, context, remainingDirections, closePair, releaseSlot, clientByteLimit)
+                        }
+                    }
+                    submitted += 1
+                    tunnelWorkers.execute {
+                        // A plain-HTTP exchange is over when the origin closes; free the client and slot.
+                        runPumpAfterGate(
+                            startGate,
+                            abortBeforeStart,
+                            remainingDirections,
+                            closePair,
+                            releaseSlot,
+                        ) {
+                            pump(
+                                upstream,
+                                client,
+                                context,
+                                remainingDirections,
+                                closePair,
+                                releaseSlot,
+                                closePairOnEnd = clientByteLimit != null,
+                            )
+                        }
                     }
                     submitted += 1
                     true
                 } catch (_: RejectedExecutionException) {
+                    // Release any already-submitted CONNECT pump from its closed gate;
+                    // it observes abortBeforeStart and accounts for its own direction.
+                    abortBeforeStart?.set(true)
+                    startGate?.countDown()
                     // Each direction owns one decrement. If submission fails, account for
                     // every direction that will never run so the slot cannot leak forever.
                     repeat(TUNNEL_DIRECTION_COUNT - submitted) {
@@ -992,6 +1034,39 @@ internal class GuestTorIsolationRelay(
             }
         }
         return pumpsSubmitted
+    }
+
+    private fun runPumpAfterGate(
+        startGate: CountDownLatch?,
+        abortBeforeStart: AtomicBoolean?,
+        remainingDirections: AtomicInteger,
+        closePair: () -> Unit,
+        releaseSlot: () -> Unit,
+        action: () -> Unit,
+    ) {
+        if (startGate == null) {
+            action()
+            return
+        }
+        try {
+            startGate.await()
+            if (abortBeforeStart?.get() == true) {
+                closePair()
+                if (remainingDirections.decrementAndGet() == 0) {
+                    closePair()
+                    releaseSlot()
+                }
+            } else {
+                action()
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            closePair()
+            if (remainingDirections.decrementAndGet() == 0) {
+                closePair()
+                releaseSlot()
+            }
+        }
     }
 
     private fun pump(

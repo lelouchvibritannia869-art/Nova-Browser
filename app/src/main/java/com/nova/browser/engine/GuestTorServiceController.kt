@@ -22,6 +22,8 @@ import java.util.concurrent.TimeUnit
  * Service bootstrap (STATUS_ON) and verified network readiness are deliberately
  * separate: a status broadcast alone must never make Guest browsing available.
  */
+internal fun shouldStopGuestTorAfterControlFailure(isReady: Boolean): Boolean = !isReady
+
 internal class GuestTorServiceController(
     private val context: Context,
     private val worker: Executor,
@@ -50,7 +52,8 @@ internal class GuestTorServiceController(
     val isBound: Boolean get() = bound
     /** Changes on every start, disconnect, failure, stop, and recovery attempt. */
     val generation: Long get() = bindingGeneration.current()
-    val controlSnapshot: GuestTorControlSnapshot? get() = controlCoordinator?.snapshot
+    val controlSnapshot: GuestTorControlSnapshot?
+        get() = controlCoordinator?.takeIf { it.isAvailable }?.snapshot
 
     fun requestNewCircuit(onComplete: (Result<Unit>) -> Unit = {}): Boolean =
         controlCoordinator?.requestNewCircuit(onComplete) == true
@@ -176,7 +179,7 @@ internal class GuestTorServiceController(
                         }
                         val control = GuestTorControlCoordinator(
                             controlConnection,
-                            onConnectionFailure = { error -> handleControlFailure(connectionGeneration, error) },
+                            onConnectionFailure = { handleControlFailure(connectionGeneration) },
                         )
                         if (!control.start(refreshInitialSnapshot = false)) {
                             control.close()
@@ -353,50 +356,51 @@ internal class GuestTorServiceController(
     fun close() = stop()
 
     /**
-     * A dead or poisoned control channel is a runtime failure, not an empty status
-     * snapshot. Tear down the owning TorService so its socket is closed and no stale
-     * coordinator can continue issuing commands.
+     * Control-channel failure before readiness blocks Guest admission. After the
+     * SOCKS data plane is verified, retire only the optional control coordinator;
+     * TorService lifecycle signals and relay readiness checks detect daemon loss.
      */
-    private fun handleControlFailure(generation: Long, error: Throwable) {
+    private fun handleControlFailure(generation: Long) {
         mainHandler.post {
-            var wasUsable = false
-            val shouldNotify = synchronized(this@GuestTorServiceController) {
+            var shouldNotifyFailure = false
+            synchronized(this@GuestTorServiceController) {
                 if (isClosing() || !started || !bindingGeneration.isCurrent(generation)) {
-                    false
-                } else {
-                    wasUsable = isReady || isRuntimeStarted()
-                    if (!runtimeState.markFailed()) {
-                        false
-                    } else {
-                        startupAttempt?.fail()
-                        startupTask?.cancel(true)
-                        startupTask = null
-                        startupAttempt = null
-                        started = false
-                        bindingGeneration.advance()
-                        verifiedExit = null
-                        controlCoordinator?.close()
-                        controlCoordinator = null
-                        currentService = null
-                        IsolatedGeckoProcessState.torBootstrapped = false
-                        connection?.let { serviceConnection ->
-                            if (bound) runCatching { context.unbindService(serviceConnection) }
-                        }
-                        bound = false
-                        connection = null
-                        statusReceiver?.let { receiver ->
-                            if (receiverRegistered) runCatching { context.unregisterReceiver(receiver) }
-                        }
-                        statusReceiver = null
-                        receiverRegistered = false
-                        runCatching { context.stopService(Intent(context, TorService::class.java)) }
-                        true
-                    }
+                    return@synchronized
                 }
+                if (!shouldStopGuestTorAfterControlFailure(isReady)) {
+                    // The verified SOCKS data plane is independent of the optional
+                    // control/status channel. Its poisoned coordinator rejects new
+                    // commands and hides stale snapshots; retain ownership until stop()
+                    // can close the TorService-owned streams and release any blocked read.
+                    return@synchronized
+                }
+                if (!runtimeState.markFailed()) return@synchronized
+                startupAttempt?.fail()
+                startupTask?.cancel(true)
+                startupTask = null
+                startupAttempt = null
+                started = false
+                bindingGeneration.advance()
+                verifiedExit = null
+                controlCoordinator?.close()
+                controlCoordinator = null
+                currentService = null
+                IsolatedGeckoProcessState.torBootstrapped = false
+                connection?.let { serviceConnection ->
+                    if (bound) runCatching { context.unbindService(serviceConnection) }
+                }
+                bound = false
+                connection = null
+                statusReceiver?.let { receiver ->
+                    if (receiverRegistered) runCatching { context.unregisterReceiver(receiver) }
+                }
+                statusReceiver = null
+                receiverRegistered = false
+                runCatching { context.stopService(Intent(context, TorService::class.java)) }
+                shouldNotifyFailure = true
             }
-            if (shouldNotify) {
-                val reason = "Tor control connection failed; Guest Tor was stopped."
-                if (wasUsable) onTorLost(reason) else onFailure(reason)
+            if (shouldNotifyFailure) {
+                onFailure("Tor control initialization failed before Guest readiness; browsing remains blocked.")
             }
         }
     }

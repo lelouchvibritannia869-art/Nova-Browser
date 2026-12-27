@@ -19,6 +19,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GuestTorControlCoordinatorTest {
+    @Test
+    fun controlChannelFailureAfterReadinessDoesNotRequireStoppingTheTorDataPlane() {
+        assertFalse(shouldStopGuestTorAfterControlFailure(isReady = true))
+        assertTrue(shouldStopGuestTorAfterControlFailure(isReady = false))
+    }
+
     @Test(timeout = 5_000) fun silentTorCannotHangStartupOrShutdown() {
         val replies = PipedOutputStream()
         val connection = TorControlConnection(PipedInputStream(replies), ByteArrayOutputStream())
@@ -47,6 +53,7 @@ class GuestTorControlCoordinatorTest {
             })
             assertTrue("New Circuit did not report the silent control channel.", completed.await(1, TimeUnit.SECONDS))
             assertTrue("A silent Tor control channel must report failure.", result.get()?.isFailure == true)
+            assertFalse("A poisoned control channel must not expose a stale status snapshot.", coordinator.isAvailable)
             val workerExitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
             while (System.nanoTime() < workerExitDeadline &&
                 Thread.getAllStackTraces().keys.any { it.name == "Nova-Guest-Tor-Control-Command" && it.isAlive }

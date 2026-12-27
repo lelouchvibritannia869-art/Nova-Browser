@@ -32,13 +32,19 @@ class GuestTorGeckoProxyAuthInstrumentedTest {
     fun geckoViewAuthenticatesProxyAndDoesNotFallBackDirectly() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val loopback = InetAddress.getByName("127.0.0.1")
-        val origin = ServerSocket(0, 8, loopback).apply { soTimeout = 5_000 }
+        val origin = ServerSocket(0, 8, loopback).apply { soTimeout = 500 }
         val directAttempt = CountDownLatch(1)
+        val directCanaryRunning = AtomicBoolean(true)
         val originThread = Thread({
-            try {
-                origin.accept().use { directAttempt.countDown() }
-            } catch (_: SocketTimeoutException) {
-                // No direct connection is the expected result.
+            while (directCanaryRunning.get()) {
+                try {
+                    origin.accept().use { directAttempt.countDown() }
+                } catch (_: SocketTimeoutException) {
+                    // Keep listening through the final no-fallback assertion.
+                } catch (_: java.net.SocketException) {
+                    if (directCanaryRunning.get()) directAttempt.countDown()
+                    return@Thread
+                }
             }
         }, "Nova-Gecko-Direct-Fallback-Canary").apply { isDaemon = true; start() }
         val server = ServerSocket(0, 8, loopback).apply { soTimeout = 20_000 }
@@ -126,6 +132,7 @@ class GuestTorGeckoProxyAuthInstrumentedTest {
                 runCatching { session?.close() }
                 runCatching { runtime?.shutdown() }
             }
+            directCanaryRunning.set(false)
             runCatching { server.close() }
             runCatching { origin.close() }
             runCatching { serverThread.join(1_000) }
