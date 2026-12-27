@@ -30,7 +30,7 @@ jobs:
           - platform: Linux ARM64
             runner: ubuntu-24.04-arm
           - platform: macOS
-            runner: macos-15
+            runner: macos-15-intel
           - platform: Windows
             runner: windows-2022
     runs-on: ${{ matrix.runner }}
