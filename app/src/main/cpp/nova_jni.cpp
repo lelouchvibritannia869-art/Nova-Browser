@@ -1,19 +1,125 @@
 #include <jni.h>
-#include <string>
+#include "nova_core.h"
 
-extern "C" char *nova_resolve_navigation(const char *input);
-extern "C" void nova_string_free(char *value);
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace {
+
+void append_utf8(std::string &out, std::uint32_t cp) {
+    if (cp <= 0x7f) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp <= 0x7ff) {
+        out.push_back(static_cast<char>(0xc0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
+    } else if (cp <= 0xffff) {
+        out.push_back(static_cast<char>(0xe0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3f)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
+    } else {
+        out.push_back(static_cast<char>(0xf0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3f)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3f)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
+    }
+}
+
+std::optional<std::string> java_to_utf8(JNIEnv *env, jstring input) {
+    if (input == nullptr) return std::nullopt;
+    const jsize length = env->GetStringLength(input);
+    const jchar *chars = env->GetStringChars(input, nullptr);
+    if (chars == nullptr) return std::nullopt;
+
+    std::string output;
+    output.reserve(static_cast<std::size_t>(length) * 3);
+    bool valid = true;
+    for (jsize i = 0; i < length; ++i) {
+        std::uint32_t cp = chars[i];
+        if (cp == 0) { valid = false; break; }
+        if (cp >= 0xd800 && cp <= 0xdbff) {
+            if (i + 1 >= length || chars[i + 1] < 0xdc00 || chars[i + 1] > 0xdfff) {
+                valid = false;
+                break;
+            }
+            cp = 0x10000 + ((cp - 0xd800) << 10) + (chars[++i] - 0xdc00);
+        } else if (cp >= 0xdc00 && cp <= 0xdfff) {
+            valid = false;
+            break;
+        }
+        append_utf8(output, cp);
+    }
+    env->ReleaseStringChars(input, chars);
+    if (!valid) return std::nullopt;
+    return output;
+}
+
+bool next_utf8(std::string_view input, std::size_t &cursor, std::uint32_t &cp) {
+    if (cursor >= input.size()) return false;
+    const auto byte = [&](std::size_t i) { return static_cast<unsigned char>(input[i]); };
+    const auto first = byte(cursor);
+    if (first < 0x80) { cp = first; ++cursor; return true; }
+    if ((first & 0xe0) == 0xc0 && cursor + 1 < input.size() && (byte(cursor + 1) & 0xc0) == 0x80) {
+        cp = ((first & 0x1f) << 6) | (byte(cursor + 1) & 0x3f);
+        cursor += 2; return cp >= 0x80;
+    }
+    if ((first & 0xf0) == 0xe0 && cursor + 2 < input.size() &&
+        (byte(cursor + 1) & 0xc0) == 0x80 && (byte(cursor + 2) & 0xc0) == 0x80) {
+        cp = ((first & 0x0f) << 12) | ((byte(cursor + 1) & 0x3f) << 6) | (byte(cursor + 2) & 0x3f);
+        cursor += 3; return cp >= 0x800 && !(cp >= 0xd800 && cp <= 0xdfff);
+    }
+    if ((first & 0xf8) == 0xf0 && cursor + 3 < input.size() &&
+        (byte(cursor + 1) & 0xc0) == 0x80 && (byte(cursor + 2) & 0xc0) == 0x80 &&
+        (byte(cursor + 3) & 0xc0) == 0x80) {
+        cp = ((first & 7) << 18) | ((byte(cursor + 1) & 0x3f) << 12) |
+             ((byte(cursor + 2) & 0x3f) << 6) | (byte(cursor + 3) & 0x3f);
+        cursor += 4; return cp >= 0x10000 && cp <= 0x10ffff;
+    }
+    return false;
+}
+
+std::optional<std::u16string> utf8_to_java(std::string_view input) {
+    std::u16string output;
+    output.reserve(input.size());
+    std::size_t cursor = 0;
+    while (cursor < input.size()) {
+        std::uint32_t cp = 0;
+        if (!next_utf8(input, cursor, cp)) return std::nullopt;
+        if (cp <= 0xffff) {
+            output.push_back(static_cast<char16_t>(cp));
+        } else {
+            cp -= 0x10000;
+            output.push_back(static_cast<char16_t>(0xd800 + (cp >> 10)));
+            output.push_back(static_cast<char16_t>(0xdc00 + (cp & 0x3ff)));
+        }
+    }
+    return output;
+}
+
+} // namespace
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_nova_browser_engine_NovaCore_nativeAbiVersion(JNIEnv *, jclass) {
+    return static_cast<jint>(nova_core_abi_version());
+}
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_nova_browser_engine_NovaCore_nativeResolveNavigation(
     JNIEnv *env, jclass, jstring input) {
-    if (input == nullptr) return nullptr;
-    const char *utf = env->GetStringUTFChars(input, nullptr);
-    if (utf == nullptr) return nullptr;
-    char *resolved = nova_resolve_navigation(utf);
-    env->ReleaseStringUTFChars(input, utf);
+    auto utf8 = java_to_utf8(env, input);
+    if (!utf8) return nullptr;
+
+    char *resolved = nova_resolve_navigation(utf8->c_str());
     if (resolved == nullptr) return nullptr;
-    jstring result = env->NewStringUTF(resolved);
+
+    const std::string_view result(resolved);
+    auto utf16 = utf8_to_java(result);
     nova_string_free(resolved);
-    return result;
+    if (!utf16 || utf16->size() > static_cast<std::size_t>(std::numeric_limits<jsize>::max()))
+        return nullptr;
+
+    return env->NewString(reinterpret_cast<const jchar *>(utf16->data()),
+                          static_cast<jsize>(utf16->size()));
 }
