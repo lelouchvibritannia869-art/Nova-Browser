@@ -17,6 +17,9 @@ import org.mozilla.geckoview.GeckoSession.PromptDelegate.FilePrompt
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
 
 internal fun MainActivity.createEngine(tab: BrowserTab, load: Boolean): BrowserEngine {
+    check(engines[tab.id] == null) { "Tab ${tab.id} already owns a browser engine" }
+    check(creatingEngineIds.add(tab.id)) { "Browser engine creation is already in progress for tab ${tab.id}" }
+    try {
     val browserSettings = settings.read()
     val created = BrowserEngineFactory(this).create(tab, browserSettings.oneVpnEnabled)
     val route = created.route
@@ -129,14 +132,14 @@ internal fun MainActivity.createEngine(tab: BrowserTab, load: Boolean): BrowserE
         }
     } }
     engine.onPageStarted = { url -> runOnUiThread {
-        pageGenerations[tab.id] = (pageGenerations[tab.id] ?: 0L) + 1L
+        pageGenerations[tab.id] = maxOf(pageGenerations[tab.id] ?: 0L, engine.stateSnapshot.documentGeneration)
         if (tabManager.activeTabId == tab.id) findInPageInvalidationRegistry.invalidate()
         if (pendingPageSummaryRequest?.tabId == tab.id) pendingPageSummaryRequest = null
         val tabState = tabManager.find(tab.id) ?: return@runOnUiThread
         val isNovaHome = url.startsWith("data:text/html;base64,")
         val storedUrl = if (isNovaHome) NOVA_HOME_URL else url
         val pageTitle = if (isNovaHome) "Nova" else url
-        tabManager.update(tab.id) { it.copy(url = storedUrl, title = pageTitle, isLoading = false, progress = 100) }
+        tabManager.update(tab.id) { it.copy(url = storedUrl, title = pageTitle) }
         if (tab.id == tabManager.activeTabId) {
             currentUrl = storedUrl
             AutofillPageContext.update(this, storedUrl, tabState.mode,
@@ -178,6 +181,9 @@ internal fun MainActivity.createEngine(tab: BrowserTab, load: Boolean): BrowserE
     } }
     if (load && tab.url.isNotBlank() && tab.url != "about:home" && tab.url != NOVA_HOME_URL) engine.loadUrl(tab.url)
     return engine
+    } finally {
+        creatingEngineIds.remove(tab.id)
+    }
 }
 
 internal fun MainActivity.engineLabel(type: EngineType): String = if (type == EngineType.CEFRIUM) "Cefrium" else "Gecko"
