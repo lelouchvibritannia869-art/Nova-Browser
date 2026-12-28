@@ -99,6 +99,10 @@ class GeckoBrowserEngine(
                     session.loadUri(pending)
                 } else if (!ready && pending != null) {
                     pendingFirewallLoad = null
+                    stateHub.navigationFailed(pending, BrowserEngineError(
+                        BrowserEngineErrorKind.POLICY, pending,
+                        "Gecko firewall bridge failed to initialise", retryable = false
+                    ))
                     onPageError?.invoke(pending)
                 }
             }
