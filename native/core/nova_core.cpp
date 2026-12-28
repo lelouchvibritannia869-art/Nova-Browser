@@ -182,8 +182,68 @@ HandoffResult validate_handoff(std::string_view method, std::string_view raw_url
 
 } // namespace
 
-extern "C" char *nova_core_version(void) { return duplicate_string("0.1.0"); }
+extern "C" char *nova_core_version(void) { return duplicate_string("0.2.0"); }
 extern "C" uint32_t nova_core_abi_version(void) { return NOVA_CORE_ABI_VERSION; }
+
+extern "C" int32_t nova_guest_tor_route_decision(int32_t guest_mode, int32_t tor_verified, int32_t service_bound, int32_t socks_port) {
+    if (guest_mode == 0) return 1;
+    if (guest_mode != 1) return 0;
+    return tor_verified != 0 && service_bound != 0 && socks_port >= 1 && socks_port <= 65535 ? 2 : 0;
+}
+extern "C" int32_t nova_guest_tor_should_block(int32_t guest_mode, int32_t tor_ready, int32_t service_bound, int32_t socks_port, int32_t tor_lost) {
+    if (guest_mode == 0) return 0;
+    return tor_lost != 0 || nova_guest_tor_route_decision(guest_mode, tor_ready, service_bound, socks_port) != 2;
+}
+extern "C" int32_t nova_guest_tor_relay_admit(int32_t guest_mode, int32_t tor_verified, int32_t service_bound, int32_t relay_running, int32_t socks_port, int32_t has_site_or_pending) {
+    return guest_mode == 1 && tor_verified != 0 && service_bound != 0 && relay_running != 0 &&
+        socks_port >= 1 && socks_port <= 65535 && has_site_or_pending != 0 ? 1 : 0;
+}
+extern "C" int32_t nova_guest_tor_next_generation(uint64_t current, uint64_t *next) {
+    if (next == nullptr || current == UINT64_MAX) return 0;
+    *next = current + 1;
+    return 1;
+}
+extern "C" int32_t nova_guest_tor_generation_matches(uint64_t current, uint64_t candidate) {
+    return current == candidate ? 1 : 0;
+}
+extern "C" char *nova_guest_tor_canonical_site_n(const char *site, std::size_t site_length) {
+    if (site == nullptr || site_length == 0 || site_length > 253) return nullptr;
+    try {
+        const std::string_view input(site, site_length);
+        if (!is_valid_utf8(input) || has_whitespace(input)) return nullptr;
+        std::string value(input);
+        for (auto &ch : value) {
+            const auto byte = static_cast<unsigned char>(ch);
+            if (byte >= 'A' && byte <= 'Z') ch = static_cast<char>(byte + ('a' - 'A'));
+            else if (byte >= 0x80 || ch == '/' || ch == '\\' || ch == '@' || ch == '%' || ch == '?' || ch == '#') return nullptr;
+        }
+        if (value.empty() || value.front() == '.' || value.back() == '.') return nullptr;
+        if (value.find(':') != std::string::npos) {
+            if (!std::all_of(value.begin(), value.end(), [](unsigned char ch) {
+                return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || ch == ':' || ch == '.';
+            })) return nullptr;
+            const std::string candidate = "http://[" + value + "]/";
+            auto parsed = ada::parse<ada::url_aggregator>(std::string_view(candidate));
+            if (!parsed || parsed->get_hostname().empty()) return nullptr;
+            return duplicate_string(value);
+        }
+        std::size_t start = 0;
+        while (start < value.size()) {
+            const auto end = value.find('.', start);
+            const auto label = std::string_view(value).substr(start, end == std::string::npos ? value.size() - start : end - start);
+            if (label.empty() || label.size() > 63 || label.front() == '-' || label.back() == '-') return nullptr;
+            if (!std::all_of(label.begin(), label.end(), [](unsigned char ch) {
+                return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-';
+            })) return nullptr;
+            if (end == std::string::npos) break;
+            start = end + 1;
+        }
+        const auto dot = value.rfind('.');
+        const auto last = value.substr(dot == std::string::npos ? 0 : dot + 1);
+        if (std::all_of(last.begin(), last.end(), [](unsigned char ch) { return ch >= '0' && ch <= '9'; })) return nullptr;
+        return duplicate_string(value);
+    } catch (...) { return nullptr; }
+}
 
 extern "C" char *nova_resolve_navigation_n(const char *input, std::size_t input_length) {
     if (input == nullptr) return nullptr;

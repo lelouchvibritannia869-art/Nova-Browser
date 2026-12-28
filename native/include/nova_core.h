@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define NOVA_CORE_ABI_VERSION 1u
+#define NOVA_CORE_ABI_VERSION 2u
 
 /* Returns an allocated UTF-8 version string. Release with nova_string_free. */
 char *nova_core_version(void);
@@ -35,6 +35,13 @@ int32_t nova_validate_engine_handoff(
     const char *raw_url,
     char **normalized_url,
     char **reason);
+
+int32_t nova_guest_tor_route_decision(int32_t guest_mode, int32_t tor_verified, int32_t service_bound, int32_t socks_port);
+int32_t nova_guest_tor_should_block(int32_t guest_mode, int32_t tor_ready, int32_t service_bound, int32_t socks_port, int32_t tor_lost);
+int32_t nova_guest_tor_relay_admit(int32_t guest_mode, int32_t tor_verified, int32_t service_bound, int32_t relay_running, int32_t socks_port, int32_t has_site_or_pending);
+int32_t nova_guest_tor_next_generation(uint64_t current, uint64_t *next);
+int32_t nova_guest_tor_generation_matches(uint64_t current, uint64_t candidate);
+char *nova_guest_tor_canonical_site_n(const char *site, size_t site_length);
 
 void nova_string_free(char *value);
 

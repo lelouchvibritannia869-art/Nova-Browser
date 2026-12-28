@@ -38,3 +38,14 @@ The migration therefore uses the independently implemented and parity-tested C++
 The Rust implementation remains as a host-side parity oracle; it is not included in Android APKs. CXX, Corrosion, and RustyCpp remain CI-only tools. Transpiler output is advisory and must pass review and tests before any use.
 
 The Android build gate uses JDK 25 because the current Cefrium Gradle plugin requires it. A successful CI build does not replace physical-device verification. No physical-device or network-capture claim is made here.
+
+
+## Phase 3 — native networking and relay policy core
+
+The C++20 core now owns deterministic Guest Tor route selection, request-gate decisions, and relay admission. Guest mode can select only the authenticated relay when Tor is verified, the service is bound, the SOCKS port is valid, and the relay is running. Loss, invalid ports, unbound service, and unknown mode values fail closed. JNI exposes these decisions to the Kotlin request-gate and relay adapters. Socket accept/pump workers, Android service binding, GeckoView proxy configuration, and HTTP/SOCKS wire I/O remain in Kotlin because they depend on Android/JVM lifecycle and APIs; no duplicate native socket relay was introduced.
+
+## Phase 4 — native identity and isolation state core
+
+The native core validates canonical destination-site keys, owns monotonic generation advancement with overflow rejection, and provides stale-generation comparison. The Kotlin relay uses these operations for destination-site identity keys and navigation/rotation invalidation. HMAC-SHA256 remains implemented by the Android/JVM cryptographic provider; Nova does not introduce handwritten cryptography or move ephemeral RSA/AES session bootstrap out of platform crypto APIs. This preserves the established destination-site (eTLD+1) model, private-suffix behavior supplied by Guava's Public Suffix List, .onion destination handling, and remote DNS through SOCKS domain-address forwarding.
+
+The C ABI is now version 2. Native tests cover route matrices, fail-closed request policy, relay admission, generation overflow/staleness, and site-key validation. Android CI verifies the new JNI exports for all configured ABIs. These phases do not claim top-level-site partitioning: GeckoView's proxy API still does not expose the initiating top-level origin to the relay. They also do not establish physical-device packet-level leak resistance or Tor Browser equivalence.

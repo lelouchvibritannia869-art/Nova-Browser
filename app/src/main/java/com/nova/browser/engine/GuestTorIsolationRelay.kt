@@ -206,7 +206,7 @@ internal class GuestTorIsolationRelay(
             // rewrite the active document's site identity.
             val previousSite = pending?.previousSite ?: activeSite
             val previousNonce = pending?.previousNonce ?: identityNonce
-            generation += 1L
+            if (!advanceGenerationLocked()) return GuestTorNavigationStart(false, null)
             val token = generation
             pendingSiteNavigation = PendingSiteNavigation(token, targetSite, previousSite, previousNonce)
             token to snapshotSockets()
@@ -235,7 +235,7 @@ internal class GuestTorIsolationRelay(
             if (pending.token != token) return false
             activeSite = pending.previousSite
             identityNonce = pending.previousNonce
-            generation += 1L
+            if (!advanceGenerationLocked()) return false
             pendingSiteNavigation = null
             snapshotSockets()
         }
@@ -273,7 +273,7 @@ internal class GuestTorIsolationRelay(
             }
             pendingSiteNavigation = null
             activeSite = normalized
-            generation += 1L
+            if (!advanceGenerationLocked()) return false
             snapshotSockets()
         }
         staleSockets.forEach(::closeTracked)
@@ -1147,9 +1147,18 @@ internal class GuestTorIsolationRelay(
     }
 
     private fun isCurrentLocked(context: SiteContext): Boolean =
-        running && generation == context.generation && identityNonce == context.nonce
+        running && NovaCore.guestTorGenerationMatches(generation, context.generation) && identityNonce == context.nonce
 
-    private fun isRunningAndReady(): Boolean = running && safeTorReady()
+    private fun advanceGenerationLocked(): Boolean {
+        val next = NovaCore.nextGuestTorGeneration(generation) ?: return false
+        generation = next
+        return true
+    }
+
+    private fun isRunningAndReady(): Boolean = NovaCore.guestTorRelayAdmit(
+        guest = true, verified = safeTorReady(), bound = true, running = running && !closed,
+        port = torPort, hasSiteOrPending = true,
+    )
 
     private fun safeTorReady(): Boolean = runCatching(isTorReady).getOrDefault(false)
 
@@ -1217,7 +1226,7 @@ internal class GuestTorIsolationRelay(
             running = false
             activeSite = null
             pendingSiteNavigation = null
-            generation += 1L
+            generation = NovaCore.nextGuestTorGeneration(generation) ?: Long.MAX_VALUE
             staleSockets = snapshotSockets()
             sockets.clear()
             tunnelWorkers.queue.clear()
@@ -1440,7 +1449,7 @@ internal object GuestTorSiteKey {
         if (host.isEmpty()) return null
         val asciiHost = if (host.contains(':')) host else runCatching { IDN.toASCII(host) }.getOrNull() ?: return null
         if (asciiHost.isEmpty()) return null
-        return when {
+        val site = when {
             asciiHost.contains(':') -> asciiHost
             isIpv4Literal(asciiHost) -> asciiHost
             asciiHost == "onion" || asciiHost.endsWith(".onion") -> asciiHost
@@ -1449,6 +1458,7 @@ internal object GuestTorSiteKey {
                 if (domain.isUnderPublicSuffix) domain.topPrivateDomain().toString() else asciiHost
             }.getOrDefault(asciiHost)
         }
+        return NovaCore.canonicalGuestTorSite(site)
     }
 
     private fun isIpv4Literal(host: String): Boolean {

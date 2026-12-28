@@ -85,6 +85,36 @@ static void test_length_aware_abi() {
     nova_string_free(reason);
 }
 
+static void test_guest_tor_native_policy() {
+    assert(nova_guest_tor_route_decision(0, 0, 0, 0) == 1);
+    assert(nova_guest_tor_route_decision(1, 1, 1, 9050) == 2);
+    assert(nova_guest_tor_route_decision(1, 0, 1, 9050) == 0);
+    assert(nova_guest_tor_route_decision(1, 1, 0, 9050) == 0);
+    assert(nova_guest_tor_route_decision(1, 1, 1, 0) == 0);
+    assert(nova_guest_tor_route_decision(2, 1, 1, 9050) == 0);
+    assert(nova_guest_tor_should_block(0, 0, 0, 0, 1) == 0);
+    assert(nova_guest_tor_should_block(1, 1, 1, 9050, 0) == 0);
+    assert(nova_guest_tor_should_block(1, 1, 1, 9050, 1) == 1);
+    assert(nova_guest_tor_relay_admit(1, 1, 1, 1, 9050, 1) == 1);
+    assert(nova_guest_tor_relay_admit(1, 1, 1, 1, 9050, 0) == 0);
+    assert(nova_guest_tor_relay_admit(0, 1, 1, 1, 9050, 1) == 0);
+    uint64_t next = 0;
+    assert(nova_guest_tor_next_generation(41, &next) == 1 && next == 42);
+    assert(nova_guest_tor_generation_matches(42, 42) == 1);
+    assert(nova_guest_tor_generation_matches(42, 41) == 0);
+    assert(nova_guest_tor_next_generation(UINT64_MAX, &next) == 0);
+    assert(nova_guest_tor_next_generation(1, nullptr) == 0);
+    char *site = nova_guest_tor_canonical_site_n("Example.COM", 11);
+    assert(site != nullptr && std::string(site) == "example.com"); nova_string_free(site);
+    site = nova_guest_tor_canonical_site_n("tenant.github.io", 16);
+    assert(site != nullptr && std::string(site) == "tenant.github.io"); nova_string_free(site);
+    site = nova_guest_tor_canonical_site_n("service.onion", 13);
+    assert(site != nullptr && std::string(site) == "service.onion"); nova_string_free(site);
+    assert(nova_guest_tor_canonical_site_n("bad..example", 12) == nullptr);
+    assert(nova_guest_tor_canonical_site_n("example.com/path", 16) == nullptr);
+    assert(nova_guest_tor_canonical_site_n("", 0) == nullptr);
+}
+
 static void test_invalid_utf8_is_rejected() {
     const char invalid[] = {static_cast<char>(0xc3), '\0'};
     assert(nova_resolve_navigation(invalid) == nullptr);
@@ -98,12 +128,13 @@ static void test_invalid_utf8_is_rejected() {
 int main() {
     assert(nova_core_abi_version() == NOVA_CORE_ABI_VERSION);
     char *version = nova_core_version();
-    assert(version != nullptr && std::string(version) == "0.1.0");
+    assert(version != nullptr && std::string(version) == "0.2.0");
     nova_string_free(version);
     test_navigation_vectors();
     test_handoff_vectors();
     test_length_aware_abi();
     test_invalid_utf8_is_rejected();
+    test_guest_tor_native_policy();
     std::cout << "Nova C++ core tests passed\\n";
     return 0;
 }
