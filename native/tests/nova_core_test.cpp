@@ -120,7 +120,7 @@ static void test_guest_tor_native_policy() {
     assert(destination != nullptr && std::string(destination) == "example.com"); nova_string_free(destination);
     destination = nova_guest_tor_canonical_destination_n("192.0.2.10", 10);
     assert(destination != nullptr && std::string(destination) == "192.0.2.10"); nova_string_free(destination);
-    destination = nova_guest_tor_canonical_destination_n("::ffff:192.0.2.10", 16);
+    destination = nova_guest_tor_canonical_destination_n("::ffff:192.0.2.10", 17);
     assert(destination != nullptr && std::string(destination) == "192.0.2.10"); nova_string_free(destination);
     destination = nova_guest_tor_canonical_destination_n("2001:db8::1", 11);
     assert(destination != nullptr && std::string(destination) == "2001:db8::1"); nova_string_free(destination);
