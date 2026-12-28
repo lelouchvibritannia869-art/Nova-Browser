@@ -138,7 +138,7 @@ Java_com_nova_browser_engine_NovaCore_nativeGuestTorIsolationUsername(JNIEnv *en
         }
         username = nova_guest_tor_isolation_username_n(
             siteUtf8->data(), siteUtf8->size(), nonceUtf8->data(), nonceUtf8->size());
-        mbedtls_platform_zeroize(nonceUtf8->data(), nonceUtf8->size());
+        nova_secure_zero(nonceUtf8->data(), nonceUtf8->size());
         if (username == nullptr) return nullptr;
         const auto length = std::strlen(username);
         if (length > static_cast<std::size_t>(std::numeric_limits<jsize>::max())) {
