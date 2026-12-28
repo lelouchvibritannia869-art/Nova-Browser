@@ -49,16 +49,32 @@ internal class IsolatedGeckoRuntimeOwner(
             )
             return Resources(runtime, profileDirectory, torConfigFile)
         } catch (error: Throwable) {
-            runCatching { ownedRuntime?.shutdown() }
-            torConfigFile?.let { runCatching { it.delete() } }
-            runCatching { profileDirectory.deleteRecursively() }
+            // Never remove a profile while its runtime may still be using it. If shutdown
+            // itself fails, retain the files rather than risking profile corruption.
+            val runtimeStopped = if (ownedRuntime == null) {
+                true
+            } else {
+                try {
+                    ownedRuntime.shutdown()
+                    true
+                } catch (shutdownError: Throwable) {
+                    error.addSuppressed(shutdownError)
+                    false
+                }
+            }
+            if (runtimeStopped) {
+                torConfigFile?.let { runCatching { it.delete() } }
+                runCatching { profileDirectory.deleteRecursively() }
+            }
             throw error
         }
     }
 
     fun release(runtime: GeckoRuntime?, profileDirectory: File?, torConfigFile: File?) {
-        runCatching { runtime?.shutdown() }
-        torConfigFile?.let { runCatching { it.delete() } }
-        profileDirectory?.let { runCatching { it.deleteRecursively() } }
+        // GeckoRuntime.shutdown() must happen before deleting its profile/config. Do not
+        // swallow a shutdown failure and then erase files that the runtime may still use.
+        runtime?.shutdown()
+        torConfigFile?.let { it.delete() }
+        profileDirectory?.let { it.deleteRecursively() }
     }
 }
