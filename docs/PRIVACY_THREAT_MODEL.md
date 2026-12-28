@@ -26,9 +26,12 @@
 8. Process recreation (Medium): Readiness revalidated; profile unique per
    session.
 9. External intent leaks (Medium): Explicit user action required.
-10. Credential exposure (Medium): 1VPN free-tier username/password are
-    hardcoded in OneVpnProxyProvider.kt (1VPN/Normal scope, not Guest Tor).
-    Documented as an out-of-scope finding.
+10. Third-party proxy disclosure (High): 1VPN free-tier credentials are
+    shared and embedded in OneVpnProxyProvider.kt. Server discovery sends
+    the user's public IP to 1vpn.org, and the proxy provider can observe
+    destination and connection metadata. The settings flow now requires an
+    explicit disclosure acknowledgement before enabling 1VPN. This is not
+    a no-logs, anonymity, or independent-provider-audit claim.
 
 ## Residual risks
 

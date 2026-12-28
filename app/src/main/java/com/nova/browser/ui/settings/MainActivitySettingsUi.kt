@@ -570,9 +570,26 @@ internal fun MainActivity.showProtectionSettings() {
         oneVpn = toggle(
             this,
             "1VPN browser proxy",
-            "Routes normal tabs through 1VPN in both Cefrium and GeckoView.",
+            "Third-party free proxy for Normal Cefrium tabs only. Server discovery sends your public IP to 1vpn.org; the proxy can observe destination and connection metadata. Shared free-tier credentials are embedded in the app.",
             current.oneVpnEnabled
         )
+        oneVpn.setOnCheckedChangeListener { button, checked ->
+            if (checked && !current.oneVpnEnabled) {
+                AlertDialog.Builder(activity)
+                    .setTitle("Third-party 1VPN disclosure")
+                    .setMessage(
+                        "1VPN is operated by a third party, not Nova. When Nova discovers a proxy server, " +
+                            "the lookup request reveals your public IP address to 1vpn.org. The proxy provider " +
+                            "can observe destination and connection metadata. This free tier uses shared " +
+                            "credentials embedded in the app, not a private account. It applies only to " +
+                            "supported Normal Cefrium tabs and does not protect other apps. Continue?"
+                    )
+                    .setPositiveButton("Continue") { _, _ -> }
+                    .setNegativeButton("Cancel") { _, _ -> button.isChecked = false }
+                    .setOnCancelListener { button.isChecked = false }
+                    .show()
+            }
+        }
     }
 
     var trackingProtection = CheckBox(this)
