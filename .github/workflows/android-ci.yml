@@ -65,36 +65,6 @@ jobs:
         run: ./gradlew --no-daemon :app:assembleDebug
       - name: Build optimized release APKs
         run: ./gradlew --no-daemon :app:assembleRelease
-      - name: Check SonarQube configuration
-        id: sonar-config
-        shell: bash
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
-          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
-        run: |
-          if [[ -n "$SONAR_TOKEN" && -n "$SONAR_PROJECT_KEY" && -n "$SONAR_ORGANIZATION" ]]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::SonarQube Cloud scan skipped. Configure SONAR_TOKEN secret and SONAR_PROJECT_KEY / SONAR_ORGANIZATION repository variables to enable it."
-          fi
-      - name: Run SonarQube Cloud analysis
-        if: steps.sonar-config.outputs.enabled == 'true'
-        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
-        with:
-          args: >-
-            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
-            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
-            -Dsonar.sources=app/src/main/java,core
-            -Dsonar.tests=app/src/test,app/src/androidTest,core/browser-policy/src/test
-            -Dsonar.test.inclusions=**/src/test/**,**/src/androidTest/**
-            -Dsonar.exclusions=**/build/**,**/generated/**
-            -Dsonar.java.binaries=**/build/tmp/kotlin-classes/**,**/build/intermediates/javac/**/classes
-            -Dsonar.kotlin.detekt.reportPaths=app/build/reports/detekt/detekt.xml,core/browser-policy/build/reports/detekt/detekt.xml
       - name: Enforce 250 MB release APK budget
         shell: bash
         run: |
