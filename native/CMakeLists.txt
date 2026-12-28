@@ -30,6 +30,8 @@ FetchContent_Declare(
     GIT_REPOSITORY https://github.com/Mbed-TLS/mbedtls.git
     GIT_TAG v3.6.2
     GIT_SHALLOW TRUE
+    GIT_SUBMODULES framework
+    GIT_SUBMODULES_RECURSE TRUE
 )
 FetchContent_MakeAvailable(mbedtls)
 
