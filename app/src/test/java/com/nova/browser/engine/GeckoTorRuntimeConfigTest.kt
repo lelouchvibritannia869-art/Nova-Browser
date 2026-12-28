@@ -18,8 +18,17 @@ class GeckoTorRuntimeConfigTest {
         assertTrue(y.contains("network.proxy.no_proxies_on: \"\""))
         assertTrue(y.contains("network.proxy.allow_hijacking_localhost: true"))
         assertFalse(y.contains(".int:")); assertFalse(y.contains(".string:")); assertFalse(y.contains(".boolean:"))
+        // Guest Tor must keep name resolution on the authenticated proxy/Tor path.
         assertTrue(y.contains("network.trr.mode: 5"))
+        assertTrue(y.contains("network.dns.disablePrefetch: true"))
+        assertTrue(y.contains("network.proxy.failover_direct: false"))
+        assertTrue(y.contains("network.proxy.no_proxies_on: \"\""))
+        // Disable direct UDP/WebRTC and QUIC/HTTP3 paths in the Guest profile.
         assertTrue(y.contains("media.peerconnection.enabled: false"))
+        assertTrue(y.contains("network.http.http3.enable: false"))
+        assertTrue(y.contains("network.http.altsvc.enabled: false"))
+        // Guest Tor deliberately disables Gecko IPv6 rather than allowing an
+        // unproxied IPv6 path; public IPv6 destinations are not promised here.
         assertTrue(y.contains("network.dns.disableIPv6: true"))
         assertTrue(y.contains("network.predictor.enabled: false"))
         assertTrue(y.contains("network.http.altsvc.enabled: false"))
