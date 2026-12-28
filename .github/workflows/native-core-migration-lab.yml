@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-core-migration-lab-${{ github.ref }}
+  group: native-core-migration-lab-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -122,21 +122,13 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
-      - name: Install Rust toolchain and Android targets
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          java-version: '25'
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
       - name: Install pinned Android NDK, CMake, and compile SDK
         run: sdkmanager --channel=3 "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-37.2"
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
-      - name: Build Rust reference core for Android ABIs
-        run: cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 build --release -p nova-core
       - name: Build Android APK splits and native libraries
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
       - name: Verify all three native ABI outputs
