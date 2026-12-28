@@ -79,7 +79,7 @@ jobs:
           retention-days: 14
 
   native-parity:
-    name: Shared Rust and C++ parity tests
+    name: Shared Rust and C++ parity tests and benchmarks
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -92,11 +92,15 @@ jobs:
       - name: Run Rust reference and shared-vector tests
         run: cargo test --manifest-path crates/nova-core/Cargo.toml
       - name: Configure C++20 core and Ada URL parser
-        run: cmake -S native -B "$RUNNER_TEMP/nova-native-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_CXX_COMPILER=clang++-18
-      - name: Build C++20 core
+        run: cmake -S native -B "$RUNNER_TEMP/nova-native-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DNOVA_BUILD_BENCHMARKS=ON -DCMAKE_CXX_COMPILER=clang++-18
+      - name: Build C++20 core and benchmark
         run: cmake --build "$RUNNER_TEMP/nova-native-build" --parallel 2
       - name: Run C++ shared-vector tests
         run: ctest --test-dir "$RUNNER_TEMP/nova-native-build" --output-on-failure
+      - name: Benchmark C++20 candidate
+        run: "$RUNNER_TEMP/nova-native-build/nova_core_benchmark"
+      - name: Benchmark Rust reference on identical inputs
+        run: cargo run --release --example navigation_benchmark --manifest-path crates/nova-core/Cargo.toml
 
   android-abis:
     name: Android NDK build for all configured ABIs
@@ -110,12 +114,20 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Install Rust toolchain and Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
       - name: Install pinned Android NDK, CMake, and compile SDK
         run: sdkmanager --channel=3 "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-37.2"
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Build Rust reference core for Android ABIs
+        run: cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 build --release -p nova-core
       - name: Build Android APK splits and native libraries
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
       - name: Verify all three native ABI outputs
