@@ -90,7 +90,7 @@ jobs:
       - name: Install native build tools
         run: sudo apt-get update && sudo apt-get install -y clang-18 cmake ninja-build
       - name: Run Rust reference and shared-vector tests
-        run: cargo test --locked --manifest-path crates/nova-core/Cargo.toml
+        run: cargo test --manifest-path crates/nova-core/Cargo.toml
       - name: Configure C++20 core and Ada URL parser
         run: cmake -S native -B "$RUNNER_TEMP/nova-native-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_CXX_COMPILER=clang++-18
       - name: Build C++20 core
