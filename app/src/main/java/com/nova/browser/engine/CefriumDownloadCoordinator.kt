@@ -1,6 +1,7 @@
 package com.nova.browser.engine
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Environment
 import com.cefrium.CefriumBrowser
 import com.cefrium.CefriumDownloadClient
@@ -32,7 +33,27 @@ internal class CefriumDownloadCoordinator(
                 val base = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: activity.filesDir
                 val directory = File(base, "Nova").apply { mkdirs() }
                 val safeName = CefriumDownloadPolicy.sanitizeFileName(item.suggestedName)
-                callback.allow(File(directory, "${System.currentTimeMillis()}_$safeName").absolutePath)
+                val destination = File(directory, "${System.currentTimeMillis()}_$safeName").absolutePath
+                val decided = java.util.concurrent.atomic.AtomicBoolean(false)
+                val cancel = { if (decided.compareAndSet(false, true)) callback.cancel() }
+                val allow = {
+                    if (decided.compareAndSet(false, true)) {
+                        if (isShuttingDown()) callback.cancel() else callback.allow(destination)
+                    }
+                }
+                activity.runOnUiThread {
+                    if (activity.isFinishing || activity.isDestroyed || isShuttingDown()) {
+                        cancel()
+                    } else {
+                        AlertDialog.Builder(activity)
+                            .setTitle("Download file?")
+                            .setMessage("Save $safeName to Downloads/Nova?")
+                            .setPositiveButton("Download") { _, _ -> allow() }
+                            .setNegativeButton("Cancel") { _, _ -> cancel() }
+                            .setOnCancelListener { cancel() }
+                            .show()
+                    }
+                }
             }
 
             override fun onDownloadUpdated(browser: CefriumBrowser, item: CefriumBrowser.DownloadItem) {

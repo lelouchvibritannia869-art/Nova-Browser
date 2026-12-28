@@ -1,6 +1,7 @@
 package com.nova.browser.ui.downloads
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ContentValues
 import android.net.Uri
 import android.os.Environment
@@ -58,14 +59,20 @@ internal class BrowserDownloadPublisher(
     }
 
     fun saveExternalResponse(response: WebResponse) {
-        val body = response.body ?: run { downloads.enqueue(response.uri, response.uri.substringAfterLast('/')); return }
-        val sourceUrl = response.uri; val headers = response.headers
+        val sourceUrl = response.uri
+        val headers = response.headers
         val disposition = headers.entries.firstOrNull { it.key.equals("Content-Disposition", true) }?.value.orEmpty()
         val suggested = disposition.substringAfter("filename=", "").substringBefore(';').trim().trim('"')
             .ifBlank { sourceUrl.substringAfterLast('/').substringBefore('?').ifBlank { "nova-download" } }
         val fileName = suggested.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120).ifBlank { "nova-download" }
         val mime = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
-        executor.execute {
+        val body = response.body
+        confirmDownload(fileName, onApprove = {
+            if (body == null) {
+                downloads.enqueue(sourceUrl, fileName)
+                return@confirmDownload
+            }
+            executor.execute {
             var destination: Uri? = null
             try {
                 val values = ContentValues().apply {
@@ -84,7 +91,23 @@ internal class BrowserDownloadPublisher(
                 runOnUiThread { Toast.makeText(activity, "Download failed: ${error.message ?: "storage error"}", Toast.LENGTH_LONG).show() }
             }
         }
+        }, onCancel = { runCatching { body?.close() } })
     }
 
+    private fun confirmDownload(fileName: String, onApprove: () -> Unit, onCancel: () -> Unit) {
+        runOnUiThread {
+            if (activity.isFinishing || activity.isDestroyed) {
+                onCancel()
+            } else {
+                AlertDialog.Builder(activity)
+                    .setTitle("Download file?")
+                    .setMessage("Save $fileName to Downloads/Nova?")
+                    .setPositiveButton("Download") { _, _ -> onApprove() }
+                    .setNegativeButton("Cancel") { _, _ -> onCancel() }
+                    .setOnCancelListener { onCancel() }
+                    .show()
+            }
+        }
+    }
 
 }
