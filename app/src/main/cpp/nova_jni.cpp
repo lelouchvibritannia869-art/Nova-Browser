@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <mbedtls/platform_util.h>
 #include <limits>
 #include <optional>
 #include <string>
@@ -130,11 +131,15 @@ extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_nova_browser_engine_NovaCore_nativeGuestTorIsolationUsername(JNIEnv *env, jclass, jstring site, jstring nonce) {
     char *username = nullptr;
     try {
-        const auto siteUtf8 = java_to_utf8(env, site);
-        const auto nonceUtf8 = java_to_utf8(env, nonce);
-        if (!siteUtf8 || !nonceUtf8) return nullptr;
+        auto siteUtf8 = java_to_utf8(env, site);
+        auto nonceUtf8 = java_to_utf8(env, nonce);
+        if (!siteUtf8 || !nonceUtf8) {
+            if (nonceUtf8) mbedtls_platform_zeroize(nonceUtf8->data(), nonceUtf8->size());
+            return nullptr;
+        }
         username = nova_guest_tor_isolation_username_n(
             siteUtf8->data(), siteUtf8->size(), nonceUtf8->data(), nonceUtf8->size());
+        mbedtls_platform_zeroize(nonceUtf8->data(), nonceUtf8->size());
         if (username == nullptr) return nullptr;
         const auto length = std::strlen(username);
         if (length > static_cast<std::size_t>(std::numeric_limits<jsize>::max())) {
