@@ -192,6 +192,7 @@ class GeckoBrowserEngine(
                 // opened session and corrupting the current view's lifecycle.
                 return null
             }
+        }
         applyDesktopMode(target)
         target.promptDelegate = object : GeckoSession.PromptDelegate {
             override fun onFilePrompt(
