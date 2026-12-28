@@ -187,11 +187,18 @@ jobs:
         run: sdkmanager --channel=3 "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-37.2"
       - name: Build Android APK splits and native libraries
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
-      - name: Verify all three native ABI outputs
+      - name: Verify all three native ABI outputs and JNI exports
         run: |
+          nm="$(find "$ANDROID_SDK_ROOT/ndk" -path '*/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm' -print -quit)"
+          test -n "$nm" || { echo "NDK llvm-nm not found" >&2; exit 1; }
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            find app/build/intermediates/cxx -path "*/obj/${abi}/libnova_jni.so" -print -quit | grep -q . || {
-              echo "Missing libnova_jni.so for ${abi}" >&2
-              exit 1
-            }
+            so="$(find app/build/intermediates/cxx -path "*/obj/${abi}/libnova_jni.so" -print -quit)"
+            test -n "$so" || { echo "Missing libnova_jni.so for ${abi}" >&2; exit 1; }
+            for symbol in Java_com_nova_browser_engine_NovaCore_nativeAbiVersion Java_com_nova_browser_engine_NovaCore_nativeResolveNavigation Java_com_nova_browser_engine_NovaCore_nativeCanHandoff; do
+              "$nm" -D --defined-only "$so" | grep -Fq "$symbol" || {
+                echo "Missing JNI export $symbol in $abi" >&2
+                exit 1
+              }
+            done
+            echo "Verified $abi: $so"
           done
