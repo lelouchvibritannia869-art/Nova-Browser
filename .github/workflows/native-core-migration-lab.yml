@@ -59,11 +59,23 @@ jobs:
         id: transpile
         continue-on-error: true
         working-directory: nova
+        shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/nova-cpp-generated"
           rusty-cpp-transpiler --crate crates/nova-core/Cargo.toml \
-            --output-dir "$RUNNER_TEMP/nova-cpp-generated" --verify
+            --output-dir "$RUNNER_TEMP/nova-cpp-generated"
+          export CPLUS_INCLUDE_PATH="$GITHUB_WORKSPACE/rusty-cpp/include${CPLUS_INCLUDE_PATH:+:$CPLUS_INCLUDE_PATH}"
+          export CPATH="$GITHUB_WORKSPACE/rusty-cpp/include${CPATH:+:$CPATH}"
+          set +e
+          rusty-cpp-checker "$RUNNER_TEMP/nova-cpp-generated/nova-core.cppm"
+          checker_status=$?
+          set -e
+          echo "checker_status=$checker_status" >> "$GITHUB_OUTPUT"
           find "$RUNNER_TEMP/nova-cpp-generated" -maxdepth 4 -type f -print
+          if [ "$checker_status" -ne 0 ]; then
+            echo "RustyCpp checker reported findings; generated output remains advisory."
+            exit "$checker_status"
+          fi
       - name: Record supervised transpiler outcome
         if: always()
         run: |
