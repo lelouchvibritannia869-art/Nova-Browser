@@ -113,7 +113,7 @@ Java_com_nova_browser_engine_NovaCore_nativeResolveNavigation(
         auto utf8 = java_to_utf8(env, input);
         if (!utf8) return nullptr;
 
-        resolved = nova_resolve_navigation(utf8->c_str());
+        resolved = nova_resolve_navigation_n(utf8->data(), utf8->size());
         if (resolved == nullptr) return nullptr;
 
         auto utf16 = utf8_to_java(std::string_view(resolved));
@@ -128,5 +128,25 @@ Java_com_nova_browser_engine_NovaCore_nativeResolveNavigation(
     } catch (...) {
         if (resolved != nullptr) nova_string_free(resolved);
         return nullptr;
+    }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_nova_browser_engine_NovaCore_nativeCanHandoff(
+    JNIEnv *env, jclass, jstring method, jstring rawUrl) {
+    try {
+        const auto methodUtf8 = java_to_utf8(env, method);
+        const auto urlUtf8 = java_to_utf8(env, rawUrl);
+        if (!methodUtf8 || !urlUtf8) return JNI_FALSE;
+        char *normalized = nullptr;
+        char *reason = nullptr;
+        const auto allowed = nova_validate_engine_handoff_n(
+            methodUtf8->data(), methodUtf8->size(), urlUtf8->data(), urlUtf8->size(),
+            &normalized, &reason);
+        nova_string_free(normalized);
+        nova_string_free(reason);
+        return allowed == 1 ? JNI_TRUE : JNI_FALSE;
+    } catch (...) {
+        return JNI_FALSE;
     }
 }

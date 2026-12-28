@@ -1,6 +1,7 @@
 #ifndef NOVA_CORE_H
 #define NOVA_CORE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -13,7 +14,14 @@ extern "C" {
 char *nova_core_version(void);
 uint32_t nova_core_abi_version(void);
 
-/* Returns an allocated normalized URL or SEARCH:<query>; NULL means reject. */
+/* Length-aware UTF-8 entry points. Inputs are borrowed for the duration of the call. */
+char *nova_resolve_navigation_n(const char *input, size_t input_length);
+int32_t nova_validate_engine_handoff_n(
+    const char *method, size_t method_length,
+    const char *raw_url, size_t raw_url_length,
+    char **normalized_url, char **reason);
+
+/* NUL-terminated compatibility wrappers. */
 char *nova_resolve_navigation(const char *input);
 
 /*

@@ -14,11 +14,11 @@ The production C++20 core uses [Ada URL](https://github.com/ada-url/ada), pinned
 
 1. Established a versioned C ABI in `native/include/nova_core.h`.
 2. Ported URL/navigation resolution and engine-handoff validation to `native/core/nova_core.cpp`.
-3. Added shared navigation and handoff fixtures consumed by Rust and C++ tests.
-4. Added UTF-8 validation, explicit allocation/free ownership, and JNI UTF-16/UTF-8 conversion.
-5. Added a JNI ABI-version handshake and preserved the Kotlin `NovaCore.resolveNavigation` API.
-6. Linked the Android JNI library to the C++20 core and removed the Rust static library from Android packaging and Android CI builds.
-7. Added release microbenchmarks with equivalent C-ABI allocation behavior and Android NDK builds for `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
+3. Added shared navigation and handoff fixtures executed independently by both the Rust reference tests and C++ tests; Release-mode C++ tests explicitly retain assertions.
+4. Added length-aware UTF-8 C ABI entry points, NUL/invalid-UTF-8 rejection, explicit allocation/free ownership, and JNI UTF-16/UTF-8 conversion.
+5. Added a JNI ABI-version handshake, exposed both native navigation resolution and native engine-handoff validation, and preserved the Kotlin `NovaCore.resolveNavigation` API.
+6. Linked the Android JNI library to the C++20 core; Android Gradle packaging and CI build no longer include a Rust static library. The Rust crate remains a host-side reference oracle only.
+7. Added matched release microbenchmarks with equivalent C-ABI allocation behavior and Android NDK builds for `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
 
 ## Safety boundary
 

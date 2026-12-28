@@ -135,4 +135,40 @@ mod tests {
         assert_eq!(validate_engine_handoff("GET", "https://user:pass@example.com"),
             HandoffDecision::Blocked("credential-bearing URLs cannot be handed off"));
     }
+
+    #[test]
+    fn shared_navigation_fixtures_match_rust_reference() {
+        const FIXTURES: &str = include_str!("../../../native/tests/fixtures/navigation.tsv");
+        let mut count = 0;
+        for line in FIXTURES.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
+            let (input, expected) = line.split_once('\\t').expect("navigation fixture must have two columns");
+            let actual = match resolve_navigation(input, "https://www.google.com/search") {
+                Ok(NavigationTarget::Web(url)) => url.to_string(),
+                Ok(NavigationTarget::Search(query)) => format!("SEARCH:{query}"),
+                Err(_) => "ERR".to_owned(),
+            };
+            assert_eq!(actual, expected, "navigation fixture input: {input:?}");
+            count += 1;
+        }
+        assert!(count >= 20, "shared navigation fixture set unexpectedly shrank");
+    }
+
+    #[test]
+    fn shared_handoff_fixtures_match_rust_reference() {
+        const FIXTURES: &str = include_str!("../../../native/tests/fixtures/handoff.tsv");
+        let mut count = 0;
+        for line in FIXTURES.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
+            let mut columns = line.splitn(3, '\\t');
+            let method = columns.next().expect("method column");
+            let input = columns.next().expect("URL column");
+            let expected = columns.next().expect("expected-result column");
+            let actual = match validate_engine_handoff(method, input) {
+                HandoffDecision::Allowed { url } => url.to_string(),
+                HandoffDecision::Blocked(reason) => reason.to_owned(),
+            };
+            assert_eq!(actual, expected, "handoff fixture method={method:?} URL={input:?}");
+            count += 1;
+        }
+        assert!(count >= 7, "shared handoff fixture set unexpectedly shrank");
+    }
 }

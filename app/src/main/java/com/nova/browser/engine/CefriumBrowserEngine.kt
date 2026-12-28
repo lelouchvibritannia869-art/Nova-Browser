@@ -694,10 +694,7 @@ class CefriumBrowserEngine(
 
     override fun canSafelyHandoffCurrentPage(): Boolean {
         if (isShuttingDown || !safeGetNavigation || browser.isClosed()) return false
-        return runCatching {
-            val uri = URI(browser.url.orEmpty())
-            uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()
-        }.getOrDefault(false)
+        return NovaCore.canHandoff("GET", browser.url.orEmpty())
     }
 
     override fun setActive(active: Boolean) {

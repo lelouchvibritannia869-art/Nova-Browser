@@ -43,7 +43,7 @@ bool is_valid_utf8(std::string_view value) noexcept {
     std::size_t cursor = 0;
     while (cursor < value.size()) {
         std::uint32_t cp = 0; std::size_t width = 1;
-        if (!decode_utf8(value, cursor, cp, width)) return false;
+        if (!decode_utf8(value, cursor, cp, width) || cp == 0) return false;
         cursor += width;
     }
     return true;
@@ -185,21 +185,28 @@ HandoffResult validate_handoff(std::string_view method, std::string_view raw_url
 extern "C" char *nova_core_version(void) { return duplicate_string("0.1.0"); }
 extern "C" uint32_t nova_core_abi_version(void) { return NOVA_CORE_ABI_VERSION; }
 
-extern "C" char *nova_resolve_navigation(const char *input) {
+extern "C" char *nova_resolve_navigation_n(const char *input, std::size_t input_length) {
     if (input == nullptr) return nullptr;
     try {
-        const auto result = resolve_navigation(input);
+        const auto result = resolve_navigation(std::string_view(input, input_length));
         return result ? duplicate_string(*result) : nullptr;
     } catch (...) { return nullptr; }
 }
 
-extern "C" int32_t nova_validate_engine_handoff(
-    const char *method, const char *raw_url, char **normalized_url, char **reason) {
+extern "C" char *nova_resolve_navigation(const char *input) {
+    return input == nullptr ? nullptr : nova_resolve_navigation_n(input, std::strlen(input));
+}
+
+extern "C" int32_t nova_validate_engine_handoff_n(
+    const char *method, std::size_t method_length,
+    const char *raw_url, std::size_t raw_url_length,
+    char **normalized_url, char **reason) {
     if (normalized_url != nullptr) *normalized_url = nullptr;
     if (reason != nullptr) *reason = nullptr;
     if (method == nullptr || raw_url == nullptr || normalized_url == nullptr || reason == nullptr) return 0;
     try {
-        const auto result = validate_handoff(method, raw_url);
+        const auto result = validate_handoff(
+            std::string_view(method, method_length), std::string_view(raw_url, raw_url_length));
         if (result.allowed) {
             *normalized_url = duplicate_string(result.value);
             return *normalized_url != nullptr ? 1 : 0;
@@ -210,6 +217,17 @@ extern "C" int32_t nova_validate_engine_handoff(
         *reason = duplicate_string("invalid URL");
         return 0;
     }
+}
+
+extern "C" int32_t nova_validate_engine_handoff(
+    const char *method, const char *raw_url, char **normalized_url, char **reason) {
+    if (method == nullptr || raw_url == nullptr) {
+        if (normalized_url != nullptr) *normalized_url = nullptr;
+        if (reason != nullptr) *reason = nullptr;
+        return 0;
+    }
+    return nova_validate_engine_handoff_n(method, std::strlen(method), raw_url, std::strlen(raw_url),
+                                          normalized_url, reason);
 }
 
 extern "C" void nova_string_free(char *value) { std::free(value); }

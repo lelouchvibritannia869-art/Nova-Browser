@@ -17,6 +17,12 @@ object NovaCore {
     @JvmStatic
     private external fun nativeResolveNavigation(input: String): String?
 
+    @JvmStatic
+    private external fun nativeCanHandoff(method: String, url: String): Boolean
+
     fun resolveNavigation(input: String): String? =
         runCatching { nativeResolveNavigation(input) }.getOrNull()
+
+    fun canHandoff(method: String, url: String): Boolean =
+        runCatching { nativeCanHandoff(method, url) }.getOrDefault(false)
 }
