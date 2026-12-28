@@ -126,6 +126,21 @@ Java_com_nova_browser_engine_NovaCore_nativeGuestTorGenerationMatches(JNIEnv *, 
     return nova_guest_tor_generation_matches(static_cast<std::uint64_t>(current), static_cast<std::uint64_t>(candidate)) == 1 ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jstring JNICALL
+Java_com_nova_browser_engine_NovaCore_nativeCanonicalGuestTorDestination(JNIEnv *env, jclass, jstring host) {
+    char *canonical = nullptr;
+    try {
+        const auto input = java_to_utf8(env, host);
+        if (!input) return nullptr;
+        canonical = nova_guest_tor_canonical_destination_n(input->data(), input->size());
+        if (canonical == nullptr) return nullptr;
+        const auto utf16 = utf8_to_java(std::string_view(canonical));
+        nova_string_free(canonical); canonical = nullptr;
+        if (!utf16 || utf16->size() > static_cast<std::size_t>(std::numeric_limits<jsize>::max())) return nullptr;
+        return env->NewString(reinterpret_cast<const jchar *>(utf16->data()), static_cast<jsize>(utf16->size()));
+    } catch (...) { if (canonical != nullptr) nova_string_free(canonical); return nullptr; }
+}
+
+extern "C" JNIEXPORT jstring JNICALL
 Java_com_nova_browser_engine_NovaCore_nativeCanonicalGuestTorSite(JNIEnv *env, jclass, jstring site) {
     char *canonical = nullptr;
     try {

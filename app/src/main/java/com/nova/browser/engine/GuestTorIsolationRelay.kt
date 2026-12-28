@@ -1335,6 +1335,16 @@ internal object GuestTorDestinationPolicy {
     private val ipv6Characters = Regex("[0-9A-Fa-f:.]+")
 
     fun canonicalize(rawHost: String): String? {
+        if (rawHost.isEmpty() || rawHost.length > MAX_HOST_CHARS) return null
+        val withoutRootDot = rawHost.removePrefix("[").removeSuffix("]").removeSuffix(".")
+        val ascii = if (withoutRootDot.contains(':')) withoutRootDot.lowercase(Locale.ROOT) else runCatching {
+            IDN.toASCII(withoutRootDot, IDN.USE_STD3_ASCII_RULES).lowercase(Locale.ROOT)
+        }.getOrNull() ?: return null
+        if (NovaCore.isNativeAvailable()) return NovaCore.canonicalGuestTorDestination(ascii)
+        return canonicalizeFallback(rawHost)
+    }
+
+    private fun canonicalizeFallback(rawHost: String): String? {
         if (rawHost.isEmpty() || rawHost.length > MAX_HOST_CHARS ||
             rawHost.any { it !in '!'..'~' || it == '%' || it == '/' || it == '@' || it == '\\' }
         ) return null

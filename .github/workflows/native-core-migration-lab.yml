@@ -203,7 +203,7 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86_64; do
             so="$(find app/build/intermediates/cxx -path "*/obj/${abi}/libnova_jni.so" -print -quit)"
             test -n "$so" || { echo "Missing libnova_jni.so for ${abi}" >&2; exit 1; }
-            for symbol in Java_com_nova_browser_engine_NovaCore_nativeAbiVersion Java_com_nova_browser_engine_NovaCore_nativeResolveNavigation Java_com_nova_browser_engine_NovaCore_nativeCanHandoff Java_com_nova_browser_engine_NovaCore_nativeGuestTorShouldBlock Java_com_nova_browser_engine_NovaCore_nativeGuestTorRouteDecision Java_com_nova_browser_engine_NovaCore_nativeGuestTorRelayAdmit Java_com_nova_browser_engine_NovaCore_nativeNextGuestTorGeneration Java_com_nova_browser_engine_NovaCore_nativeGuestTorGenerationMatches Java_com_nova_browser_engine_NovaCore_nativeCanonicalGuestTorSite; do
+            for symbol in Java_com_nova_browser_engine_NovaCore_nativeAbiVersion Java_com_nova_browser_engine_NovaCore_nativeResolveNavigation Java_com_nova_browser_engine_NovaCore_nativeCanHandoff Java_com_nova_browser_engine_NovaCore_nativeGuestTorShouldBlock Java_com_nova_browser_engine_NovaCore_nativeGuestTorRouteDecision Java_com_nova_browser_engine_NovaCore_nativeGuestTorRelayAdmit Java_com_nova_browser_engine_NovaCore_nativeNextGuestTorGeneration Java_com_nova_browser_engine_NovaCore_nativeGuestTorGenerationMatches Java_com_nova_browser_engine_NovaCore_nativeCanonicalGuestTorSite Java_com_nova_browser_engine_NovaCore_nativeCanonicalGuestTorDestination; do
               "$nm" -D --defined-only "$so" | grep -Fq "$symbol" || {
                 echo "Missing JNI export $symbol in $abi" >&2
                 exit 1

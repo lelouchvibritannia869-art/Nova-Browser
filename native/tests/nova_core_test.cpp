@@ -116,6 +116,22 @@ static void test_guest_tor_native_policy() {
     assert(nova_guest_tor_canonical_site_n("bad..example", 12) == nullptr);
     assert(nova_guest_tor_canonical_site_n("example.com/path", 16) == nullptr);
     assert(nova_guest_tor_canonical_site_n("", 0) == nullptr);
+    auto *destination = nova_guest_tor_canonical_destination_n("EXAMPLE.COM.", 12);
+    assert(destination != nullptr && std::string(destination) == "example.com"); nova_string_free(destination);
+    destination = nova_guest_tor_canonical_destination_n("192.0.2.10", 10);
+    assert(destination != nullptr && std::string(destination) == "192.0.2.10"); nova_string_free(destination);
+    destination = nova_guest_tor_canonical_destination_n("::ffff:192.0.2.10", 16);
+    assert(destination != nullptr && std::string(destination) == "192.0.2.10"); nova_string_free(destination);
+    destination = nova_guest_tor_canonical_destination_n("2001:db8::1", 11);
+    assert(destination != nullptr && std::string(destination) == "2001:db8::1"); nova_string_free(destination);
+    assert(nova_guest_tor_canonical_destination_n("127.0.0.1", 9) == nullptr);
+    assert(nova_guest_tor_canonical_destination_n("10.0.0.1", 8) == nullptr);
+    assert(nova_guest_tor_canonical_destination_n("::1", 3) == nullptr);
+    assert(nova_guest_tor_canonical_destination_n("::ffff:192.168.1.1", 18) == nullptr);
+    assert(nova_guest_tor_canonical_destination_n("127.1", 5) == nullptr);
+    assert(nova_guest_tor_canonical_destination_n("0x7f000001", 10) == nullptr);
+    assert(nova_guest_tor_canonical_destination_n("localhost", 9) == nullptr);
+    assert(nova_guest_tor_canonical_destination_n("bad..example", 12) == nullptr);
 }
 
 static void test_invalid_utf8_is_rejected() {

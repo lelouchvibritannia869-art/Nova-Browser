@@ -15,6 +15,7 @@ object NovaCore {
     @JvmStatic private external fun nativeNextGuestTorGeneration(current: Long): Long
     @JvmStatic private external fun nativeGuestTorGenerationMatches(current: Long, candidate: Long): Boolean
     @JvmStatic private external fun nativeCanonicalGuestTorSite(site: String): String?
+    @JvmStatic private external fun nativeCanonicalGuestTorDestination(host: String): String?
 
     fun resolveNavigation(input: String): String? = if (nativeAvailable) runCatching { nativeResolveNavigation(input) }.getOrNull() else null
     fun canHandoff(method: String, url: String): Boolean = nativeAvailable && runCatching { nativeCanHandoff(method, url) }.getOrDefault(false)
@@ -33,6 +34,9 @@ object NovaCore {
     fun guestTorGenerationMatches(current: Long, candidate: Long): Boolean =
         if (current < 0L || candidate < 0L) false else if (nativeAvailable)
             runCatching { nativeGuestTorGenerationMatches(current, candidate) }.getOrDefault(false) else current == candidate
+    internal fun isNativeAvailable(): Boolean = nativeAvailable
+    fun canonicalGuestTorDestination(host: String): String? =
+        if (nativeAvailable) runCatching { nativeCanonicalGuestTorDestination(host) }.getOrNull() else null
     fun canonicalGuestTorSite(site: String): String? {
         if (nativeAvailable) return runCatching { nativeCanonicalGuestTorSite(site) }.getOrNull()
         val value = site.lowercase()

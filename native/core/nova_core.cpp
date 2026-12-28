@@ -1,5 +1,7 @@
 #include "nova_core.h"
 #include <ada.h>
+#include <arpa/inet.h>
+#include <array>
 
 #include <algorithm>
 #include <cstddef>
@@ -258,6 +260,82 @@ extern "C" char *nova_guest_tor_canonical_site_n(const char *site, std::size_t s
         const auto dot = value.rfind('.');
         const auto last = value.substr(dot == std::string::npos ? 0 : dot + 1);
         if (std::all_of(last.begin(), last.end(), [](unsigned char ch) { return ch >= '0' && ch <= '9'; })) return nullptr;
+        return duplicate_string(value);
+    } catch (...) { return nullptr; }
+}
+
+extern "C" char *nova_guest_tor_canonical_destination_n(const char *host, std::size_t host_length) {
+    if (host == nullptr || host_length == 0 || host_length > 253) return nullptr;
+    try {
+        std::string value(host, host_length);
+        if (!is_valid_utf8(value) || has_whitespace(value)) return nullptr;
+        if (!value.empty() && value.back() == '.') value.pop_back();
+        if (value.empty()) return nullptr;
+        for (auto &ch : value) {
+            const auto byte = static_cast<unsigned char>(ch);
+            if (byte >= 'A' && byte <= 'Z') ch = static_cast<char>(byte + ('a' - 'A'));
+            else if (byte >= 0x80 || ch == '/' || ch == '\\' || ch == '@' || ch == '%' || ch == '?' || ch == '#') return nullptr;
+        }
+        std::array<unsigned char, 16> bytes{};
+        std::array<unsigned char, 4> ipv4{};
+        char rendered[INET6_ADDRSTRLEN]{};
+        if (value.find(':') != std::string::npos) {
+            if (inet_pton(AF_INET6, value.c_str(), bytes.data()) != 1) return nullptr;
+            const bool mapped = std::all_of(bytes.begin(), bytes.begin() + 10, [](unsigned char b) { return b == 0; }) &&
+                bytes[10] == 0xff && bytes[11] == 0xff;
+            const bool compatible = std::all_of(bytes.begin(), bytes.begin() + 12, [](unsigned char b) { return b == 0; });
+            if (mapped || compatible) {
+                std::copy(bytes.begin() + 12, bytes.end(), ipv4.begin());
+                const auto first = ipv4[0], second = ipv4[1];
+                const bool blocked = first == 0 || first == 10 || first == 127 ||
+                    (first == 169 && second == 254) || (first == 172 && second >= 16 && second <= 31) ||
+                    (first == 192 && second == 168) || (first == 100 && second >= 64 && second <= 127) ||
+                    (first >= 224 && first <= 239) ||
+                    std::all_of(ipv4.begin(), ipv4.end(), [](unsigned char b) { return b == 255; });
+                if (blocked || inet_ntop(AF_INET, ipv4.data(), rendered, sizeof(rendered)) == nullptr) return nullptr;
+                return duplicate_string(rendered);
+            }
+            const bool unspecified = std::all_of(bytes.begin(), bytes.end(), [](unsigned char b) { return b == 0; });
+            const bool loopback = std::all_of(bytes.begin(), bytes.end() - 1, [](unsigned char b) { return b == 0; }) && bytes[15] == 1;
+            const bool unique_local = (bytes[0] & 0xfe) == 0xfc;
+            const bool link_local = bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80;
+            const bool site_local = bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0xc0;
+            const bool multicast = bytes[0] == 0xff;
+            if (unspecified || loopback || unique_local || link_local || site_local || multicast ||
+                inet_ntop(AF_INET6, bytes.data(), rendered, sizeof(rendered)) == nullptr) return nullptr;
+            return duplicate_string(rendered);
+        }
+        if (std::all_of(value.begin(), value.end(), [](unsigned char ch) { return (ch >= '0' && ch <= '9') || ch == '.'; })) {
+            if (inet_pton(AF_INET, value.c_str(), ipv4.data()) != 1) return nullptr;
+            const auto first = ipv4[0], second = ipv4[1];
+            const bool blocked = first == 0 || first == 10 || first == 127 ||
+                (first == 169 && second == 254) || (first == 172 && second >= 16 && second <= 31) ||
+                (first == 192 && second == 168) || (first == 100 && second >= 64 && second <= 127) ||
+                (first >= 224 && first <= 239) ||
+                std::all_of(ipv4.begin(), ipv4.end(), [](unsigned char b) { return b == 255; });
+            if (blocked || inet_ntop(AF_INET, ipv4.data(), rendered, sizeof(rendered)) == nullptr) return nullptr;
+            return duplicate_string(rendered);
+        }
+        std::size_t start = 0;
+        while (start < value.size()) {
+            const auto dot = value.find('.', start);
+            const auto label = std::string_view(value).substr(start, dot == std::string::npos ? value.size() - start : dot - start);
+            if (label.empty() || label.size() > 63 || label.front() == '-' || label.back() == '-') return nullptr;
+            if (!std::all_of(label.begin(), label.end(), [](unsigned char ch) {
+                return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-';
+            })) return nullptr;
+            if (dot == std::string::npos) break;
+            start = dot + 1;
+        }
+        if (value == "localhost" || value.ends_with(".localhost") || value == "localdomain" ||
+            value.ends_with(".localdomain") || value == "local" || value.ends_with(".local")) return nullptr;
+        const auto dot = value.rfind('.');
+        const auto last = value.substr(dot == std::string::npos ? 0 : dot + 1);
+        if (std::all_of(last.begin(), last.end(), [](unsigned char ch) { return ch >= '0' && ch <= '9'; })) return nullptr;
+        if (last.size() >= 2 && last[0] == '0' && last[1] == 'x' &&
+            std::all_of(last.begin() + 2, last.end(), [](unsigned char ch) {
+                return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+            })) return nullptr;
         return duplicate_string(value);
     } catch (...) { return nullptr; }
 }
