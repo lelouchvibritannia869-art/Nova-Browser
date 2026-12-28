@@ -17,10 +17,6 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(ada)
 
-# Ada ships its C wrapper as a separate translation unit; the default CMake
-# target only compiles the C++ API implementation.
-target_sources(ada PRIVATE "${ada_SOURCE_DIR}/src/ada_c.cpp")
-
 add_library(nova_core_cpp STATIC core/nova_core.cpp)
 target_include_directories(nova_core_cpp
     PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")

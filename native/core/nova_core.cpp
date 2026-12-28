@@ -1,8 +1,5 @@
 #include "nova_core.h"
-
-extern "C" {
-#include <ada_c.h>
-}
+#include <ada.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -10,20 +7,12 @@ extern "C" {
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 
 namespace {
-
-struct AdaUrlDeleter {
-    void operator()(void *value) const noexcept {
-        if (value != nullptr) ada_free(value);
-    }
-};
-using AdaUrl = std::unique_ptr<void, AdaUrlDeleter>;
 
 struct ParsedUrl {
     std::string protocol;
@@ -33,21 +22,16 @@ struct ParsedUrl {
     bool has_password = false;
 };
 
-std::string copy_ada_string(ada_string value) {
-    if (value.data == nullptr || value.length == 0) return {};
-    return std::string(value.data, value.length);
-}
-
 std::optional<ParsedUrl> parse_url(std::string_view input) {
     const std::string terminated(input);
-    AdaUrl parsed(ada_parse(terminated.c_str(), terminated.size()));
-    if (!parsed || !ada_is_valid(parsed.get())) return std::nullopt;
+    auto parsed = ada::parse<ada::url_aggregator>(std::string_view(terminated));
+    if (!parsed) return std::nullopt;
     ParsedUrl result;
-    result.protocol = copy_ada_string(ada_get_protocol(parsed.get()));
-    result.hostname = copy_ada_string(ada_get_hostname(parsed.get()));
-    result.href = copy_ada_string(ada_get_href(parsed.get()));
-    result.has_non_empty_username = ada_has_non_empty_username(parsed.get());
-    result.has_password = ada_has_password(parsed.get());
+    result.protocol = std::string(parsed->get_protocol());
+    result.hostname = std::string(parsed->get_hostname());
+    result.href = std::string(parsed->get_href());
+    result.has_non_empty_username = parsed->has_non_empty_username();
+    result.has_password = parsed->has_password();
     return result;
 }
 
