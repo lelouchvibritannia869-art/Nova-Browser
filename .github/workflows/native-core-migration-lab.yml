@@ -111,7 +111,9 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
       - name: Install pinned Android NDK and CMake
         run: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-37"
       - name: Build Android APK splits and native libraries
