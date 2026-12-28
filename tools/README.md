@@ -1,22 +1,23 @@
-# Development tools
+# Native migration tools
 
-Python coordinates repository checks, packaging and test orchestration. It is not a mandatory app runtime dependency.
+The Android app ships the C++20 core in `native/` through the stable C ABI and JNI facade.
 
-## Repository checks
+The Rust `crates/nova-core` implementation remains in the repository only as a host-side behavioral oracle for differential tests and benchmarks. It is not linked into Android APKs; Android builds no longer need a Rust static library.
 
-- `cargo test --workspace`
-- `npm --prefix web test`
-- `gradle :app:testDebugUnitTest`
-- `gradle :app:assembleDebug`
-- `python tools/validate_repo.py`
+The isolated migration lab evaluates:
 
-Android JNI builds require Rust targets, cargo-ndk, Android NDK 27.2 and CMake 3.22.1. Desktop requires Qt 6 WebEngine and CMake. iOS requires Xcode and an iOS app target.
+- [rusty-cpp](https://github.com/shuaimu/rusty-cpp): transpiler and Rust-style C++ ownership checker.
+- [CXX](https://github.com/dtolnay/cxx): temporary Rust/C++ interoperability bridge.
+- [Corrosion](https://github.com/corrosion-rs/corrosion): Cargo integration with CMake.
 
-## Maintainability reports
+These tools are CI-only. Their generated output is reviewed and tested; none is trusted to rewrite production code without supervision.
 
-Run `python tools/report_code_hotspots.py` to see the largest source files, line totals by repository area/language, and Kotlin package/folder mismatches.
+Android build requirements: JDK 25, Android SDK API 37.2, NDK 27.2.12479018, and CMake 3.22.1.
 
-- `--threshold 400` changes the informational hotspot threshold.
-- `--strict` returns a failing exit code while hotspots or Kotlin package/folder mismatches remain.
-
-The report is intentionally informational by default. Use it to guide incremental extraction; do not mechanically split code just to satisfy a line count.
+Host parity checks:
+```sh
+cargo test --manifest-path crates/nova-core/Cargo.toml
+cmake -S native -B build/native -DBUILD_TESTING=ON
+cmake --build build/native
+ctest --test-dir build/native --output-on-failure
+```
