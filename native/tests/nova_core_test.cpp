@@ -71,7 +71,7 @@ static void test_length_aware_abi() {
     assert(resolved != nullptr && std::string(resolved) == "https://example.com/");
     nova_string_free(resolved);
 
-    const char embedded_nul[] = {'e', 'x', '\\0', 'a'};
+    const char embedded_nul[] = {'e', 'x', '\0', 'a'};
     assert(nova_resolve_navigation_n(embedded_nul, sizeof(embedded_nul)) == nullptr);
 
     const std::string method = "GET";
