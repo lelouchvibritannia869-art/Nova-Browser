@@ -80,6 +80,15 @@ jobs:
         if: always()
         run: |
           echo "RustyCpp transpilation/checker outcome: ${{ steps.transpile.outcome }} (generated output is reviewed separately; failure does not bypass the handwritten parity gate)." >> "$GITHUB_STEP_SUMMARY"
+          hand_slots="$RUNNER_TEMP/nova-cpp-generated/rusty_hand_slots.md"
+          generated_cmake="$RUNNER_TEMP/nova-cpp-generated/CMakeLists.txt"
+          if [ -f "$hand_slots" ] && grep -Eq 'todo|skipped_rust_only' "$hand_slots"; then
+            echo "RustyCpp output is NOT ACCEPTED for production: unresolved hand-override slots were reported. Keep the manually reviewed C++20 port." >> "$GITHUB_STEP_SUMMARY"
+          elif [ -f "$generated_cmake" ] && grep -q 'CMAKE_CXX_STANDARD 23' "$generated_cmake"; then
+            echo "RustyCpp output is NOT ACCEPTED for production: it targets C++23 while Nova Android requires C++20." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "RustyCpp output has no known hand-slot or language-standard blockers; manual semantic review is still mandatory." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Build and test CXX bridge smoke project
         working-directory: nova
         run: cargo test --manifest-path tools/native-migration-lab/cxx-bridge/Cargo.toml

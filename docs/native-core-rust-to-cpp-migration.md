@@ -12,6 +12,17 @@ The production C++20 core uses [Ada URL](https://github.com/ada-url/ada), pinned
 
 The seven supervised open-source components are RustyCpp, CXX, Corrosion, Ada URL, Clang-Tidy, Cppcheck, and ClangFormat. The first three are isolated migration/build experiments; Ada URL is the production parser; the final three provide static analysis and an advisory formatting report. No tool's generated output is applied automatically.
 
+### RustyCpp evaluation decision
+
+The generated artifact was inspected rather than copied into the Android source. It is **not production-usable**:
+
+- It leaves an unresolved hand-override TODO for the external Rust `url` crate and reports that the Rust `#[cfg(test)]` module was omitted.
+- Its generated CMake project requests C++23, while Nova's Android native target is C++20.
+- It emits only the older NUL-terminated navigation C ABI and does not implement the new length-aware entry points or exported handoff-validation bridge.
+- It contains unsafe FFI markers and unsupported-conversion placeholders that require manual review.
+
+The migration therefore uses the independently implemented and parity-tested C++20/Ada URL core. RustyCpp remains an evaluation aid only; its generated module is rejected and is not linked into Nova. The CI summary explicitly reports unresolved hand slots or a C++23 requirement so a successful transpiler build cannot be mistaken for a safe migration.
+
 ## Software migration
 
 1. Established a versioned C ABI in `native/include/nova_core.h`.
