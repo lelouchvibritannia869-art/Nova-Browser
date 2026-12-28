@@ -24,16 +24,12 @@ static void test_navigation_vectors() {
         const auto raw = line.substr(0, split);
         const auto expected = line.substr(split + 1);
         char *actual = nova_resolve_navigation(raw.c_str());
-        if (expected == "ERR") {
-            assert(actual == nullptr);
-        } else {
-            assert(actual != nullptr);
-            assert(expected == actual);
-        }
+        if (expected == "ERR") assert(actual == nullptr);
+        else { assert(actual != nullptr); assert(expected == actual); }
         nova_string_free(actual);
         ++count;
     }
-    assert(count >= 14);
+    assert(count >= 20);
 }
 
 static void test_handoff_vectors() {
@@ -66,6 +62,16 @@ static void test_handoff_vectors() {
     assert(count >= 7);
 }
 
+static void test_invalid_utf8_is_rejected() {
+    const char invalid[] = {static_cast<char>(0xc3), '\0'};
+    assert(nova_resolve_navigation(invalid) == nullptr);
+    char *url = nullptr;
+    char *reason = nullptr;
+    assert(nova_validate_engine_handoff("GET", invalid, &url, &reason) == 0);
+    assert(url == nullptr && reason != nullptr && std::string(reason) == "invalid URL");
+    nova_string_free(reason);
+}
+
 int main() {
     assert(nova_core_abi_version() == NOVA_CORE_ABI_VERSION);
     char *version = nova_core_version();
@@ -73,6 +79,7 @@ int main() {
     nova_string_free(version);
     test_navigation_vectors();
     test_handoff_vectors();
+    test_invalid_utf8_is_rejected();
     std::cout << "Nova C++ core tests passed\\n";
     return 0;
 }

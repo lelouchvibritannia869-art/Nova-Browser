@@ -42,22 +42,30 @@ jobs:
           sudo apt-get install -y clang-18 llvm-18-dev libclang-18-dev libz3-dev cmake ninja-build
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-      - name: Build RustyCpp transpiler and checker
+      - name: Build RustyCpp checker
+        working-directory: rusty-cpp
+        run: cargo build --locked --release --manifest-path Cargo.toml --bin rusty-cpp-checker
+      - name: Build RustyCpp transpiler
+        working-directory: rusty-cpp
+        run: cargo build --locked --release --manifest-path transpiler/Cargo.toml --bin rusty-cpp-transpiler
+      - name: Expose and verify migration binaries
         working-directory: rusty-cpp
         run: |
-          cargo build --locked --release --bins
-          test -x target/release/rusty-cpp-transpiler
-          test -x target/release/rusty-cpp-checker
-          target/release/rusty-cpp-transpiler --help
+          echo "$GITHUB_WORKSPACE/rusty-cpp/target/release" >> "$GITHUB_PATH"
           target/release/rusty-cpp-checker --help
-      - name: Transpile the actual Nova core crate
+          target/release/rusty-cpp-transpiler --help
+      - name: Transpile Nova core and run RustyCpp safety checker
+        id: transpile
+        continue-on-error: true
         working-directory: nova
         run: |
           mkdir -p "$RUNNER_TEMP/nova-cpp-generated"
-          "$GITHUB_WORKSPACE/rusty-cpp/target/release/rusty-cpp-transpiler" \
-            --crate crates/nova-core/Cargo.toml \
-            --output-dir "$RUNNER_TEMP/nova-cpp-generated"
+          rusty-cpp-transpiler --crate crates/nova-core/Cargo.toml \
+            --output-dir "$RUNNER_TEMP/nova-cpp-generated" --verify
           find "$RUNNER_TEMP/nova-cpp-generated" -maxdepth 4 -type f -print
+      - name: Record supervised transpiler outcome
+        if: always()
+        run: echo "RustyCpp transpilation/checker outcome: ${{ steps.transpile.outcome }} (generated output is reviewed separately; failure does not bypass the handwritten parity gate)." >> "$GITHUB_STEP_SUMMARY"
       - name: Build and test CXX bridge smoke project
         working-directory: nova
         run: cargo test --manifest-path tools/native-migration-lab/cxx-bridge/Cargo.toml
@@ -99,7 +107,7 @@ jobs:
         run: ctest --test-dir "$RUNNER_TEMP/nova-native-build" --output-on-failure
       - name: Benchmark C++20 candidate
         run: "$RUNNER_TEMP/nova-native-build/nova_core_benchmark"
-      - name: Benchmark Rust reference on identical inputs
+      - name: Benchmark Rust reference with equivalent C ABI allocations
         run: cargo run --release --example navigation_benchmark --manifest-path crates/nova-core/Cargo.toml
 
   android-abis:

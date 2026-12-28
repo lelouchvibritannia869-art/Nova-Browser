@@ -14,50 +14,39 @@
 
 namespace {
 
-struct ParsedUrl {
-    std::string protocol;
-    std::string hostname;
-    std::string href;
-    bool has_non_empty_username = false;
-    bool has_password = false;
-};
-
-std::optional<ParsedUrl> parse_url(std::string_view input) {
-    const std::string terminated(input);
-    auto parsed = ada::parse<ada::url_aggregator>(std::string_view(terminated));
-    if (!parsed) return std::nullopt;
-    ParsedUrl result;
-    result.protocol = std::string(parsed->get_protocol());
-    result.hostname = std::string(parsed->get_hostname());
-    result.href = std::string(parsed->get_href());
-    result.has_non_empty_username = parsed->has_non_empty_username();
-    result.has_password = parsed->has_password();
-    return result;
-}
-
 bool decode_utf8(std::string_view value, std::size_t offset,
                  std::uint32_t &codepoint, std::size_t &width) noexcept {
     if (offset >= value.size()) return false;
-    const auto first = static_cast<unsigned char>(value[offset]);
+    const auto byte = [&](std::size_t index) { return static_cast<unsigned char>(value[index]); };
+    const auto first = byte(offset);
     if (first < 0x80) { codepoint = first; width = 1; return true; }
-    if ((first & 0xe0) == 0xc0 && offset + 1 < value.size()) {
-        codepoint = ((first & 0x1f) << 6) | (static_cast<unsigned char>(value[offset + 1]) & 0x3f);
+    if ((first & 0xe0) == 0xc0 && offset + 1 < value.size() && (byte(offset + 1) & 0xc0) == 0x80) {
+        codepoint = ((first & 0x1f) << 6) | (byte(offset + 1) & 0x3f);
         width = 2; return codepoint >= 0x80;
     }
-    if ((first & 0xf0) == 0xe0 && offset + 2 < value.size()) {
-        codepoint = ((first & 0x0f) << 12) |
-                    ((static_cast<unsigned char>(value[offset + 1]) & 0x3f) << 6) |
-                    (static_cast<unsigned char>(value[offset + 2]) & 0x3f);
+    if ((first & 0xf0) == 0xe0 && offset + 2 < value.size() &&
+        (byte(offset + 1) & 0xc0) == 0x80 && (byte(offset + 2) & 0xc0) == 0x80) {
+        codepoint = ((first & 0x0f) << 12) | ((byte(offset + 1) & 0x3f) << 6) | (byte(offset + 2) & 0x3f);
         width = 3; return codepoint >= 0x800 && !(codepoint >= 0xd800 && codepoint <= 0xdfff);
     }
-    if ((first & 0xf8) == 0xf0 && offset + 3 < value.size()) {
-        codepoint = ((first & 0x07) << 18) |
-                    ((static_cast<unsigned char>(value[offset + 1]) & 0x3f) << 12) |
-                    ((static_cast<unsigned char>(value[offset + 2]) & 0x3f) << 6) |
-                    (static_cast<unsigned char>(value[offset + 3]) & 0x3f);
+    if ((first & 0xf8) == 0xf0 && offset + 3 < value.size() &&
+        (byte(offset + 1) & 0xc0) == 0x80 && (byte(offset + 2) & 0xc0) == 0x80 &&
+        (byte(offset + 3) & 0xc0) == 0x80) {
+        codepoint = ((first & 0x07) << 18) | ((byte(offset + 1) & 0x3f) << 12) |
+                    ((byte(offset + 2) & 0x3f) << 6) | (byte(offset + 3) & 0x3f);
         width = 4; return codepoint >= 0x10000 && codepoint <= 0x10ffff;
     }
     width = 1; codepoint = first; return false;
+}
+
+bool is_valid_utf8(std::string_view value) noexcept {
+    std::size_t cursor = 0;
+    while (cursor < value.size()) {
+        std::uint32_t cp = 0; std::size_t width = 1;
+        if (!decode_utf8(value, cursor, cp, width)) return false;
+        cursor += width;
+    }
+    return true;
 }
 
 bool is_unicode_whitespace(std::uint32_t cp) noexcept {
@@ -84,12 +73,20 @@ std::string_view trim_unicode_whitespace(std::string_view value) noexcept {
     return value.substr(begin, end - begin);
 }
 
-std::string ascii_lower(std::string_view value) {
-    std::string result(value);
-    std::transform(result.begin(), result.end(), result.begin(), [](unsigned char ch) {
-        return static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch);
-    });
-    return result;
+bool ascii_equal_ignore_case(std::string_view left, std::string_view right) noexcept {
+    if (left.size() != right.size()) return false;
+    for (std::size_t i = 0; i < left.size(); ++i) {
+        auto a = static_cast<unsigned char>(left[i]);
+        auto b = static_cast<unsigned char>(right[i]);
+        if (a >= 'A' && a <= 'Z') a = static_cast<unsigned char>(a + ('a' - 'A'));
+        if (b >= 'A' && b <= 'Z') b = static_cast<unsigned char>(b + ('a' - 'A'));
+        if (a != b) return false;
+    }
+    return true;
+}
+
+bool starts_with_ascii_ignore_case(std::string_view value, std::string_view prefix) noexcept {
+    return value.size() >= prefix.size() && ascii_equal_ignore_case(value.substr(0, prefix.size()), prefix);
 }
 
 bool starts_with_search_operator(std::string_view value) {
@@ -97,9 +94,8 @@ bool starts_with_search_operator(std::string_view value) {
         "site:", "filetype:", "inurl:", "intitle:", "allintitle:",
         "intext:", "allintext:", "before:", "after:"
     };
-    const auto lower = ascii_lower(value);
     return std::any_of(std::begin(operators), std::end(operators), [&](auto op) {
-        return lower.starts_with(op);
+        return starts_with_ascii_ignore_case(value, op);
     });
 }
 
@@ -107,7 +103,7 @@ bool looks_like_host_port(std::string_view value) {
     const auto colon = value.find(':');
     if (colon == std::string_view::npos) return false;
     const auto host = value.substr(0, colon);
-    if (host.empty() || (host.find('.') == std::string_view::npos && ascii_lower(host) != "localhost"))
+    if (host.empty() || (host.find('.') == std::string_view::npos && !ascii_equal_ignore_case(host, "localhost")))
         return false;
     const auto remainder = value.substr(colon + 1);
     const auto end = remainder.find_first_of("/?#");
@@ -121,8 +117,7 @@ bool has_whitespace(std::string_view value) {
     std::size_t cursor = 0;
     while (cursor < value.size()) {
         std::uint32_t cp = 0; std::size_t width = 1;
-        const bool valid = decode_utf8(value, cursor, cp, width);
-        if (!valid) return false;
+        if (!decode_utf8(value, cursor, cp, width)) return false;
         if (is_unicode_whitespace(cp)) return true;
         cursor += width;
     }
@@ -138,38 +133,51 @@ char *duplicate_string(std::string_view value) noexcept {
 }
 
 std::optional<std::string> resolve_navigation(std::string_view input) {
+    if (!is_valid_utf8(input)) return std::nullopt;
     const auto value = trim_unicode_whitespace(input);
     if (value.empty()) return std::nullopt;
     if (starts_with_search_operator(value)) return "SEARCH:" + std::string(value);
+
     if (looks_like_host_port(value)) {
-        auto parsed = parse_url(std::string("https://") + std::string(value));
-        if (!parsed || parsed->hostname.empty()) return std::nullopt;
-        return parsed->href;
+        std::string candidate("https://");
+        candidate.append(value);
+        auto parsed = ada::parse<ada::url_aggregator>(std::string_view(candidate));
+        if (!parsed || parsed->get_hostname().empty()) return std::nullopt;
+        return std::string(parsed->get_href());
     }
-    if (auto parsed = parse_url(value)) {
-        if (parsed->protocol != "http:" && parsed->protocol != "https:") return std::nullopt;
-        if (parsed->hostname.empty()) return std::nullopt;
-        return parsed->href;
+
+    auto parsed = ada::parse<ada::url_aggregator>(value);
+    if (parsed) {
+        const auto protocol = parsed->get_protocol();
+        if (protocol != "http:" && protocol != "https:") return std::nullopt;
+        if (parsed->get_hostname().empty()) return std::nullopt;
+        return std::string(parsed->get_href());
     }
+
     if (has_whitespace(value) || value.find('.') == std::string_view::npos)
         return "SEARCH:" + std::string(value);
-    auto parsed = parse_url(std::string("https://") + std::string(value));
-    if (!parsed || parsed->hostname.empty()) return std::nullopt;
-    return parsed->href;
+
+    std::string candidate("https://");
+    candidate.append(value);
+    parsed = ada::parse<ada::url_aggregator>(std::string_view(candidate));
+    if (!parsed || parsed->get_hostname().empty()) return std::nullopt;
+    return std::string(parsed->get_href());
 }
 
 struct HandoffResult { bool allowed; std::string value; };
 
 HandoffResult validate_handoff(std::string_view method, std::string_view raw_url) {
-    if (ascii_lower(method) != "get") return {false, "only GET requests can be handed off"};
-    auto parsed = parse_url(raw_url);
+    if (!is_valid_utf8(method) || !is_valid_utf8(raw_url)) return {false, "invalid URL"};
+    if (!ascii_equal_ignore_case(method, "GET")) return {false, "only GET requests can be handed off"};
+    auto parsed = ada::parse<ada::url_aggregator>(raw_url);
     if (!parsed) return {false, "invalid URL"};
-    if (parsed->protocol != "http:" && parsed->protocol != "https:")
+    const auto protocol = parsed->get_protocol();
+    if (protocol != "http:" && protocol != "https:")
         return {false, "only HTTP(S) URLs can be handed off"};
-    if (parsed->has_non_empty_username || parsed->has_password)
+    if (parsed->has_non_empty_username() || parsed->has_password())
         return {false, "credential-bearing URLs cannot be handed off"};
-    if (parsed->hostname.empty()) return {false, "invalid URL"};
-    return {true, std::move(parsed->href)};
+    if (parsed->get_hostname().empty()) return {false, "invalid URL"};
+    return {true, std::string(parsed->get_href())};
 }
 
 } // namespace
