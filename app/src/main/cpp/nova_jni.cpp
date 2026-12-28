@@ -3,7 +3,6 @@
 
 #include <cstdint>
 #include <cstring>
-#include <mbedtls/platform_util.h>
 #include <limits>
 #include <optional>
 #include <string>
@@ -134,7 +133,7 @@ Java_com_nova_browser_engine_NovaCore_nativeGuestTorIsolationUsername(JNIEnv *en
         auto siteUtf8 = java_to_utf8(env, site);
         auto nonceUtf8 = java_to_utf8(env, nonce);
         if (!siteUtf8 || !nonceUtf8) {
-            if (nonceUtf8) mbedtls_platform_zeroize(nonceUtf8->data(), nonceUtf8->size());
+            if (nonceUtf8) nova_secure_zero(nonceUtf8->data(), nonceUtf8->size());
             return nullptr;
         }
         username = nova_guest_tor_isolation_username_n(

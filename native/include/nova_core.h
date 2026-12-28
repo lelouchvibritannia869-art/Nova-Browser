@@ -45,6 +45,7 @@ char *nova_guest_tor_canonical_site_n(const char *site, size_t site_length);
 char *nova_guest_tor_canonical_destination_n(const char *host, size_t host_length);
 char *nova_guest_tor_isolation_username_n(const char *site, size_t site_length, const char *nonce, size_t nonce_length);
 
+void nova_secure_zero(void *data, size_t length);
 void nova_string_free(char *value);
 
 #ifdef __cplusplus

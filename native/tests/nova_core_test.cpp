@@ -140,6 +140,9 @@ static void test_guest_tor_native_policy() {
     assert(std::string(username) == "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8");
     nova_string_free(username);
     assert(nova_guest_tor_isolation_username_n(nullptr, 0, hmac_key.data(), hmac_key.size()) == nullptr);
+    std::array<char, 4> secret{'t', 'e', 's', 't'};
+    nova_secure_zero(secret.data(), secret.size());
+    assert(std::all_of(secret.begin(), secret.end(), [](char value) { return value == 0; }));
 }
 
 static void test_invalid_utf8_is_rejected() {

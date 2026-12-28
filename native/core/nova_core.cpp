@@ -420,4 +420,8 @@ extern "C" int32_t nova_validate_engine_handoff(
                                           normalized_url, reason);
 }
 
+extern "C" void nova_secure_zero(void *data, std::size_t length) {
+    if (data != nullptr && length > 0) mbedtls_platform_zeroize(data, length);
+}
+
 extern "C" void nova_string_free(char *value) { std::free(value); }
