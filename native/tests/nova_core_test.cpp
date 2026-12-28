@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -137,7 +138,13 @@ static void test_guest_tor_native_policy() {
     char *identity_a2 = derive_username(site_a, nonce_a);
     char *identity_b = derive_username(site_b, nonce_a);
     char *identity_rotated = derive_username(site_a, nonce_b);
-    assert(identity_a1 != nullptr && identity_a2 != nullptr && identity_b != nullptr && identity_rotated != nullptr);
+    if (identity_a1 == nullptr || identity_a2 == nullptr || identity_b == nullptr || identity_rotated == nullptr) {
+        nova_string_free(identity_a1);
+        nova_string_free(identity_a2);
+        nova_string_free(identity_b);
+        nova_string_free(identity_rotated);
+        std::abort();
+    }
     assert(std::string(identity_a1) == std::string(identity_a2));
     assert(std::string(identity_a1) != std::string(identity_b));
     assert(std::string(identity_a1) != std::string(identity_rotated));
