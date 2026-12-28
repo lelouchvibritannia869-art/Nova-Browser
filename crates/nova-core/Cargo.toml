@@ -5,6 +5,7 @@ edition = "2021"
 license = "MPL-2.0"
 description = "Shared policy and navigation core for Nova Browser"
 
+# Rust remains a host-side parity oracle; Android production code links the C++20 core through JNI.
 [lib]
 crate-type = ["rlib"]
 
