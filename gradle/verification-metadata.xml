@@ -4577,5 +4577,109 @@
             <sha256 value="1804105e9e05fdd8f760413bad5de498c381aa329f4f9d94c851bc891ac654c6" origin="Publisher checksum"/>
          </artifact>
       </component>
+         <component group="org.mozilla.geckoview" name="geckoview" version="153.0.20260810162159">
+         <artifact name="geckoview-153.0.20260810162159.module">
+            <sha256 value="9655f9dcac8afc4c8b8381bf2e60cd1374822b7591cbbdf77508a4a1cb1cd241" origin="Publisher checksum"/>
+         </artifact>
+         <artifact name="geckoview-153.0.20260810162159.aar">
+            <sha256 value="c334fae336a73ba01010f4605a08491fae3995db82564a0a4f91dd3c05ef662a" origin="Publisher checksum"/>
+         </artifact>
+      </component>
+      <component group="androidx.annotation" name="annotation" version="1.10.0">
+         <artifact name="annotation-1.10.0.module">
+            <sha256 value="5b2d4387f384e5913a4aec979a20ece13bb5ce992bc90a962dea1feea7fa89e9" origin="Publisher checksum"/>
+         </artifact>
+         <artifact name="annotation-1.10.0.jar">
+            <sha256 value="01d5a6d012ed76387f89734f9f15ddf0cc4d69879308f923030559bb84f3407e" origin="Publisher checksum"/>
+         </artifact>
+      </component>
+      <component group="androidx.collection" name="collection" version="1.6.0">
+         <artifact name="collection-1.6.0.module">
+            <sha256 value="2cad9397bf1cce162f14732b3cfcefa36081b422e35a17b6c3c9c0d617ec523b" origin="Publisher checksum"/>
+         </artifact>
+         <artifact name="collection-1.6.0.jar">
+            <sha256 value="dd5b284394b51e94fe6f6e99b168a7891d2f0e78d594b725b36c45bd1b969df5" origin="Publisher checksum"/>
+         </artifact>
+      </component>
+      <component group="androidx.core" name="core" version="1.18.0">
+         <artifact name="core-1.18.0.module">
+            <sha256 value="b67ff7a1f9be95687dfa86d6055147fc1d8bbe3b1dc19048c432afca18abfd95" origin="Publisher checksum"/>
+         </artifact>
+         <artifact name="core-1.18.0.aar">
+            <sha256 value="311d83ac67d394076ec21d12ed2d10a44b59cb2929b7dce00e5a90a93842e37d" origin="Publisher checksum"/>
+         </artifact>
+      </component>
+      <component group="com.google.android.gms" name="play-services-fido" version="21.3.0">
+         <artifact name="play-services-fido-21.3.0.pom">
+            <sha256 value="e09df6bcbd4d9895929f7e7672e9f738c1b2e4fd8ec4404ca44dd3f7772fce27" origin="Publisher checksum"/>
+         </artifact>
+         <artifact name="play-services-fido-21.3.0.aar">
+            <sha256 value="54372edc895829daf7490933bb83adbc6211984c3ed2daaa0c4aa01103f801e1" origin="Publisher checksum"/>
+         </artifact>
+      </component>
+      <component group="androidx.media3" name="media3-common" version="1.10.1">
+         <artifact name="media3-common-1.10.1.module">
+            <sha256 value="a81b2f0ebc256fe0e09f05d93c5259ade5bf44707748b9295343bee67575d9c2" origin="Publisher checksum"/>
+         </artifact>
+         <artifact name="media3-common-1.10.1.aar">
+            <sha256 value="39686f54ff6baf8cbc841199afd55619533eaef2ab6cd0efc32b8a3c55dd88c3" origin="Publisher checksum"/>
+         </artifact>
+      </component>
+      <component group="androidx.media3" name="media3-datasource" version="1.10.1">
+         <artifact name="media3-datasource-1.10.1.module">
+            <sha256 value="9d32d2ec6a983ee9f418bcc05777aa23eee4db37bf794f44fb66a05d6f22e963" origin="Publisher checksum"/>
+         </artifact>
+         <artifact name="media3-datasource-1.10.1.aar">
+            <sha256 value="e22f9f779047ce951152c793af094593e7cbb52475a82d56fa4f869fd319e700" origin="Publisher checksum"/>
+         </artifact>
+      </component>
+      <component group="androidx.media3" name="media3-decoder" version="1.10.1">
+         <artifact name="media3-decoder-1.10.1.module">
+            <sha256 value="388d5226366edd1facf8eec42cb5420871a46032d545286e90eaea8454789580" origin="Publisher checksum"/>
+         </artifact>
+         <artifact name="media3-decoder-1.10.1.aar">
+            <sha256 value="a9fb2b8fa1d54b4a8d6bda98a1c655b04d59c74b3ace7e2503e9e39830f13aee" origin="Publisher checksum"/>
+         </artifact>
+      </component>
+      <component group="androidx.media3" name="media3-exoplayer" version="1.10.1">
+         <artifact name="media3-exoplayer-1.10.1.module">
+            <sha256 value="ba0b9ef325fa114baa0f2fbdb4caf54029606924be1999f4af02bed5f079756b" origin="Publisher checksum"/>
+         </artifact>
+         <artifact name="media3-exoplayer-1.10.1.aar">
+            <sha256 value="19090f829afbbb595d67618f59c212f72b433ac01dc72b47594cf42552c8ed61" origin="Publisher checksum"/>
+         </artifact>
+      </component>
+      <component group="androidx.media3" name="media3-exoplayer-hls" version="1.10.1">
+         <artifact name="media3-exoplayer-hls-1.10.1.module">
+            <sha256 value="66b5bacb25d2b181fdeae4f75407d3d7d4c52be238c6b4d8f0ebb925c2c90475" origin="Publisher checksum"/>
+         </artifact>
+         <artifact name="media3-exoplayer-hls-1.10.1.aar">
+            <sha256 value="01546472ff7a73004e4251fd6dcd2ca2ab5ffe55d294e845f7084f9743ae95b4" origin="Publisher checksum"/>
+         </artifact>
+      </component>
+      <component group="androidx.media3" name="media3-container" version="1.10.1">
+         <artifact name="media3-container-1.10.1.module">
+            <sha256 value="e2a1c62c7e5d1013b906bc6ff5056db3e797cda4505e2d7d229524b24ca67a0e" origin="Publisher checksum"/>
+         </artifact>
+         <artifact name="media3-container-1.10.1.aar">
+            <sha256 value="a198b62c577fa434941282fbfa31eb66ff0ff308a6573edf0b5dd01f4e38445d" origin="Publisher checksum"/>
+         </artifact>
+      </component>
+      <component group="androidx.media3" name="media3-database" version="1.10.1">
+         <artifact name="media3-database-1.10.1.module">
+            <sha256 value="c380fea161e80d8074215a20e86e3dc2c2d825de964ca87aee66c8331f5ae252" origin="Publisher checksum"/>
+         </artifact>
+         <artifact name="media3-database-1.10.1.aar">
+            <sha256 value="520e6f814e42a7d428db187ac073b453c0fcba0f4f5f4edd1cf33fafd2cfb740" origin="Publisher checksum"/>
+         </artifact>
+      </component>
+      <component group="androidx.media3" name="media3-extractor" version="1.10.1">
+         <artifact name="media3-extractor-1.10.1.module">
+            <sha256 value="b3eb755d7373e4fd199ff80814005f3b303693dfb8ace16b5b9482655d49d493" origin="Publisher checksum"/>
+         </artifact>
+         <artifact name="media3-extractor-1.10.1.aar">
+            <sha256 value="3c823279356b64f4215a8c6cb1e6bfa60c533351a651786ad6fa69ad001ef1b1" origin="Publisher checksum"/>
+         </artifact>
+      </component>
    </components>
 </verification-metadata>

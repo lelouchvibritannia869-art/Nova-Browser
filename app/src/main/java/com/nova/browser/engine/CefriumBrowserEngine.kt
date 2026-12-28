@@ -54,7 +54,9 @@ class CefriumBrowserEngine(
         pageText = true,
         pageActions = true,
         downloads = true,
-        sitePermissions = false
+        sitePermissions = false,
+        stateObservation = true,
+        structuredErrors = true
     )
     override val documentGeneration: Long get() = documentGenerationCounter.get()
     override var onPageStarted: ((String) -> Unit)? = null

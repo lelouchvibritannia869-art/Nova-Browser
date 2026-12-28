@@ -10,7 +10,7 @@ The state reducer separates same-document URL changes from document starts, coll
 
 ## Capabilities and routing
 
-`BrowserEngine.capabilities` is the explicit feature declaration. Stop-loading is reported only where a native stop API exists. Desktop mode, find-in-page, page text and allow-listed page actions are backed by engine methods. Download support is reported for both current adapters. Site-permission UI is deliberately reported unsupported until both native permission request paths are connected; callers must not infer it from engine type.
+`BrowserEngine.capabilities` is the explicit feature declaration. Unsupported defaults are false; the concrete adapters opt in only where implemented. State observation and structured errors are reported by both adapters. Stop-loading is reported only where a native stop API exists. Desktop mode, find-in-page, page text and allow-listed page actions are backed by engine methods. Download support is reported for both current adapters. Site-permission UI is deliberately reported unsupported until both native permission request paths are connected; callers must not infer it from engine type.
 
 `networkRoute` exposes the configured route. Cefrium reports its selected route; Gecko's normal-tab adapter reports direct. Private/Guest sessions remain owned by the isolated Gecko activity and do not enter the normal-tab factory.
 

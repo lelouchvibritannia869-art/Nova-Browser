@@ -60,7 +60,9 @@ class GeckoBrowserEngine(
         pageText = true,
         pageActions = true,
         downloads = true,
-        sitePermissions = false
+        sitePermissions = false,
+        stateObservation = true,
+        structuredErrors = true
     )
 
     private val pageReaderOwnerId = UUID.randomUUID().toString()

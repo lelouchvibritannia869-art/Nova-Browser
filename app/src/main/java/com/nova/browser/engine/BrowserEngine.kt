@@ -27,9 +27,9 @@ interface BrowserEngine {
     val capabilities: BrowserEngineCapabilities get() = BrowserEngineCapabilities(
         stopLoading = supportsStopLoading,
         desktopMode = supportsDesktopMode,
-        findInPage = true,
-        pageText = true,
-        pageActions = true,
+        findInPage = false,
+        pageText = false,
+        pageActions = false,
         downloads = false,
         sitePermissions = false
     )

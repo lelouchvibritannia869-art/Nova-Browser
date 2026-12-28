@@ -20,7 +20,9 @@ data class BrowserEngineCapabilities(
     val pageText: Boolean,
     val pageActions: Boolean,
     val downloads: Boolean,
-    val sitePermissions: Boolean
+    val sitePermissions: Boolean,
+    val stateObservation: Boolean = false,
+    val structuredErrors: Boolean = false
 )
 
 data class BrowserEngineState(
