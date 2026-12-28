@@ -5,6 +5,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 include(CTest)
+option(NOVA_BUILD_BENCHMARKS "Build native-core microbenchmarks" OFF)
 
 include(FetchContent)
 set(ADA_TESTING OFF CACHE BOOL "" FORCE)
@@ -18,8 +19,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(ada)
 
 add_library(nova_core_cpp STATIC core/nova_core.cpp)
-target_include_directories(nova_core_cpp
-    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(nova_core_cpp PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(nova_core_cpp PUBLIC ada::ada)
 target_compile_features(nova_core_cpp PUBLIC cxx_std_20)
 
@@ -34,4 +34,9 @@ if(BUILD_TESTING AND NOT ANDROID)
         NOVA_NAVIGATION_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/navigation.tsv"
         NOVA_HANDOFF_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/handoff.tsv")
     add_test(NAME nova_core_test COMMAND nova_core_test)
+endif()
+
+if(NOVA_BUILD_BENCHMARKS AND NOT ANDROID)
+    add_executable(nova_core_benchmark benchmarks/nova_core_benchmark.cpp)
+    target_link_libraries(nova_core_benchmark PRIVATE nova_core_cpp)
 endif()
