@@ -4,7 +4,7 @@ site:example.com	SEARCH:site:example.com
 example.com:8443/path	https://example.com:8443/path
 javascript:alert(1)	ERR
 data:text/plain,hello	ERR
-	https://ERR
+	ERR
  https://example.com/a/../b 	https://example.com/b
 example.com?x=1	https://example.com/?x=1
 example.com#frag	https://example.com/#frag

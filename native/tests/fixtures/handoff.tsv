@@ -1,0 +1,7 @@
+GET	https://example.com/a/../b	https://example.com/b
+get	HTTP://example.com	http://example.com/
+POST	https://example.com	only GET requests can be handed off
+GET	javascript:alert(1)	only HTTP(S) URLs can be handed off
+GET	https://user:pass@example.com	credential-bearing URLs cannot be handed off
+GET	https://:pass@example.com	credential-bearing URLs cannot be handed off
+GET	not a url	invalid URL

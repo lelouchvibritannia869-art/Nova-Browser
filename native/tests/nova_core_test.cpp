@@ -8,6 +8,9 @@
 #ifndef NOVA_NAVIGATION_FIXTURES
 #error NOVA_NAVIGATION_FIXTURES must point to the shared parity fixture file
 #endif
+#ifndef NOVA_HANDOFF_FIXTURES
+#error NOVA_HANDOFF_FIXTURES must point to the shared handoff fixture file
+#endif
 
 static void test_navigation_vectors() {
     std::ifstream input(NOVA_NAVIGATION_FIXTURES);
@@ -33,28 +36,34 @@ static void test_navigation_vectors() {
     assert(count >= 14);
 }
 
-static void test_engine_handoff() {
-    char *url = nullptr;
-    char *reason = nullptr;
-    assert(nova_validate_engine_handoff("GET", "https://example.com/a/../b", &url, &reason) == 1);
-    assert(url != nullptr && std::string(url) == "https://example.com/b");
-    assert(reason == nullptr);
-    nova_string_free(url);
-
-    assert(nova_validate_engine_handoff("POST", "https://example.com", &url, &reason) == 0);
-    assert(url == nullptr && reason != nullptr);
-    assert(std::string(reason) == "only GET requests can be handed off");
-    nova_string_free(reason);
-
-    assert(nova_validate_engine_handoff("GET", "javascript:alert(1)", &url, &reason) == 0);
-    assert(url == nullptr && reason != nullptr);
-    assert(std::string(reason) == "only HTTP(S) URLs can be handed off");
-    nova_string_free(reason);
-
-    assert(nova_validate_engine_handoff("GET", "https://user:pass@example.com", &url, &reason) == 0);
-    assert(url == nullptr && reason != nullptr);
-    assert(std::string(reason) == "credential-bearing URLs cannot be handed off");
-    nova_string_free(reason);
+static void test_handoff_vectors() {
+    std::ifstream input(NOVA_HANDOFF_FIXTURES);
+    assert(input.good());
+    std::string line;
+    std::size_t count = 0;
+    while (std::getline(input, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        const auto first = line.find('\t');
+        const auto second = line.find('\t', first + 1);
+        assert(first != std::string::npos && second != std::string::npos);
+        const auto method = line.substr(0, first);
+        const auto raw_url = line.substr(first + 1, second - first - 1);
+        const auto expected = line.substr(second + 1);
+        char *url = nullptr;
+        char *reason = nullptr;
+        const auto allowed = nova_validate_engine_handoff(method.c_str(), raw_url.c_str(), &url, &reason);
+        if (expected.starts_with("http://") || expected.starts_with("https://")) {
+            assert(allowed == 1 && url != nullptr && reason == nullptr);
+            assert(expected == url);
+        } else {
+            assert(allowed == 0 && url == nullptr && reason != nullptr);
+            assert(expected == reason);
+        }
+        nova_string_free(url);
+        nova_string_free(reason);
+        ++count;
+    }
+    assert(count >= 7);
 }
 
 int main() {
@@ -63,7 +72,7 @@ int main() {
     assert(version != nullptr && std::string(version) == "0.1.0");
     nova_string_free(version);
     test_navigation_vectors();
-    test_engine_handoff();
+    test_handoff_vectors();
     std::cout << "Nova C++ core tests passed\\n";
     return 0;
 }

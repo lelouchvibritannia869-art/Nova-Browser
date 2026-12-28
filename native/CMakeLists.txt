@@ -4,6 +4,7 @@ project(nova_native LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+include(CTest)
 
 include(FetchContent)
 set(ADA_TESTING OFF CACHE BOOL "" FORCE)
@@ -13,7 +14,6 @@ FetchContent_Declare(
     ada
     GIT_REPOSITORY https://github.com/ada-url/ada.git
     GIT_TAG c30382ee3fd4cb05be2d8302113ef172d60d064f
-    GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(ada)
 
@@ -28,10 +28,10 @@ target_link_libraries(nova_native INTERFACE nova_core_cpp)
 target_include_directories(nova_native INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 
 if(BUILD_TESTING AND NOT ANDROID)
-    enable_testing()
     add_executable(nova_core_test tests/nova_core_test.cpp)
     target_link_libraries(nova_core_test PRIVATE nova_core_cpp)
     target_compile_definitions(nova_core_test PRIVATE
-        NOVA_NAVIGATION_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/navigation.tsv")
+        NOVA_NAVIGATION_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/navigation.tsv"
+        NOVA_HANDOFF_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/handoff.tsv")
     add_test(NAME nova_core_test COMMAND nova_core_test)
 endif()
