@@ -295,7 +295,7 @@ internal class GuestTorIsolationRelay(
             clientPassword = null
             pendingSiteNavigation = null
             identityNonce = randomToken()
-            generation += 1L
+            if (!advanceGenerationLocked()) return false
             val stale = snapshotSockets()
 
             if (rsaAuthenticator.rotateRelayIdentity()) {

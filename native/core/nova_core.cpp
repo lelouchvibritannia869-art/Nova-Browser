@@ -218,6 +218,23 @@ extern "C" char *nova_guest_tor_canonical_site_n(const char *site, std::size_t s
             else if (byte >= 0x80 || ch == '/' || ch == '\\' || ch == '@' || ch == '%' || ch == '?' || ch == '#') return nullptr;
         }
         if (value.empty() || value.front() == '.' || value.back() == '.') return nullptr;
+        if (std::all_of(value.begin(), value.end(), [](unsigned char ch) { return (ch >= '0' && ch <= '9') || ch == '.'; })) {
+            std::size_t start = 0;
+            std::size_t parts = 0;
+            while (start < value.size()) {
+                const auto end = value.find('.', start);
+                const auto part = std::string_view(value).substr(start, end == std::string::npos ? value.size() - start : end - start);
+                if (part.empty() || part.size() > 3 || (part.size() > 1 && part.front() == '0') ||
+                    !std::all_of(part.begin(), part.end(), [](unsigned char ch) { return ch >= '0' && ch <= '9'; })) return nullptr;
+                unsigned int octet = 0;
+                for (const auto ch : part) octet = octet * 10 + static_cast<unsigned int>(ch - '0');
+                if (octet > 255) return nullptr;
+                ++parts;
+                if (end == std::string::npos) break;
+                start = end + 1;
+            }
+            return parts == 4 ? duplicate_string(value) : nullptr;
+        }
         if (value.find(':') != std::string::npos) {
             if (!std::all_of(value.begin(), value.end(), [](unsigned char ch) {
                 return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || ch == ':' || ch == '.';

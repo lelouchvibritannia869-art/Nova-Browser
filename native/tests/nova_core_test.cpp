@@ -110,6 +110,9 @@ static void test_guest_tor_native_policy() {
     assert(site != nullptr && std::string(site) == "tenant.github.io"); nova_string_free(site);
     site = nova_guest_tor_canonical_site_n("service.onion", 13);
     assert(site != nullptr && std::string(site) == "service.onion"); nova_string_free(site);
+    site = nova_guest_tor_canonical_site_n("8.8.8.8", 7);
+    assert(site != nullptr && std::string(site) == "8.8.8.8"); nova_string_free(site);
+    assert(nova_guest_tor_canonical_site_n("08.8.8.8", 8) == nullptr);
     assert(nova_guest_tor_canonical_site_n("bad..example", 12) == nullptr);
     assert(nova_guest_tor_canonical_site_n("example.com/path", 16) == nullptr);
     assert(nova_guest_tor_canonical_site_n("", 0) == nullptr);
