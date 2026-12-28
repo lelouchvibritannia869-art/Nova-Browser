@@ -27,7 +27,7 @@ Closing Private or Guest requests cleanup of its ephemeral Gecko context. GeckoV
 
 ## Privacy and network language
 
-- 1VPN is a browser-scoped proxy for Normal Cefrium tabs, not Android `VpnService` and not a system-wide VPN. It does not route unrelated app traffic, account sync, or all browser engine traffic. The free tier is third-party-operated and uses shared credentials embedded in Nova. Enabling it requires an explicit disclosure acknowledgement: proxy discovery exposes the user's public IP to `1vpn.org`, and the proxy can observe destination and connection metadata. Nova makes no provider no-logs or anonymity claim.
+- 1VPN is a browser-scoped proxy for Normal Cefrium tabs, not Android `VpnService` and not a system-wide VPN. It does not route unrelated app traffic, account sync, or all browser engine traffic.
 - Guest mode uses the embedded Tor service through GeckoView. This does not make Nova equivalent to Tor Browser and has not passed an anonymity audit.
 - Nova Shield combines engine-specific tracking protections, secure DNS and best-effort filtering. It is not complete ad blocking and does not provide identical protections in every engine.
 - Secure DNS, 1VPN and Guest Tor are separate controls with different routes and failure behavior.
@@ -46,7 +46,7 @@ Closing Private or Guest requests cleanup of its ephemeral Gecko context. GeckoV
 ## Deliberately unavailable or incomplete
 
 - No split-view browser is present on the audited `main` source.
-- There is no unified site-permission manager or complete permission-revocation surface across engines.
+- There is no unified site-permission manager or complete permission-revocation surface across engines. Popup/new-window requests from the Normal GeckoView engine are currently declined safely; they are not yet integrated with BrowserTabManager.
 - Arbitrary user wallpaper is not supported; the start page exposes built-in appearance choices.
 - GeckoView offline capture and reverse engine handoff are not implemented.
 - Android-wide VPN routing, complete per-site privacy parity, complete ad blocking and Tor Browser equivalence are not product claims.

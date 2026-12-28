@@ -186,41 +186,12 @@ class GeckoBrowserEngine(
             }
 
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
-                // Tabs are owned by the app shell. Replace the visible session until a
-                // dedicated target=_blank tab flow is available.
-                val nextSession = GeckoSession(sessionSettings)
-                configureSession(nextSession)
-                return runCatching {
-                    nextSession.open(runtime)
-                    GeckoPageReaderBridge.registerSession(nextSession, pageReaderOwnerId)
-                    GeckoFirewallBridge.registerSession(runtime, nextSession, appContext, privateBrowsing = privateMode)
-                    try {
-                        view.releaseSession()
-                        view.setSession(nextSession)
-                    } catch (error: Throwable) {
-                        runCatching { view.releaseSession() }
-                        runCatching { view.setSession(session) }
-                        GeckoPageReaderBridge.unregisterSession(nextSession)
-                        GeckoFirewallBridge.unregisterSession(nextSession)
-                        runCatching { nextSession.close() }
-                        throw error
-                    }
-                    GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
-                    GeckoPageReaderBridge.unregisterSession(session)
-                    GeckoFirewallBridge.unregisterSession(session)
-                    this@GeckoBrowserEngine.session = nextSession
-                    lastUrl = uri
-                    runCatching { session.close() }
-                    GeckoResult.fromValue(nextSession)
-                }.getOrElse { error ->
-                    GeckoPageReaderBridge.unregisterSession(nextSession)
-                    GeckoFirewallBridge.unregisterSession(nextSession)
-                    runCatching { nextSession.close() }
-                    onPageError?.invoke(uri)
-                    null
-                }
+                // GeckoView requires a newly-created, unopened session here. BrowserEngine
+                // currently has no tab-owner callback that can attach such a session to a
+                // distinct BrowserTab, so decline the popup instead of returning an already
+                // opened session and corrupting the current view's lifecycle.
+                return null
             }
-        }
         applyDesktopMode(target)
         target.promptDelegate = object : GeckoSession.PromptDelegate {
             override fun onFilePrompt(
