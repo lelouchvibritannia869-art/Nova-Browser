@@ -68,7 +68,7 @@ internal class BrowserDownloadPublisher(
         val mime = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
         val body = response.body
         confirmDownload(fileName, onApprove = {
-            if (body == null) {
+            val stream = body ?: run {
                 downloads.enqueue(sourceUrl, fileName)
                 return@confirmDownload
             }
@@ -82,13 +82,15 @@ internal class BrowserDownloadPublisher(
                 }
                 destination = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Unable to create Downloads entry")
                 val output = contentResolver.openOutputStream(destination!!) ?: error("Unable to open Downloads entry")
-                body.use { input -> output.use { input.copyTo(it) } }
+                output.use { outputStream -> stream.copyTo(outputStream) }
                 contentResolver.update(destination!!, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 downloads.recordCompleted(sourceUrl, fileName, destination.toString())
                 runOnUiThread { Toast.makeText(activity, "Saved to Downloads/Nova", Toast.LENGTH_LONG).show() }
             } catch (error: Exception) {
-                runCatching { body.close() }; destination?.let { runCatching { contentResolver.delete(it, null, null) } }
+                destination?.let { runCatching { contentResolver.delete(it, null, null) } }
                 runOnUiThread { Toast.makeText(activity, "Download failed: ${error.message ?: "storage error"}", Toast.LENGTH_LONG).show() }
+            } finally {
+                runCatching { stream.close() }
             }
         }
         }, onCancel = { runCatching { body?.close() } })
