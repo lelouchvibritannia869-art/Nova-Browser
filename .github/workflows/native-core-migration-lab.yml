@@ -65,7 +65,8 @@ jobs:
           find "$RUNNER_TEMP/nova-cpp-generated" -maxdepth 4 -type f -print
       - name: Record supervised transpiler outcome
         if: always()
-        run: echo "RustyCpp transpilation/checker outcome: ${{ steps.transpile.outcome }} (generated output is reviewed separately; failure does not bypass the handwritten parity gate)." >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "RustyCpp transpilation/checker outcome: ${{ steps.transpile.outcome }} (generated output is reviewed separately; failure does not bypass the handwritten parity gate)." >> "$GITHUB_STEP_SUMMARY"
       - name: Build and test CXX bridge smoke project
         working-directory: nova
         run: cargo test --manifest-path tools/native-migration-lab/cxx-bridge/Cargo.toml
