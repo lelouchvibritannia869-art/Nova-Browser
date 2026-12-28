@@ -87,6 +87,8 @@ class MainActivity : ComponentActivity() {
     internal lateinit var tabRepository: TabRepository
     internal lateinit var tabManager: BrowserTabManager
     internal val engines = linkedMapOf<String, BrowserEngine>()
+    internal val creatingEngineIds = mutableSetOf<String>()
+    internal val engineObservers = mutableMapOf<String, Pair<BrowserEngine, AutoCloseable>>()
     internal val invalidatedEngineIds = mutableSetOf<String>()
     internal val pageGenerations = mutableMapOf<String, Long>()
     internal val findInPageInvalidationRegistry = FindInPageInvalidationRegistry()
@@ -207,6 +209,41 @@ class MainActivity : ComponentActivity() {
     internal fun registerBrowserSyncReceiver() {
         if (browserSyncReceiver != null) return
         browserSyncReceiver = BrowserSyncReceiver(this, this::refreshTabsAfterBrowserSync).also { it.start() }
+    }
+
+    internal fun observeEngineState(tabId: String, engine: BrowserEngine) {
+        engineObservers.remove(tabId)?.second?.close()
+        val subscription = engine.observe { state ->
+            runOnUiThread {
+                if (!::tabManager.isInitialized) return@runOnUiThread
+                if (state.isClosed) {
+                    engineObservers[tabId]?.takeIf { it.first === engine }?.let { owned ->
+                        engineObservers.remove(tabId)
+                        owned.second.close()
+                    }
+                    return@runOnUiThread
+                }
+                if (engines[tabId] !== engine || tabManager.find(tabId) == null) return@runOnUiThread
+                val observedUrl = state.url?.takeIf { it.isNotBlank() }
+                val storedUrl = observedUrl?.let {
+                    if (it.startsWith("data:text/html;base64,")) NOVA_HOME_URL else it
+                }
+                tabManager.update(tabId) { tab ->
+                    tab.copy(
+                        url = storedUrl ?: tab.url,
+                        title = state.title.ifBlank { tab.title },
+                        isLoading = state.isLoading,
+                        progress = if (state.isLoading) 0 else 100,
+                        engine = engine.type
+                    )
+                }
+                if (tabManager.activeTabId == tabId) {
+                    if (storedUrl != null) currentUrl = storedUrl
+                    state.error?.let { failure -> status.text = "Couldn't load ${failure.url ?: currentUrl}" }
+                }
+            }
+        }
+        engineObservers[tabId] = engine to subscription
     }
 
     internal fun liveEngineLimit(): Int =
