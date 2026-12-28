@@ -108,18 +108,25 @@ Java_com_nova_browser_engine_NovaCore_nativeAbiVersion(JNIEnv *, jclass) {
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_nova_browser_engine_NovaCore_nativeResolveNavigation(
     JNIEnv *env, jclass, jstring input) {
-    auto utf8 = java_to_utf8(env, input);
-    if (!utf8) return nullptr;
+    char *resolved = nullptr;
+    try {
+        auto utf8 = java_to_utf8(env, input);
+        if (!utf8) return nullptr;
 
-    char *resolved = nova_resolve_navigation(utf8->c_str());
-    if (resolved == nullptr) return nullptr;
+        resolved = nova_resolve_navigation(utf8->c_str());
+        if (resolved == nullptr) return nullptr;
 
-    const std::string_view result(resolved);
-    auto utf16 = utf8_to_java(result);
-    nova_string_free(resolved);
-    if (!utf16 || utf16->size() > static_cast<std::size_t>(std::numeric_limits<jsize>::max()))
+        auto utf16 = utf8_to_java(std::string_view(resolved));
+        nova_string_free(resolved);
+        resolved = nullptr;
+
+        if (!utf16 || utf16->size() > static_cast<std::size_t>(std::numeric_limits<jsize>::max()))
+            return nullptr;
+
+        return env->NewString(reinterpret_cast<const jchar *>(utf16->data()),
+                              static_cast<jsize>(utf16->size()));
+    } catch (...) {
+        if (resolved != nullptr) nova_string_free(resolved);
         return nullptr;
-
-    return env->NewString(reinterpret_cast<const jchar *>(utf16->data()),
-                          static_cast<jsize>(utf16->size()));
+    }
 }
