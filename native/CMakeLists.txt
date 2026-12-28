@@ -39,6 +39,11 @@ FetchContent_MakeAvailable(mbedtls)
 add_library(nova_core_cpp STATIC core/nova_core.cpp)
 target_include_directories(nova_core_cpp PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(nova_core_cpp PUBLIC ada::ada tfpsacrypto)
+target_include_directories(nova_core_cpp PRIVATE
+    ${mbedtls_SOURCE_DIR}/include
+    ${mbedtls_SOURCE_DIR}/tf-psa-crypto/include
+    ${mbedtls_SOURCE_DIR}/tf-psa-crypto/drivers/builtin/include
+)
 target_compile_features(nova_core_cpp PUBLIC cxx_std_20)
 
 add_library(nova_native INTERFACE)
