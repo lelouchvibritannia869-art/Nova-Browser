@@ -5,7 +5,7 @@
 - Project: https://github.com/ada-url/ada
 - Version: 3.4.0
 - Pinned commit: `c30382ee3fd4cb05be2d8302113ef172d60d064f`
-- License: MIT
+- Upstream licensing: dual-licensed under Apache-2.0 or MIT; Nova uses the MIT option.
 
 Copyright 2023 Yagiz Nizipli and Daniel Lemire
 
