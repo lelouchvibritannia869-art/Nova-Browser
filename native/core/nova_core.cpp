@@ -1,9 +1,10 @@
 #include "nova_core.h"
 
+extern "C" {
 #include <ada_c.h>
+}
 
 #include <algorithm>
-#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
