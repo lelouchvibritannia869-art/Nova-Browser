@@ -116,7 +116,11 @@ object EphemeralContextRegistry {
         // A tab close retires exactly one context. Replaying the entire historical
         // journal for every close made cleanup cost grow with the number of old IDs.
         // The complete journal is still retried once at the next process launch.
-        attemptCleanup(context, oldId)
+        if (attemptCleanup(context, oldId)) {
+            val remaining = LinkedHashSet<String>(prefs(context).getStringSet(KEY_PENDING, emptySet()).orEmpty())
+            remaining.remove(oldId)
+            prefs(context).edit().putStringSet(KEY_PENDING, remaining).commit()
+        }
         if (mode == TabMode.PRIVATE) privateId = newId("private") else guestId = newId("guest")
         persistActive(context)
     }
@@ -135,22 +139,29 @@ object EphemeralContextRegistry {
 
     private fun attemptPendingCleanup(context: Context) {
         val pending = LinkedHashSet<String>(prefs(context).getStringSet(KEY_PENDING, emptySet()).orEmpty())
-        attemptCleanup(context, pending)
+        val dispatched = attemptCleanup(context, pending)
+        if (dispatched.isNotEmpty()) {
+            // The API has no completion signal, so this records successful dispatch,
+            // not proof of secure erasure. Retain only IDs whose dispatch failed; this
+            // prevents a completed cleanup request from starting Gecko on every later
+            // Cefrium-only launch.
+            val remaining = pending - dispatched
+            prefs(context).edit().putStringSet(KEY_PENDING, remaining).commit()
+        }
     }
 
-    private fun attemptCleanup(context: Context, contextId: String) =
-        attemptCleanup(context, setOf(contextId))
+    private fun attemptCleanup(context: Context, contextId: String): Boolean =
+        contextId in attemptCleanup(context, setOf(contextId))
 
-    private fun attemptCleanup(context: Context, contextIds: Set<String>) {
-        if (contextIds.isEmpty()) return
+    private fun attemptCleanup(context: Context, contextIds: Set<String>): Set<String> {
+        if (contextIds.isEmpty()) return emptySet()
         val storage = runCatching {
             GeckoRuntime.getDefault(context.applicationContext).getStorageController()
-        }.getOrNull() ?: return
-        contextIds.forEach { id ->
-            // GeckoView 149 exposes no completion callback/result for this void API.
-            // A normal return only means dispatch; it is not proof of deletion.
-            // Keep every retired ID durable and reissue cleanup on later launches.
-            runCatching { storage.clearDataForSessionContext(id) }
+        }.getOrNull() ?: return emptySet()
+        return contextIds.filterTo(LinkedHashSet()) { id ->
+            // GeckoView exposes no completion callback/result for this void API.
+            // A normal return means dispatch only; it is not proof of deletion.
+            runCatching { storage.clearDataForSessionContext(id); true }.getOrDefault(false)
         }
     }
 
