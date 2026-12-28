@@ -1,5 +1,6 @@
 package com.nova.browser
 
+import android.app.AlertDialog
 import android.app.PictureInPictureParams
 import android.net.Uri
 import android.util.Rational
@@ -67,8 +68,21 @@ internal fun MainActivity.downloadCurrentPage() {
         Toast.makeText(this, "Downloads are paused while 1VPN is enabled because Android Download Manager cannot preserve the browser proxy route.", Toast.LENGTH_LONG).show()
         return
     }
-    val id = downloads.enqueue(currentUrl, currentUrl)
-    Toast.makeText(this, if (id == null) "This page cannot be downloaded" else "Download started", Toast.LENGTH_SHORT).show()
+
+    val active = tabManager.active() ?: return
+    val displayName = active.title.takeIf { it.isNotBlank() && it != active.url }
+        ?: Uri.parse(currentUrl).lastPathSegment?.takeIf { it.isNotBlank() }
+        ?: "Nova download"
+    AlertDialog.Builder(this)
+        .setTitle("Download file?")
+        .setMessage("Download the current page using Android Download Manager?\n\n$displayName")
+        .setPositiveButton("Download") { _, _ ->
+            if (isFinishing || isDestroyed || tabManager.active()?.id != active.id) return@setPositiveButton
+            val id = downloads.enqueue(currentUrl, displayName)
+            Toast.makeText(this, if (id == null) "This page cannot be downloaded" else "Download started", Toast.LENGTH_SHORT).show()
+        }
+        .setNegativeButton("Cancel", null)
+        .show()
 }
 
 internal fun MainActivity.enterBrowserPictureInPicture() {
