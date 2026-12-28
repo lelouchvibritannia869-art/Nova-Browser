@@ -185,7 +185,7 @@ class CefriumBrowserEngine(
                 val source = chunk.asReadOnlyBuffer()
                 val size = source.remaining()
                 if (size <= 0) return
-                state.bufferedBytes.addAndGet(size.toLong())
+                if (!state.reserveBytes(size.toLong())) return
                 val bytes = ByteArray(size)
                 source.get(bytes)
                 val output = state.buffers.computeIfAbsent(normalizedUrl) { ByteArrayOutputStream() }
@@ -537,7 +537,7 @@ class CefriumBrowserEngine(
         captureState = null
         if (!state.mainFrameSucceeded || state.overflow || state.resources[state.targetUrl] == null) {
             val reason = when {
-                state.overflow -> "The page exceeded the offline capture resource-count limit (512 resources)"
+                state.overflow -> "The page exceeded the offline capture resource or memory limit (512 resources or 16 MiB)"
                 !state.mainFrameSucceeded -> "The page did not finish loading successfully"
                 else -> "The main page response was not captured; try reloading and saving again"
             }

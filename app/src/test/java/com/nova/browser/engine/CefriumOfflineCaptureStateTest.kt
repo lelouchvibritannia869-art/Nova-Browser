@@ -23,4 +23,16 @@ class CefriumOfflineCaptureStateTest {
         assertEquals(1, state.owners.size)
         assertEquals("https://page.example/redirected", state.owners["https://cdn.example/app.js"])
     }
+
+    @Test fun capturePayloadStopsAtTheByteBudgetAndClearsBufferedData() {
+        val state = CefriumOfflineCaptureState("https://page.example", "Page")
+        assertTrue(state.reserveBytes(CefriumOfflineCaptureState.MAX_CAPTURE_BYTES - 1L))
+        assertEquals(CefriumOfflineCaptureState.MAX_CAPTURE_BYTES - 1L, state.bufferedBytes.get())
+
+        assertFalse(state.reserveBytes(2L))
+        assertTrue(state.overflow)
+        assertEquals(0L, state.bufferedBytes.get())
+        assertTrue(state.buffers.isEmpty())
+        assertTrue(state.resources.isEmpty())
+    }
 }
