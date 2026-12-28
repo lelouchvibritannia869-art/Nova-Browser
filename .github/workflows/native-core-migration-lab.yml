@@ -143,15 +143,16 @@ jobs:
       - name: Run Clang static analyzer
         run: clang-tidy-18 -p "$RUNNER_TEMP/nova-static-build" --checks='clang-analyzer-*' --warnings-as-errors='clang-analyzer-*' native/core/nova_core.cpp
       - name: Run Cppcheck
-        run: cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++20 --inline-suppr --suppress=missingIncludeSystem -I native/include native/core/nova_core.cpp native/tests/nova_core_test.cpp
+        run: cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++20 --inline-suppr --suppress=missingIncludeSystem -I native/include -I "$RUNNER_TEMP/nova-static-build/_deps/ada-src/include" native/core/nova_core.cpp native/tests/nova_core_test.cpp
       - name: Generate ClangFormat review report
         run: |
           set -e
-          : > "$RUNNER_TEMP/clang-format-report.xml"
+          mkdir -p "$RUNNER_TEMP/clang-format-review"
           for file in native/include/nova_core.h native/core/nova_core.cpp native/tests/nova_core_test.cpp native/benchmarks/nova_core_benchmark.cpp app/src/main/cpp/nova_jni.cpp; do
-            clang-format-18 --style=Google --output-replacements-xml "$file" >> "$RUNNER_TEMP/clang-format-report.xml"
+            report_name="${file//\//_}.xml"
+            clang-format-18 --style=Google --output-replacements-xml "$file" > "$RUNNER_TEMP/clang-format-review/$report_name"
           done
-          if grep -q '<replacement ' "$RUNNER_TEMP/clang-format-report.xml"; then
+          if grep -R -q '<replacement ' "$RUNNER_TEMP/clang-format-review"; then
             echo "ClangFormat identified style-only suggestions; these are advisory and do not rewrite production files."
             echo "Formatting suggestions were generated; inspect the artifact before applying." >> "$GITHUB_STEP_SUMMARY"
           else
@@ -162,7 +163,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nova-cpp-clang-format-review
-          path: ${{ runner.temp }}/clang-format-report.xml
+          path: ${{ runner.temp }}/clang-format-review/
           if-no-files-found: warn
           retention-days: 14
 
