@@ -1133,6 +1133,7 @@ internal class GuestTorIsolationRelay(
     }
 
     private fun isolationUsername(context: SiteContext): ByteArray {
+        NovaCore.guestTorIsolationUsername(context.site, context.nonce)?.let { return it }
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(context.nonce.toByteArray(StandardCharsets.US_ASCII), "HmacSHA256"))
         val digest = mac.doFinal(context.site.toByteArray(StandardCharsets.UTF_8))

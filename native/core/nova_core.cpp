@@ -2,6 +2,8 @@
 #include <ada.h>
 #include <arpa/inet.h>
 #include <array>
+#include <mbedtls/md.h>
+#include <mbedtls/platform_util.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -262,6 +264,30 @@ extern "C" char *nova_guest_tor_canonical_site_n(const char *site, std::size_t s
         if (std::all_of(last.begin(), last.end(), [](unsigned char ch) { return ch >= '0' && ch <= '9'; })) return nullptr;
         return duplicate_string(value);
     } catch (...) { return nullptr; }
+}
+
+extern "C" char *nova_guest_tor_isolation_username_n(
+    const char *site, std::size_t site_length, const char *nonce, std::size_t nonce_length) {
+    if (site == nullptr || nonce == nullptr || site_length == 0 || site_length > 253 ||
+        nonce_length == 0 || nonce_length > 255) return nullptr;
+    std::array<unsigned char, 32> digest{};
+    static constexpr char hex[] = "0123456789abcdef";
+    std::array<char, 65> encoded{};
+    const auto *info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+    if (info == nullptr) return nullptr;
+    const int status = mbedtls_md_hmac(
+        info, reinterpret_cast<const unsigned char *>(nonce), nonce_length,
+        reinterpret_cast<const unsigned char *>(site), site_length, digest.data());
+    if (status != 0) {
+        mbedtls_platform_zeroize(digest.data(), digest.size());
+        return nullptr;
+    }
+    for (std::size_t i = 0; i < digest.size(); ++i) {
+        encoded[i * 2] = hex[(digest[i] >> 4) & 0x0f];
+        encoded[i * 2 + 1] = hex[digest[i] & 0x0f];
+    }
+    mbedtls_platform_zeroize(digest.data(), digest.size());
+    return duplicate_string(std::string_view(encoded.data(), 64));
 }
 
 extern "C" char *nova_guest_tor_canonical_destination_n(const char *host, std::size_t host_length) {

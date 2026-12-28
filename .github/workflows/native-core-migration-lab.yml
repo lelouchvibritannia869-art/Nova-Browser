@@ -152,7 +152,7 @@ jobs:
       - name: Run Clang static analyzer
         run: clang-tidy-18 -p "$RUNNER_TEMP/nova-static-build" --checks='clang-analyzer-*' --warnings-as-errors='clang-analyzer-*' native/core/nova_core.cpp
       - name: Run Cppcheck
-        run: cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++20 --inline-suppr --suppress=missingIncludeSystem --suppress=duplInheritedMember:*/ada/* --suppress=accessMoved:*/ada/* --suppress=toomanyconfigs -I native/include -I "$RUNNER_TEMP/nova-static-build/_deps/ada-src/include" native/core/nova_core.cpp native/tests/nova_core_test.cpp
+        run: cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++20 --inline-suppr --suppress=missingIncludeSystem --suppress=duplInheritedMember:*/ada/* --suppress=accessMoved:*/ada/* --suppress=toomanyconfigs -I native/include -I "$RUNNER_TEMP/nova-static-build/_deps/ada-src/include" -I "$RUNNER_TEMP/nova-static-build/_deps/mbedtls-src/include" native/core/nova_core.cpp native/tests/nova_core_test.cpp
       - name: Generate ClangFormat review report
         run: |
           set -e
@@ -203,7 +203,7 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86_64; do
             so="$(find app/build/intermediates/cxx -path "*/obj/${abi}/libnova_jni.so" -print -quit)"
             test -n "$so" || { echo "Missing libnova_jni.so for ${abi}" >&2; exit 1; }
-            for symbol in Java_com_nova_browser_engine_NovaCore_nativeAbiVersion Java_com_nova_browser_engine_NovaCore_nativeResolveNavigation Java_com_nova_browser_engine_NovaCore_nativeCanHandoff Java_com_nova_browser_engine_NovaCore_nativeGuestTorShouldBlock Java_com_nova_browser_engine_NovaCore_nativeGuestTorRouteDecision Java_com_nova_browser_engine_NovaCore_nativeGuestTorRelayAdmit Java_com_nova_browser_engine_NovaCore_nativeNextGuestTorGeneration Java_com_nova_browser_engine_NovaCore_nativeGuestTorGenerationMatches Java_com_nova_browser_engine_NovaCore_nativeCanonicalGuestTorSite Java_com_nova_browser_engine_NovaCore_nativeCanonicalGuestTorDestination; do
+            for symbol in Java_com_nova_browser_engine_NovaCore_nativeAbiVersion Java_com_nova_browser_engine_NovaCore_nativeResolveNavigation Java_com_nova_browser_engine_NovaCore_nativeCanHandoff Java_com_nova_browser_engine_NovaCore_nativeGuestTorShouldBlock Java_com_nova_browser_engine_NovaCore_nativeGuestTorRouteDecision Java_com_nova_browser_engine_NovaCore_nativeGuestTorRelayAdmit Java_com_nova_browser_engine_NovaCore_nativeNextGuestTorGeneration Java_com_nova_browser_engine_NovaCore_nativeGuestTorGenerationMatches Java_com_nova_browser_engine_NovaCore_nativeCanonicalGuestTorSite Java_com_nova_browser_engine_NovaCore_nativeCanonicalGuestTorDestination Java_com_nova_browser_engine_NovaCore_nativeGuestTorIsolationUsername; do
               "$nm" -D --defined-only "$so" | grep -Fq "$symbol" || {
                 echo "Missing JNI export $symbol in $abi" >&2
                 exit 1

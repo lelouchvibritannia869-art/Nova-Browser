@@ -18,9 +18,21 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(ada)
 
+set(MBEDTLS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(MBEDTLS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(MBEDTLS_INSTALL OFF CACHE BOOL "" FORCE)
+set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    mbedtls
+    GIT_REPOSITORY https://github.com/Mbed-TLS/mbedtls.git
+    GIT_TAG v3.6.2
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(mbedtls)
+
 add_library(nova_core_cpp STATIC core/nova_core.cpp)
 target_include_directories(nova_core_cpp PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(nova_core_cpp PUBLIC ada::ada)
+target_link_libraries(nova_core_cpp PUBLIC ada::ada mbedcrypto)
 target_compile_features(nova_core_cpp PUBLIC cxx_std_20)
 
 add_library(nova_native INTERFACE)

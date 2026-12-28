@@ -132,6 +132,14 @@ static void test_guest_tor_native_policy() {
     assert(nova_guest_tor_canonical_destination_n("0x7f000001", 10) == nullptr);
     assert(nova_guest_tor_canonical_destination_n("localhost", 9) == nullptr);
     assert(nova_guest_tor_canonical_destination_n("bad..example", 12) == nullptr);
+    const std::string hmac_site = "The quick brown fox jumps over the lazy dog";
+    const std::string hmac_key = "key";
+    char *username = nova_guest_tor_isolation_username_n(
+        hmac_site.data(), hmac_site.size(), hmac_key.data(), hmac_key.size());
+    assert(username != nullptr);
+    assert(std::string(username) == "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8");
+    nova_string_free(username);
+    assert(nova_guest_tor_isolation_username_n(nullptr, 0, hmac_key.data(), hmac_key.size()) == nullptr);
 }
 
 static void test_invalid_utf8_is_rejected() {

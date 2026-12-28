@@ -2,6 +2,7 @@
 #include "nova_core.h"
 
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <string>
@@ -125,6 +126,32 @@ Java_com_nova_browser_engine_NovaCore_nativeGuestTorGenerationMatches(JNIEnv *, 
     if (current < 0 || candidate < 0) return JNI_FALSE;
     return nova_guest_tor_generation_matches(static_cast<std::uint64_t>(current), static_cast<std::uint64_t>(candidate)) == 1 ? JNI_TRUE : JNI_FALSE;
 }
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_nova_browser_engine_NovaCore_nativeGuestTorIsolationUsername(JNIEnv *env, jclass, jstring site, jstring nonce) {
+    char *username = nullptr;
+    try {
+        const auto siteUtf8 = java_to_utf8(env, site);
+        const auto nonceUtf8 = java_to_utf8(env, nonce);
+        if (!siteUtf8 || !nonceUtf8) return nullptr;
+        username = nova_guest_tor_isolation_username_n(
+            siteUtf8->data(), siteUtf8->size(), nonceUtf8->data(), nonceUtf8->size());
+        if (username == nullptr) return nullptr;
+        const auto length = std::strlen(username);
+        if (length > static_cast<std::size_t>(std::numeric_limits<jsize>::max())) {
+            nova_string_free(username);
+            return nullptr;
+        }
+        auto result = env->NewByteArray(static_cast<jsize>(length));
+        if (result != nullptr) env->SetByteArrayRegion(result, 0, static_cast<jsize>(length),
+            reinterpret_cast<const jbyte *>(username));
+        nova_string_free(username);
+        return result;
+    } catch (...) {
+        if (username != nullptr) nova_string_free(username);
+        return nullptr;
+    }
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_nova_browser_engine_NovaCore_nativeCanonicalGuestTorDestination(JNIEnv *env, jclass, jstring host) {
     char *canonical = nullptr;

@@ -52,3 +52,5 @@ The C ABI is now version 2. Native tests cover route matrices, fail-closed reque
 
 
 Phase 3 also moves the non-resolving destination-host policy into C++: strict IPv4/IPv6 parsing, mapped/compatible IPv4 normalization, private/loopback/link-local/CGNAT/multicast rejection, malformed numeric-address rejection, and local-name rejection. Kotlin performs Android's IDNA conversion and delegates the canonical ASCII host to JNI. The JVM-only fallback remains for local unit tests when the Android native library is unavailable.
+
+Phase 4 also derives the per-destination SOCKS isolation username in native code using Mbed TLS HMAC-SHA-256. The 256-bit session nonce remains the HMAC key and the canonical destination-site key remains the message, preserving the existing wire identity. Digest scratch memory is zeroized after encoding. Mbed TLS is pinned to the 3.6.2 release and used as a vetted crypto implementation; RSA-PSS/OAEP and AES-GCM relay bootstrap remain on Android/JVM providers.
