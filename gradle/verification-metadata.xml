@@ -4681,5 +4681,10 @@
             <sha256 value="3c823279356b64f4215a8c6cb1e6bfa60c533351a651786ad6fa69ad001ef1b1" origin="Publisher checksum"/>
          </artifact>
       </component>
+         <component group="org.jetbrains.kotlin" name="kotlin-bom" version="1.8.0">
+         <artifact name="kotlin-bom-1.8.0.pom">
+            <sha1 value="a253c3d63fcb05f163a105ea92a35d9ba2f71ce6" origin="Publisher checksum"/>
+         </artifact>
+      </component>
    </components>
 </verification-metadata>
