@@ -16,4 +16,4 @@ corrosion_import_crate(
 
 add_executable(corrosion_smoke main.cpp)
 target_compile_features(corrosion_smoke PRIVATE cxx_std_20)
-target_link_libraries(corrosion_smoke PRIVATE nova-migration-cxx-smoke)
+target_link_libraries(corrosion_smoke PRIVATE nova_migration_cxx_smoke)
