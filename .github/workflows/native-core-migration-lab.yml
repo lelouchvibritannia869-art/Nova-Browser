@@ -196,6 +196,8 @@ jobs:
         run: sdkmanager --channel=3 "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-37.2"
       - name: Build Android APK splits and native libraries
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+      - name: Run Kotlin/JVM regression tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
       - name: Verify all three native ABI outputs and JNI exports
         run: |
           nm="$(find "$ANDROID_SDK_ROOT/ndk" -path '*/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm' -print -quit)"
