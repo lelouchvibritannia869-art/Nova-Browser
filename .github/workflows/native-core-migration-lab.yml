@@ -114,8 +114,8 @@ jobs:
         uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
-      - name: Install pinned Android NDK and CMake
-        run: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-37"
+      - name: Install pinned Android NDK, CMake, and compile SDK
+        run: sdkmanager --channel=3 "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-37.2"
       - name: Build Android APK splits and native libraries
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
       - name: Verify all three native ABI outputs
