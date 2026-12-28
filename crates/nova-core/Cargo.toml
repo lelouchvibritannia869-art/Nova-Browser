@@ -6,7 +6,7 @@ license = "MPL-2.0"
 description = "Shared policy and navigation core for Nova Browser"
 
 [lib]
-crate-type = ["rlib", "cdylib", "staticlib"]
+crate-type = ["rlib"]
 
 [dependencies]
 url = "2.5"
