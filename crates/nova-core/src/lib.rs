@@ -141,7 +141,7 @@ mod tests {
         const FIXTURES: &str = include_str!("../../../native/tests/fixtures/navigation.tsv");
         let mut count = 0;
         for line in FIXTURES.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
-            let (input, expected) = line.split_once('\\t').expect("navigation fixture must have two columns");
+            let (input, expected) = line.split_once('\t').expect("navigation fixture must have two columns");
             let actual = match resolve_navigation(input, "https://www.google.com/search") {
                 Ok(NavigationTarget::Web(url)) => url.to_string(),
                 Ok(NavigationTarget::Search(query)) => format!("SEARCH:{query}"),
@@ -158,7 +158,7 @@ mod tests {
         const FIXTURES: &str = include_str!("../../../native/tests/fixtures/handoff.tsv");
         let mut count = 0;
         for line in FIXTURES.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
-            let mut columns = line.splitn(3, '\\t');
+            let mut columns = line.splitn(3, '\t');
             let method = columns.next().expect("method column");
             let input = columns.next().expect("URL column");
             let expected = columns.next().expect("expected-result column");
