@@ -124,6 +124,48 @@ jobs:
       - name: Benchmark Rust reference with equivalent C ABI allocations
         run: cargo run --release --example navigation_benchmark --manifest-path crates/nova-core/Cargo.toml
 
+
+  native-static-analysis:
+    name: C++ static analysis and formatting review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Check out Nova
+        uses: actions/checkout@v4
+      - name: Install Clang and Cppcheck tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 clang-tidy-18 clang-format-18 cppcheck cmake ninja-build
+      - name: Configure C++20 compile database
+        run: cmake -S native -B "$RUNNER_TEMP/nova-static-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CXX_COMPILER=clang++-18
+      - name: Build C++ core and tests
+        run: cmake --build "$RUNNER_TEMP/nova-static-build" --parallel 2
+      - name: Run Clang static analyzer
+        run: clang-tidy-18 -p "$RUNNER_TEMP/nova-static-build" --checks='clang-analyzer-*' --warnings-as-errors='clang-analyzer-*' native/core/nova_core.cpp
+      - name: Run Cppcheck
+        run: cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++20 --inline-suppr --suppress=missingIncludeSystem -I native/include native/core/nova_core.cpp native/tests/nova_core_test.cpp
+      - name: Generate ClangFormat review report
+        run: |
+          set -e
+          : > "$RUNNER_TEMP/clang-format-report.xml"
+          for file in native/include/nova_core.h native/core/nova_core.cpp native/tests/nova_core_test.cpp native/benchmarks/nova_core_benchmark.cpp app/src/main/cpp/nova_jni.cpp; do
+            clang-format-18 --style=Google --output-replacements-xml "$file" >> "$RUNNER_TEMP/clang-format-report.xml"
+          done
+          if grep -q '<replacement ' "$RUNNER_TEMP/clang-format-report.xml"; then
+            echo "ClangFormat identified style-only suggestions; these are advisory and do not rewrite production files."
+            echo "Formatting suggestions were generated; inspect the artifact before applying." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ClangFormat found no changes." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload ClangFormat review report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-cpp-clang-format-review
+          path: ${{ runner.temp }}/clang-format-report.xml
+          if-no-files-found: warn
+          retention-days: 14
+
   android-abis:
     name: Android NDK build for all configured ABIs
     runs-on: ubuntu-24.04

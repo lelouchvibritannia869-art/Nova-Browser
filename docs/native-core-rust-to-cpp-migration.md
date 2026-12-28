@@ -10,6 +10,8 @@ The isolated workflow `.github/workflows/native-core-migration-lab.yml` evaluate
 
 The production C++20 core uses [Ada URL](https://github.com/ada-url/ada), pinned to commit `c30382ee3fd4cb05be2d8302113ef172d60d064f`. Ada is a WHATWG URL parser; shared fixtures compare its behavior with the existing Rust `url` crate implementation.
 
+The seven supervised open-source components are RustyCpp, CXX, Corrosion, Ada URL, Clang-Tidy, Cppcheck, and ClangFormat. The first three are isolated migration/build experiments; Ada URL is the production parser; the final three provide static analysis and an advisory formatting report. No tool's generated output is applied automatically.
+
 ## Software migration
 
 1. Established a versioned C ABI in `native/include/nova_core.h`.
