@@ -18,6 +18,21 @@
 
 namespace {
 
+bool is_ascii_digit(unsigned char ch) noexcept { return ch >= '0' && ch <= '9'; }
+bool is_ascii_digit_or_dot(unsigned char ch) noexcept { return is_ascii_digit(ch) || ch == '.'; }
+bool is_ascii_hex_digit(unsigned char ch) noexcept {
+    return is_ascii_digit(ch) || (ch >= 'a' && ch <= 'f');
+}
+bool is_ipv6_host_char(unsigned char ch) noexcept {
+    return is_ascii_hex_digit(ch) || ch == ':' || ch == '.';
+}
+bool is_domain_label_char(unsigned char ch) noexcept {
+    return (ch >= 'a' && ch <= 'z') || is_ascii_digit(ch) || ch == '-';
+}
+bool is_zero_byte(unsigned char value) noexcept { return value == 0; }
+bool is_ff_byte(unsigned char value) noexcept { return value == 255; }
+
+
 bool decode_utf8(std::string_view value, std::size_t offset,
                  std::uint32_t &codepoint, std::size_t &width) noexcept {
     if (offset >= value.size()) return false;
@@ -222,14 +237,14 @@ extern "C" char *nova_guest_tor_canonical_site_n(const char *site, std::size_t s
             else if (byte >= 0x80 || ch == '/' || ch == '\\' || ch == '@' || ch == '%' || ch == '?' || ch == '#') return nullptr;
         }
         if (value.empty() || value.front() == '.' || value.back() == '.') return nullptr;
-        if (std::all_of(value.begin(), value.end(), [](unsigned char ch) { return (ch >= '0' && ch <= '9') || ch == '.'; })) {
+        if (std::all_of(value.begin(), value.end(), is_ascii_digit_or_dot)) {
             std::size_t start = 0;
             std::size_t parts = 0;
             while (start < value.size()) {
                 const auto end = value.find('.', start);
                 const auto part = std::string_view(value).substr(start, end == std::string::npos ? value.size() - start : end - start);
                 if (part.empty() || part.size() > 3 || (part.size() > 1 && part.front() == '0') ||
-                    !std::all_of(part.begin(), part.end(), [](unsigned char ch) { return ch >= '0' && ch <= '9'; })) return nullptr;
+                    !std::all_of(part.begin(), part.end(), is_ascii_digit)) return nullptr;
                 unsigned int octet = 0;
                 for (const auto ch : part) octet = octet * 10 + static_cast<unsigned int>(ch - '0');
                 if (octet > 255) return nullptr;
@@ -240,9 +255,7 @@ extern "C" char *nova_guest_tor_canonical_site_n(const char *site, std::size_t s
             return parts == 4 ? duplicate_string(value) : nullptr;
         }
         if (value.find(':') != std::string::npos) {
-            if (!std::all_of(value.begin(), value.end(), [](unsigned char ch) {
-                return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || ch == ':' || ch == '.';
-            })) return nullptr;
+            if (!std::all_of(value.begin(), value.end(), is_ipv6_host_char)) return nullptr;
             const std::string candidate = "http://[" + value + "]/";
             auto parsed = ada::parse<ada::url_aggregator>(std::string_view(candidate));
             if (!parsed || parsed->get_hostname().empty()) return nullptr;
@@ -253,15 +266,13 @@ extern "C" char *nova_guest_tor_canonical_site_n(const char *site, std::size_t s
             const auto end = value.find('.', start);
             const auto label = std::string_view(value).substr(start, end == std::string::npos ? value.size() - start : end - start);
             if (label.empty() || label.size() > 63 || label.front() == '-' || label.back() == '-') return nullptr;
-            if (!std::all_of(label.begin(), label.end(), [](unsigned char ch) {
-                return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-';
-            })) return nullptr;
+            if (!std::all_of(label.begin(), label.end(), is_domain_label_char)) return nullptr;
             if (end == std::string::npos) break;
             start = end + 1;
         }
         const auto dot = value.rfind('.');
         const auto last = value.substr(dot == std::string::npos ? 0 : dot + 1);
-        if (std::all_of(last.begin(), last.end(), [](unsigned char ch) { return ch >= '0' && ch <= '9'; })) return nullptr;
+        if (std::all_of(last.begin(), last.end(), is_ascii_digit)) return nullptr;
         return duplicate_string(value);
     } catch (...) { return nullptr; }
 }
@@ -307,9 +318,9 @@ extern "C" char *nova_guest_tor_canonical_destination_n(const char *host, std::s
         char rendered[INET6_ADDRSTRLEN]{};
         if (value.find(':') != std::string::npos) {
             if (inet_pton(AF_INET6, value.c_str(), bytes.data()) != 1) return nullptr;
-            const bool mapped = std::all_of(bytes.begin(), bytes.begin() + 10, [](unsigned char b) { return b == 0; }) &&
+            const bool mapped = std::all_of(bytes.begin(), bytes.begin() + 10, is_zero_byte) &&
                 bytes[10] == 0xff && bytes[11] == 0xff;
-            const bool compatible = std::all_of(bytes.begin(), bytes.begin() + 12, [](unsigned char b) { return b == 0; });
+            const bool compatible = std::all_of(bytes.begin(), bytes.begin() + 12, is_zero_byte);
             if (mapped || compatible) {
                 std::copy(bytes.begin() + 12, bytes.end(), ipv4.begin());
                 const auto first = ipv4[0], second = ipv4[1];
@@ -317,12 +328,12 @@ extern "C" char *nova_guest_tor_canonical_destination_n(const char *host, std::s
                     (first == 169 && second == 254) || (first == 172 && second >= 16 && second <= 31) ||
                     (first == 192 && second == 168) || (first == 100 && second >= 64 && second <= 127) ||
                     (first >= 224 && first <= 239) ||
-                    std::all_of(ipv4.begin(), ipv4.end(), [](unsigned char b) { return b == 255; });
+                    std::all_of(ipv4.begin(), ipv4.end(), is_ff_byte);
                 if (blocked || inet_ntop(AF_INET, ipv4.data(), rendered, sizeof(rendered)) == nullptr) return nullptr;
                 return duplicate_string(rendered);
             }
-            const bool unspecified = std::all_of(bytes.begin(), bytes.end(), [](unsigned char b) { return b == 0; });
-            const bool loopback = std::all_of(bytes.begin(), bytes.end() - 1, [](unsigned char b) { return b == 0; }) && bytes[15] == 1;
+            const bool unspecified = std::all_of(bytes.begin(), bytes.end(), is_zero_byte);
+            const bool loopback = std::all_of(bytes.begin(), bytes.end() - 1, is_zero_byte) && bytes[15] == 1;
             const bool unique_local = (bytes[0] & 0xfe) == 0xfc;
             const bool link_local = bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80;
             const bool site_local = bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0xc0;
@@ -359,9 +370,7 @@ extern "C" char *nova_guest_tor_canonical_destination_n(const char *host, std::s
         const auto last = value.substr(dot == std::string::npos ? 0 : dot + 1);
         if (std::all_of(last.begin(), last.end(), [](unsigned char ch) { return ch >= '0' && ch <= '9'; })) return nullptr;
         if (last.size() >= 2 && last[0] == '0' && last[1] == 'x' &&
-            std::all_of(last.begin() + 2, last.end(), [](unsigned char ch) {
-                return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
-            })) return nullptr;
+            std::all_of(last.begin() + 2, last.end(), is_ascii_hex_digit)) return nullptr;
         return duplicate_string(value);
     } catch (...) { return nullptr; }
 }
