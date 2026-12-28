@@ -1,0 +1,88 @@
+name: Native Core Migration Lab
+
+on:
+  push:
+    branches: [phase2/rust-to-cpp-core]
+    paths:
+      - '.github/workflows/native-core-migration-lab.yml'
+      - 'tools/native-migration-lab/**'
+      - 'crates/nova-core/**'
+      - 'docs/native-core-rust-to-cpp-migration.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-core-migration-lab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  migration-toolchain:
+    name: Build tools and evaluate Nova core
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out Nova
+        uses: actions/checkout@v4
+        with:
+          path: nova
+
+      - name: Check out pinned RustyCpp
+        uses: actions/checkout@v4
+        with:
+          repository: shuaimu/rusty-cpp
+          ref: 94baa1d97923ac94cf6eea8970f1f1bb64825fe6
+          path: rusty-cpp
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 llvm-18-dev libclang-18-dev libz3-dev cmake ninja-build
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build RustyCpp transpiler and checker
+        working-directory: rusty-cpp
+        run: |
+          cargo build --locked --release --bins
+          test -x target/release/rusty-cpp-transpiler
+          test -x target/release/rusty-cpp-checker
+          target/release/rusty-cpp-transpiler --help
+          target/release/rusty-cpp-checker --help
+
+      - name: Run existing Rust core tests (baseline)
+        working-directory: nova
+        run: cargo test --locked --manifest-path crates/nova-core/Cargo.toml
+
+      - name: Transpile the actual Nova core crate
+        working-directory: nova
+        run: |
+          mkdir -p "$RUNNER_TEMP/nova-cpp-generated"
+          "$GITHUB_WORKSPACE/rusty-cpp/target/release/rusty-cpp-transpiler" \
+            --crate crates/nova-core/Cargo.toml \
+            --output-dir "$RUNNER_TEMP/nova-cpp-generated"
+          find "$RUNNER_TEMP/nova-cpp-generated" -type f -maxdepth 4 -print
+
+      - name: Build and test CXX bridge smoke project
+        working-directory: nova
+        run: cargo test --locked --manifest-path tools/native-migration-lab/cxx-bridge/Cargo.toml
+
+      - name: Build and test Corrosion CMake integration smoke project
+        working-directory: nova
+        run: |
+          cmake -S tools/native-migration-lab/corrosion-smoke \
+            -B "$RUNNER_TEMP/corrosion-smoke-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++-18
+          cmake --build "$RUNNER_TEMP/corrosion-smoke-build" --parallel 2
+          "$RUNNER_TEMP/corrosion-smoke-build/corrosion_smoke"
+
+      - name: Upload generated translation for supervised review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-core-rusty-cpp-evaluation
+          path: ${{ runner.temp }}/nova-cpp-generated
+          if-no-files-found: warn
+          retention-days: 14
