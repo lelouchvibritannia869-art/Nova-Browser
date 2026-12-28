@@ -342,7 +342,7 @@ extern "C" char *nova_guest_tor_canonical_destination_n(const char *host, std::s
                 inet_ntop(AF_INET6, bytes.data(), rendered, sizeof(rendered)) == nullptr) return nullptr;
             return duplicate_string(rendered);
         }
-        if (std::all_of(value.begin(), value.end(), [](unsigned char ch) { return (ch >= '0' && ch <= '9') || ch == '.'; })) {
+        if (std::all_of(value.begin(), value.end(), is_ascii_digit_or_dot)) {
             if (inet_pton(AF_INET, value.c_str(), ipv4.data()) != 1) return nullptr;
             const auto first = ipv4[0], second = ipv4[1];
             const bool blocked = first == 0 || first == 10 || first == 127 ||
@@ -358,9 +358,7 @@ extern "C" char *nova_guest_tor_canonical_destination_n(const char *host, std::s
             const auto dot = value.find('.', start);
             const auto label = std::string_view(value).substr(start, dot == std::string::npos ? value.size() - start : dot - start);
             if (label.empty() || label.size() > 63 || label.front() == '-' || label.back() == '-') return nullptr;
-            if (!std::all_of(label.begin(), label.end(), [](unsigned char ch) {
-                return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-';
-            })) return nullptr;
+            if (!std::all_of(label.begin(), label.end(), is_domain_label_char)) return nullptr;
             if (dot == std::string::npos) break;
             start = dot + 1;
         }
@@ -368,7 +366,7 @@ extern "C" char *nova_guest_tor_canonical_destination_n(const char *host, std::s
             value.ends_with(".localdomain") || value == "local" || value.ends_with(".local")) return nullptr;
         const auto dot = value.rfind('.');
         const auto last = value.substr(dot == std::string::npos ? 0 : dot + 1);
-        if (std::all_of(last.begin(), last.end(), [](unsigned char ch) { return ch >= '0' && ch <= '9'; })) return nullptr;
+        if (std::all_of(last.begin(), last.end(), is_ascii_digit)) return nullptr;
         if (last.size() >= 2 && last[0] == '0' && last[1] == 'x' &&
             std::all_of(last.begin() + 2, last.end(), is_ascii_hex_digit)) return nullptr;
         return duplicate_string(value);
