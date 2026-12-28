@@ -150,7 +150,9 @@ class GeckoBrowserEngine(
                 val index = sessionState.currentIndex
                 if (index !in 0 until sessionState.size) return
                 val url = sessionState[index].uri
-                if (url.isNotBlank()) publishCurrentUrl(url)
+                // Session-state changes also occur after navigation state updates. They are not
+                // document-start events; publishing them as starts duplicates AI/history events.
+                if (url.isNotBlank() && url != "about:blank") lastUrl = url
             }
         }
         target.navigationDelegate = object : GeckoSession.NavigationDelegate {
