@@ -9,8 +9,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   release:
-    # PR builds never receive repository signing secrets. They publish an
-    # unsigned CI artifact; only a manually dispatched main-branch run may sign.
+    # PRs never receive repository signing secrets. They get an installable
+    # preview APK signed with a one-run key; only main can produce a stable
+    # production signature.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -33,7 +34,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
       - name: Build ABI-split release APKs
         run: ./gradlew --no-daemon :app:assembleRelease
-      - name: Detect signing configuration
+      - name: Detect production signing configuration
         id: signing
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         env:
@@ -44,27 +45,54 @@ jobs:
         shell: bash
         run: |
           if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEY_ALIAS" && -n "$ANDROID_KEYSTORE_PASSWORD" && -n "$ANDROID_KEY_PASSWORD" ]]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/nova-release.jks"
+            key_path="$RUNNER_TEMP/nova-production.jks"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$key_path"
+            {
+              echo "NOVA_KEYSTORE_PATH=$key_path"
+              echo "NOVA_KEY_ALIAS=$ANDROID_KEY_ALIAS"
+              echo "NOVA_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+              echo "NOVA_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Signing secrets are absent; this run will publish unsigned APKs, not store-ready packages."
+            echo "::notice::Production signing secrets are absent; creating a temporary installable preview signature instead."
           fi
+      - name: Generate one-run preview signing key
+        id: preview
+        if: steps.signing.outputs.signed != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          key_path="$RUNNER_TEMP/nova-preview.jks"
+          store_pass="$(openssl rand -hex 32)"
+          key_pass="$(openssl rand -hex 32)"
+          echo "::add-mask::$store_pass"
+          echo "::add-mask::$key_pass"
+          keytool -genkeypair -noprompt -storetype JKS -keystore "$key_path" -alias nova-preview -keyalg RSA -keysize 2048 -validity 7 -storepass "$store_pass" -keypass "$key_pass" -dname "CN=Nova Browser Preview,O=Nova Browser,C=US"
+          {
+            echo "NOVA_KEYSTORE_PATH=$key_path"
+            echo "NOVA_KEY_ALIAS=nova-preview"
+            echo "NOVA_KEYSTORE_PASSWORD=$store_pass"
+            echo "NOVA_KEY_PASSWORD=$key_pass"
+          } >> "$GITHUB_ENV"
+          echo "generated=true" >> "$GITHUB_OUTPUT"
       - name: Sign release APKs
-        if: steps.signing.outputs.signed == 'true'
+        if: steps.signing.outputs.signed == 'true' || steps.preview.outputs.generated == 'true'
         env:
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          NOVA_KEYSTORE_PATH: ${{ env.NOVA_KEYSTORE_PATH }}
+          NOVA_KEY_ALIAS: ${{ env.NOVA_KEY_ALIAS }}
+          NOVA_KEYSTORE_PASSWORD: ${{ env.NOVA_KEYSTORE_PASSWORD }}
+          NOVA_KEY_PASSWORD: ${{ env.NOVA_KEY_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
           for apk in app/build/outputs/apk/release/*.apk; do
             case "$apk" in
-              *-unsigned.apk) signed="${apk%-unsigned.apk}.apk" ;;
-              *) signed="${apk%.apk}-signed.apk" ;;
+              *-unsigned.apk) signed="${apk%-unsigned.apk}-preview.apk" ;;
+              *) signed="${apk%.apk}-preview.apk" ;;
             esac
-            "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$RUNNER_TEMP/nova-release.jks" --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out "$signed" "$apk"
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$NOVA_KEYSTORE_PATH" --ks-key-alias "$NOVA_KEY_ALIAS" --ks-pass env:NOVA_KEYSTORE_PASSWORD --key-pass env:NOVA_KEY_PASSWORD --out "$signed" "$apk"
             "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose "$signed"
             rm "$apk"
           done
@@ -87,9 +115,9 @@ jobs:
         id: artifact
         run: |
           if [[ "${{ steps.signing.outputs.signed }}" == "true" ]]; then
-            echo "label=signed" >> "$GITHUB_OUTPUT"
+            echo "label=production-signed" >> "$GITHUB_OUTPUT"
           else
-            echo "label=unsigned" >> "$GITHUB_OUTPUT"
+            echo "label=ephemeral-preview-signed" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
