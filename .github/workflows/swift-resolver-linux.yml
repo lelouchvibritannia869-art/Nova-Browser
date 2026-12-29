@@ -1,0 +1,29 @@
+name: Swift resolver tests (Linux fallback)
+on:
+  push:
+    branches:
+      - phase2/rust-to-cpp-core
+    paths:
+      - "platforms/ios/**"
+      - ".github/workflows/swift-resolver-linux.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: swift-resolver-linux-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  swift-resolver-tests:
+    name: Platform-independent Swift resolver tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Run Swift package tests in Linux container
+        shell: bash
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            swift:6.0-jammy \
+            swift test --package-path platforms/ios
