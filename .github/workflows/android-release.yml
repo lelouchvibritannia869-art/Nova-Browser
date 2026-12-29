@@ -69,7 +69,7 @@ jobs:
           key_pass="$(openssl rand -hex 32)"
           echo "::add-mask::$store_pass"
           echo "::add-mask::$key_pass"
-          keytool -genkeypair -noprompt -storetype JKS -keystore "$key_path" -alias nova-preview -keyalg RSA -keysize 2048 -validity 7 -storepass "$store_pass" -keypass "$key_pass" -dname "CN=Nova Browser Preview,O=Nova Browser,C=US"
+          keytool -genkeypair -noprompt -storetype JKS -keystore "$key_path" -alias nova-preview -keyalg RSA -keysize 2048 -validity 10000 -storepass "$store_pass" -keypass "$key_pass" -dname "CN=Nova Browser Preview,O=Nova Browser,C=US"
           {
             echo "NOVA_KEYSTORE_PATH=$key_path"
             echo "NOVA_KEY_ALIAS=nova-preview"
@@ -79,11 +79,6 @@ jobs:
           echo "generated=true" >> "$GITHUB_OUTPUT"
       - name: Sign release APKs
         if: steps.signing.outputs.signed == 'true' || steps.preview.outputs.generated == 'true'
-        env:
-          NOVA_KEYSTORE_PATH: ${{ env.NOVA_KEYSTORE_PATH }}
-          NOVA_KEY_ALIAS: ${{ env.NOVA_KEY_ALIAS }}
-          NOVA_KEYSTORE_PASSWORD: ${{ env.NOVA_KEYSTORE_PASSWORD }}
-          NOVA_KEY_PASSWORD: ${{ env.NOVA_KEY_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
