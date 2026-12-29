@@ -8,7 +8,11 @@ browser.webRequest.onBeforeRequest.addListener(
     try {
       const decision = await browser.runtime.sendNativeMessage(
         "nova_firewall",
-        { type: "check", url: details.url }
+        {
+          type: "check",
+          url: details.url,
+          resourceType: details.type
+        }
       );
       // If the native policy bridge is missing or returns an invalid response,
       // fail closed for subresources rather than silently bypassing the firewall.

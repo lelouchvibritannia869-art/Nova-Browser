@@ -6,18 +6,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DataSaverPolicyTest {
-    @Test fun blocksOnlyLargeOptionalVisualAndMediaRequests() {
-        assertTrue(DataSaverPolicy.shouldBlock("IMAGE"))
-        assertTrue(DataSaverPolicy.shouldBlock("MEDIA"))
-        assertTrue(DataSaverPolicy.shouldBlock("PREFETCH"))
-        assertFalse(DataSaverPolicy.shouldBlock("MAIN_FRAME"))
-        assertFalse(DataSaverPolicy.shouldBlock("SCRIPT"))
-        assertFalse(DataSaverPolicy.shouldBlock("STYLESHEET"))
-        assertFalse(DataSaverPolicy.shouldBlock("FONT"))
-        assertFalse(DataSaverPolicy.shouldBlock("XHR"))
+    @Test
+    fun blocksOnlyLargeOptionalVisualAndMediaRequests() {
+        listOf("IMAGE", "MEDIA", "PREFETCH", "image", "imageset", "speculative").forEach {
+            assertTrue("$it should be blocked", DataSaverPolicy.shouldBlock(it))
+        }
+        listOf("MAIN_FRAME", "SCRIPT", "STYLESHEET", "FONT", "XHR", "DOCUMENT").forEach {
+            assertFalse("$it must remain available", DataSaverPolicy.shouldBlock(it))
+        }
+        assertEquals(false, DataSaverPolicy.shouldBlock("unknown"))
     }
 
-    @Test fun accumulatorTracksSessionAndCumulativeStatsAndResetsCleanly() {
+    @Test
+    fun accumulatorTracksSessionAndCumulativeStatsAndResetsCleanly() {
         val accumulator = DataSaverStatsAccumulator(initialTotalBytes = 1_024L, initialTotalBlocked = 5L)
         val initial = accumulator.snapshot()
         assertEquals(0L, initial.sessionReceivedBytes)

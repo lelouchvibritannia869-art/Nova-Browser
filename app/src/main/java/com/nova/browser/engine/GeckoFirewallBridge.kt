@@ -1,6 +1,8 @@
 package com.nova.browser.engine
 
 import android.content.Context
+import com.nova.browser.data.BrowserSettingsRepository
+import com.nova.browser.data.FirewallRuleRepository
 import org.json.JSONObject
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
@@ -25,7 +27,7 @@ object GeckoFirewallBridge {
 
     private data class RuntimePolicy(
         val context: Context,
-        val rules: com.nova.browser.data.FirewallRuleRepository,
+        val rules: FirewallRuleRepository,
         var privateBrowsingAllowed: Boolean = false
     )
 
@@ -48,7 +50,7 @@ object GeckoFirewallBridge {
             val app = context.applicationContext
             sessions[session] = SessionState(privateBrowsing)
             runtimePolicies.getOrPut(runtime) {
-                RuntimePolicy(app, com.nova.browser.data.FirewallRuleRepository(app))
+                RuntimePolicy(app, FirewallRuleRepository(app))
             }
             val existing = extensions[runtime]
             if (existing != null) {
@@ -118,7 +120,10 @@ object GeckoFirewallBridge {
                 if (request.optString("type") != "check") {
                     return GeckoResult.fromValue(JSONObject().put("allowed", false) as Any)
                 }
-                val blocked = if (!BrowserFirewallRuntimeState.isEnabled(policy.context)) {
+
+                val dataSaverBlocked = BrowserSettingsRepository(policy.context).read().dataSaver &&
+                    DataSaverPolicy.shouldBlock(request.optString("resourceType"))
+                val firewallBlocked = if (!BrowserFirewallRuntimeState.isEnabled(policy.context)) {
                     false
                 } else {
                     val snapshot = policy.rules.policySnapshot()
@@ -128,8 +133,10 @@ object GeckoFirewallBridge {
                         snapshot.available
                     )
                 }
-                if (blocked) BrowserFirewallRuntimeState.recordCustomRuleBlock(policy.context)
-                return GeckoResult.fromValue(JSONObject().put("allowed", !blocked) as Any)
+                if (firewallBlocked) BrowserFirewallRuntimeState.recordCustomRuleBlock(policy.context)
+                return GeckoResult.fromValue(
+                    JSONObject().put("allowed", !dataSaverBlocked && !firewallBlocked) as Any
+                )
             }
         }
 

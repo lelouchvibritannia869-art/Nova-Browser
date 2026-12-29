@@ -1,12 +1,16 @@
 name: Android Release
 on:
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   release:
-    # Never expose signing secrets to a manually dispatched feature/unreviewed ref.
-    if: github.ref == 'refs/heads/main'
+    # PR builds never receive repository signing secrets. They publish an
+    # unsigned CI artifact; only a manually dispatched main-branch run may sign.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -31,6 +35,7 @@ jobs:
         run: ./gradlew --no-daemon :app:assembleRelease
       - name: Detect signing configuration
         id: signing
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -78,9 +83,17 @@ jobs:
           done
       - name: Create SHA-256 release manifest
         run: find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+      - name: Select artifact trust label
+        id: artifact
+        run: |
+          if [[ "${{ steps.signing.outputs.signed }}" == "true" ]]; then
+            echo "label=signed" >> "$GITHUB_OUTPUT"
+          else
+            echo "label=unsigned" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: nova-android-release-${{ steps.signing.outputs.signed }}
+          name: nova-android-release-${{ steps.artifact.outputs.label }}
           path: |
             app/build/outputs/apk/release/*.apk
             SHA256SUMS.txt
