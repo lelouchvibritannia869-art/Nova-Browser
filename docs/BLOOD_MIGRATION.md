@@ -1,14 +1,14 @@
 # Nova Browser — Blood migration programme
 
-**Status:** Phase 1 prototype; no production Android code has been migrated.
+**Status:** Phase 2 Android ARM64 cross-build spike; production app migration has not started.
 **Target compiler:** Blood 0.0.27 (pinned in blood/workspace.blood).
 **Target strategy:** attempt a Blood-first rewrite of Nova-owned code, while preserving working product behaviour and retaining platform/third-party adapters wherever the toolchain cannot replace them.
 
 ## Why this is staged
 
-Nova is currently an Android application whose production shell is Kotlin and whose browser engines are platform integrations: Cefrium and GeckoView. It also contains C++/JNI glue, a Rust shared core, Gradle build logic, and separate Swift/JavaScript prototypes. Replacing file extensions or translating code mechanically would not constitute a working migration.
+Nova is an Android application whose production shell is Kotlin and whose browser engines are platform integrations: Cefrium and GeckoView. It also contains C++/JNI glue, a Rust shared core, Gradle build logic, and separate Swift/JavaScript prototypes. Replacing file extensions or translating code mechanically would not constitute a working migration.
 
-Blood 0.0.27 is explicitly pre-alpha and warns that its crypto and TLS packages are unaudited. The published Linux ARM64 compiler archive is not proof that Blood can emit and link Android NDK targets. The Blood FFI guide documents native targets, but the listed Linux ARM64 static-library target is not an Android ABI. The first-party pkg/ui/android host is evidence of Android integration work, not proof that Nova can replace an Android Activity, GeckoView, Cefrium, or the complete Android application lifecycle today.
+Blood 0.0.27 is explicitly pre-alpha and warns that its crypto and TLS packages are unaudited. Its target matrix documents an Android ARM64 target (API 28+) that can emit a cdylib, but does not document Android static-library output. The published compiler archive for Linux ARM64 is a host compiler build, not the Android application target. The first-party pkg/ui/android surface driver provides a Blood UI and Android host integration path, but a native library cross-build alone does not prove a complete APK, Activity lifecycle, accessibility, or browser-engine integration.
 
 Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycle and engine interoperability before deleting any existing implementation. The existing app remains the behavioural reference throughout migration.
 
@@ -25,25 +25,33 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 
 ## Phase plan and exit gates
 
-### Phase 1 — compiler and policy spike (this PR)
+### Phase 1 — compiler and policy spike
 
 - Pin Blood 0.0.27 and add an isolated, capability-free Blood package.
 - Add a small Guest Tor fail-closed policy primitive and executable tests.
 - Add a checksum-verified Linux x86_64 compiler CI job.
-- Do not wire this prototype into the Android app yet.
 
-**Exit:** the Blood compiler checksum verifies, blood check passes, and the Blood tests pass on CI. This proves the host compiler/test path only, not Android support.
+**Exit:** the compiler checksum verifies, blood check passes, and the Blood tests pass on CI. Host compiler/test path proven.
 
-### Phase 2 — Android ABI feasibility
+### Phase 2 — Android ARM64 ABI feasibility (this PR)
 
-- Build minimal Blood shared/static outputs for arm64-v8a, armeabi-v7a, and x86_64 using documented and reproducible toolchain support.
-- Prove JNI calls, callback/thread attachment, exception propagation, cancellation and memory ownership in a minimal Android instrumentation host.
-- Verify APK packaging, ABI splits, 4 GB device memory behaviour and reproducible clean builds.
-- If Blood cannot target an Android ABI, retain a minimal NDK/C ABI bridge and document the exact boundary; do not claim an all-Blood Android binary.
+- Export the tested Guest Tor policy through a narrow C ABI.
+- Install a pinned Android NDK in CI and cross-compile the Blood package to android-arm64 (API 28+) as a cdylib.
+- Verify the output is an AArch64 ELF shared library, the generated C header exists, and the expected export is present.
+- Keep the C ABI adapter minimal and do not connect it to production navigation yet.
 
-**Exit:** real Android instrumentation tests pass for every shipped ABI. A Linux ARM64 compiler binary alone does not satisfy this gate.
+**Exit:** host Blood tests and Android ARM64 cross-build checks pass in CI. This does not yet prove APK packaging, JNI invocation, Activity lifecycle, engine integration, or x86_64/armeabi-v7a support.
 
-### Phase 3 — shared domain core
+### Phase 3 — Android host, JNI and packaging
+
+- Build a minimal Android app harness that loads the Blood cdylib and invokes the C ABI from Java/Kotlin.
+- Verify exception/trap handling, thread ownership, callback cancellation, memory lifetime and process recreation.
+- Evaluate BloodView versus the existing Android Activity shell. Blood's ui.android documentation describes a NativeActivity host and a BloodView Java wrapper; choose only after instrumented comparison.
+- Keep Gradle/manifest and platform glue where required.
+
+**Exit:** an installable debug APK runs on an ARM64 emulator/device with instrumentation tests and no regressions.
+
+### Phase 4 — shared domain core
 
 - Port pure URL, navigation, session-mode and policy logic from Rust/Kotlin into Blood.
 - Use differential tests against the current Rust/Kotlin implementation before switching call sites.
@@ -51,7 +59,7 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 
 **Exit:** parity tests, fuzz/property tests and ABI tests pass; the old implementation remains available for rollback until parity is established.
 
-### Phase 4 — services and persistence
+### Phase 5 — services and persistence
 
 - Port repositories, serialization, history/bookmarks/reading-list models, download state and non-secret data services.
 - Preserve database schema compatibility and migration rollback.
@@ -59,7 +67,7 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 
 **Exit:** persistence compatibility, corruption/recovery tests and data-isolation tests pass.
 
-### Phase 5 — network, privacy and Tor orchestration
+### Phase 6 — network, privacy and Tor orchestration
 
 - Port policy/orchestration only after explicit capability and failure semantics are proven.
 - Keep production TLS/crypto on audited Android/OS-backed implementations; Blood 0.0.27 explicitly warns its crypto/TLS are unaudited.
@@ -67,14 +75,14 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 
 **Exit:** security review and regression suite pass. No security-critical migration based solely on compilation.
 
-### Phase 6 — AI orchestration and browser features
+### Phase 7 — AI orchestration and browser features
 
 - Port provider-neutral AI task/state logic, page summarization orchestration, tab groups, reading list, discover/RSS and other pure application services.
 - Keep provider secrets in secure platform storage and preserve explicit user consent for page-data transmission.
 
 **Exit:** feature parity and privacy tests pass across Normal, Private and Guest modes.
 
-### Phase 7 — Android UI and lifecycle
+### Phase 8 — Android UI and lifecycle
 
 - Evaluate Blood native Android UI against Nova's actual requirements: Activities, intents, IME, accessibility, file picker, media, notifications, WebView/engine embedding and process recreation.
 - Port UI only where Blood supports equivalent lifecycle and accessibility semantics.
@@ -82,7 +90,7 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 
 **Exit:** Android instrumentation and manual accessibility/lifecycle tests pass; no black-screen or missing-control regressions.
 
-### Phase 8 — remove legacy application code
+### Phase 9 — remove legacy application code
 
 - Remove Kotlin/Java/C++/Rust only after all production call sites are migrated and parity is demonstrated.
 - Gradle, Android manifest and platform packaging may still be required as platform build metadata; “Blood everywhere” cannot mean deleting mandatory Android toolchain files.
@@ -93,8 +101,8 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 ## Current known blockers
 
 1. Blood 0.0.27 is pre-alpha and does not promise compatibility before 1.0.
-2. Android target triples and NDK linking are not yet demonstrated by this repository's build.
-3. Native UI support does not by itself establish full Android framework/API coverage.
+2. The documented Android target is android-arm64 (API 28+) with cdylib output; Android staticlib and Android x86_64 are not in the documented target matrix.
+3. Blood's ui.android integration needs a native host or Java BloodView embedding path; this is not a drop-in replacement for Nova's current Activity and engine embedding.
 4. Blood's crypto and TLS are unaudited; they cannot replace Nova's security-critical primitives.
 5. Cefrium and GeckoView are external engines and cannot realistically be rewritten as Nova-owned Blood modules.
 
@@ -103,5 +111,5 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 - One focused PR per phase/subsystem; never combine a broad rewrite with unrelated feature changes.
 - Every port has old-vs-new differential tests and a rollback path.
 - No deletion of the old implementation until the new one passes CI and Android instrumentation.
-- PR descriptions must distinguish host tests, Android emulator tests and physical-device tests.
-- A green host compiler job is not a release-readiness claim.
+- PR descriptions must distinguish host tests, Android cross-build tests, emulator tests and physical-device tests.
+- A green cross-compiler job is not a release-readiness claim.

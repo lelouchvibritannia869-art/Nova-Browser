@@ -7,3 +7,8 @@ test "Guest Tor fails closed while the control channel is unavailable" {
 test "Guest Tor may proceed after the control channel is ready" {
     assert guest_tor_may_navigate(true) == true
 }
+
+test "C ABI adapter preserves fail-closed behaviour" {
+    assert guest_tor_may_navigate_c(0) == 0
+    assert guest_tor_may_navigate_c(1) == 1
+}
