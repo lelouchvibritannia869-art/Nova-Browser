@@ -1,0 +1,27 @@
+name: Blood migration boundary guard
+
+on:
+  pull_request:
+    paths:
+      - "blood/**"
+      - "app/src/main/**"
+      - "scripts/verify-blood-migration-boundaries.sh"
+      - "docs/BLOOD_*.md"
+      - ".github/workflows/blood-migration-boundaries.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-boundaries-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-boundaries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify production and ABI compatibility boundaries
+        run: bash scripts/verify-blood-migration-boundaries.sh
