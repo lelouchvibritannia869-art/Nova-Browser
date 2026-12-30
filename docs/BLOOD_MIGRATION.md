@@ -122,6 +122,7 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 - Phase 1 foundation is merged in PR #265.
 - Phase 2 Android ARM64 ABI feasibility is in PR #272. Its Blood compiler/tests and ARM64 cross-build checks have passed; the full Android release build is still part of the PR gate.
 - Phase 3 JNI/APK integration is in PR #278, stacked on the clean Phase 2 branch. It includes the SDK setup correction and strong-symbol linker fix; CI is still running.
-- Pure policy ports awaiting their own full PR gates: find-in-page (#273), memory budget (#274), engine eviction (#275), PiP (#276), safe engine handoff (#277), Data Saver (#279), and navigation input/search encoding (#280).
-- These ports are reference implementations with Blood-native tests. Production Kotlin callers remain unchanged until parity and platform integration are independently demonstrated.
+- Consolidated pure-policy and ARM64 ABI validation is in PR #281: find-in-page, navigation input/search encoding, memory budget, engine eviction, PiP, safe engine handoff and Data Saver. It adds Blood-native tests plus JNI instrumentation hooks for selected primitive policies.
+- PRs #273–#277, #279 and #280 are superseded by the consolidated PR #281; their branches are retained for recovery, but they are not separate delivery targets.
+- These ports are reference implementations with Blood-native tests. Production Kotlin callers remain unchanged until differential parity and platform integration are independently demonstrated.
 - PR #270 contains module-boundary rules and this expanded migration plan. No phase is marked complete solely because a PR exists or a compiler job passes.
