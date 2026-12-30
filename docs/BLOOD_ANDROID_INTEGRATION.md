@@ -6,7 +6,7 @@
 
 - Nova's existing Rust core remains built for every currently packaged Android ABI.
 - Blood 0.0.27 is cross-compiled for Android ARM64 and packaged as `libnova_policy.so` only in `arm64-v8a`.
-- `nova_jni` does **not** link against the Blood library. It resolves Blood exports with `dlopen("libnova_policy.so", RTLD_NOW | RTLD_LOCAL)` and `dlsym` on demand. A missing or unloadable Blood library therefore does not prevent Nova's existing JNI library from loading.
+- `nova_jni` does **not** link against the Blood library. It uses `dladdr` on its own loaded library to derive the absolute sibling path to `libnova_policy.so`, then calls `dlopen` on that path with `RTLD_NOW | RTLD_LOCAL` and resolves exports with `dlsym`. This avoids relying on a bare soname inside Android's linker namespace. A missing or unloadable Blood library therefore does not prevent Nova's existing JNI library from loading.
 - JNI methods return `-1` when the optional library or export is unavailable. Kotlin dispatch treats missing, invalid, linkage-failed, or runtime-failed results as unavailable and executes the retained Kotlin implementation.
 - Other shipped ABIs continue to use the existing Kotlin/Rust paths. No ABI is removed or claimed as Blood-supported without a native build and runtime test.
 
