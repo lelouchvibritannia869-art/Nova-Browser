@@ -28,7 +28,7 @@ The original Kotlin implementations remain as fallback and platform-level guardr
 
 ## Build and validation
 
-The Android CI and APK packaging workflows share `scripts/build-blood-android-arm64.sh`, which runs `blood check` and `blood test`, compiles the ARM64 cdylib, stages it for both debug and release APK builds, and asserts the complete exported-symbol set. The release workflow verifies the Blood library is present in the ARM64 release APK. The existing Rust core is still built for arm64-v8a, armeabi-v7a, and x86_64; Blood is packaged only for ARM64.
+The Android CI, Android Release, and APK packaging workflows share `scripts/build-blood-android-arm64.sh`, which runs `blood check` and `blood test`, compiles the ARM64 cdylib, stages it for debug and release APK builds, and asserts the complete exported-symbol set. Both CI and the actual Android Release workflow verify the Blood library is present in the ARM64 release APK before signing/publishing. The existing Rust core is still built for arm64-v8a, armeabi-v7a, and x86_64; Blood is packaged only for ARM64.
 
 Host policy tests, cross-compilation, exported-symbol checks, APK packaging, and instrumentation tests are distinct gates. The instrumentation test skips only when the emulator primary ABI is not ARM64; on an ARM64 APK, an unavailable Blood library or export fails the test. A successful cross-build or APK packaging check is not proof of physical-device runtime behavior or support for another ABI. Physical-device, chipset-specific, lifecycle/process-death, and performance acceptance remain separate release gates.
 
