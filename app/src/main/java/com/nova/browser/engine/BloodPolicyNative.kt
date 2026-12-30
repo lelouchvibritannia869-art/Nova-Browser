@@ -47,6 +47,7 @@ internal object BloodPolicyNative {
 
     @JvmStatic external fun nativeDataSaverShouldBlock(resourceTypeCode: Int): Int
     @JvmStatic external fun nativeFindInPageShouldStartNewSearch(queryChanged: Boolean, isNewSearch: Boolean, needsRestart: Boolean): Int
+    @JvmStatic external fun nativeCefriumLoadStartAction(startKind: Int, hasSeenDocumentUrl: Boolean): Int
 
     @JvmStatic external fun nativeOfflineSnapshotStatusAllowed(statusCode: Int): Int
     @JvmStatic external fun nativeOfflineSnapshotReturnsBody(isGet: Boolean): Int

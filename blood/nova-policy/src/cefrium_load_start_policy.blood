@@ -1,0 +1,22 @@
+namespace nova.cefrium_load_start
+
+/// start_kind: 0 = matched reservation, 1 = stale callback, 2 = no reservation.
+/// Returns: 0 = ignore stale, 1 = use matched generation, 2 = advance generation
+/// without ambiguity, 3 = advance generation and mark the page URL ambiguous.
+pub fn action(start_kind: i32, has_seen_document_url: i32) -> i32 {
+    if start_kind == 0 {
+        1
+    } else if start_kind == 1 {
+        0
+    } else if start_kind == 2 {
+        if has_seen_document_url == 0 { 2 } else { 3 }
+    } else {
+        0
+    }
+}
+
+/// Stable C ABI adapter for the Android JNI boundary.
+@export("nova_cefrium_load_start_action")
+pub fn action_c(start_kind: i32, has_seen_document_url: i32) -> i32 {
+    action(start_kind, has_seen_document_url)
+}

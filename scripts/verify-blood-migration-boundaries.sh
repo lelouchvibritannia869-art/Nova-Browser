@@ -14,6 +14,7 @@ allowed_callers=(
   "app/src/main/java/com/nova/browser/ai/BrowserAgentTaskStartPolicy.kt"
   "app/src/main/java/com/nova/browser/data/OfflineSnapshotPolicy.kt"
   "app/src/main/java/com/nova/browser/engine/BrowserEngineEvictionPolicy.kt"
+  "app/src/main/java/com/nova/browser/engine/CefriumLoadStartGenerationPolicy.kt"
   "app/src/main/java/com/nova/browser/engine/DataSaverPolicy.kt"
   "app/src/main/java/com/nova/browser/engine/EngineSelectionPolicy.kt"
   "app/src/main/java/com/nova/browser/engine/GuestTorRequestGate.kt"
