@@ -1,0 +1,4 @@
+Workspace {
+    members: ["nova-policy"]
+    toolchain: "0.0.27"
+}

@@ -1,0 +1,9 @@
+namespace nova.session
+
+test "Guest Tor fails closed while the control channel is unavailable" {
+    assert guest_tor_may_navigate(false) == false
+}
+
+test "Guest Tor may proceed after the control channel is ready" {
+    assert guest_tor_may_navigate(true) == true
+}
