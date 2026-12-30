@@ -31,6 +31,8 @@ jobs:
           java-version: "25"
 
       - uses: android-actions/setup-android@v3
+        with:
+          packages: ""
 
       - name: Install Android SDK and NDK
         run: sdkmanager --install "platforms;android-37.2" "build-tools;37.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
