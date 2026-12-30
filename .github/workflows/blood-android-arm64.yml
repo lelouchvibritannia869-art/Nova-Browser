@@ -69,4 +69,22 @@ jobs:
           test -s "$RUNNER_TEMP/libnova_policy.so"
           test -s "$RUNNER_TEMP/nova_policy.h"
           "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "$RUNNER_TEMP/libnova_policy.so" | grep -q "AArch64"
-          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only "$RUNNER_TEMP/libnova_policy.so" | grep -q "nova_guest_tor_may_navigate"
+          nm="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          "$nm" -D --defined-only "$RUNNER_TEMP/libnova_policy.so" > "$RUNNER_TEMP/blood-exports.txt"
+          for symbol in \
+            nova_guest_tor_may_navigate \
+            nova_guest_tor_request_may_proceed \
+            nova_memory_budget_max_live_engines \
+            nova_engine_can_evict \
+            nova_pip_can_enter \
+            nova_handoff_next_is_safe \
+            nova_split_view_can_enter \
+            nova_offline_snapshot_is_successful_resource_status \
+            nova_offline_snapshot_should_return_response_body \
+            nova_engine_selection_preferred_engine \
+            nova_ai_agent_permission_decision \
+            nova_ai_agent_can_start_task \
+            nova_data_saver_should_block \
+            nova_find_in_page_should_start_new_search; do
+            grep -q "$symbol" "$RUNNER_TEMP/blood-exports.txt"
+          done

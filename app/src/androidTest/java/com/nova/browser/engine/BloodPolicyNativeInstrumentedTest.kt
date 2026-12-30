@@ -106,4 +106,21 @@ class BloodPolicyNativeInstrumentedTest {
         assertEquals(0, BloodPolicyNative.nativeAgentCanStartTask(true, 20, false, false, 0))
         assertEquals(0, BloodPolicyNative.nativeAgentCanStartTask(true, 20, true, true, 12001))
     }
+
+    @Test
+    fun dataSaverBlocksOnlyImagesMediaAndPrefetches() {
+        assertEquals(1, BloodPolicyNative.nativeDataSaverShouldBlock(1))
+        assertEquals(1, BloodPolicyNative.nativeDataSaverShouldBlock(2))
+        assertEquals(1, BloodPolicyNative.nativeDataSaverShouldBlock(3))
+        assertEquals(0, BloodPolicyNative.nativeDataSaverShouldBlock(0))
+        assertEquals(0, BloodPolicyNative.nativeDataSaverShouldBlock(4))
+    }
+
+    @Test
+    fun findInPageStartsNewSearchOnlyWhenQueryOrPageStateRequiresIt() {
+        assertEquals(1, BloodPolicyNative.nativeFindInPageShouldStartNewSearch(true, false, false))
+        assertEquals(1, BloodPolicyNative.nativeFindInPageShouldStartNewSearch(false, true, false))
+        assertEquals(1, BloodPolicyNative.nativeFindInPageShouldStartNewSearch(false, false, true))
+        assertEquals(0, BloodPolicyNative.nativeFindInPageShouldStartNewSearch(false, false, false))
+    }
 }
