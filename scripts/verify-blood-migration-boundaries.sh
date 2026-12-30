@@ -47,8 +47,11 @@ if grep -n -E 'target_link_libraries\(nova_jni[^)]*nova_blood_policy|NOVA_HAS_BL
   echo "ERROR: Blood must not be a link-time dependency of nova_jni." >&2
   exit 1
 fi
-if ! grep -q 'dlopen("libnova_policy.so"' app/src/main/cpp/nova_jni.cpp; then
-  echo "ERROR: Blood runtime loader is missing from nova_jni." >&2
+if ! grep -Fq 'dladdr(' app/src/main/cpp/nova_jni.cpp || \
+   ! grep -Fq 'path.replace(separator + 1' app/src/main/cpp/nova_jni.cpp || \
+   ! grep -Fq 'dlopen(path.c_str()' app/src/main/cpp/nova_jni.cpp || \
+   ! grep -Fq 'libnova_policy.so' app/src/main/cpp/nova_jni.cpp; then
+  echo "ERROR: Blood runtime loader must resolve the packaged sibling library by absolute path." >&2
   exit 1
 fi
 if ! grep -Fq -- '-keep class com.nova.browser.engine.BloodPolicyNative { *; }' app/proguard-rules.pro; then
