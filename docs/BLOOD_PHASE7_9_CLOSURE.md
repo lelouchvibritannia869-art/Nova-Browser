@@ -1,8 +1,8 @@
-# Blood migration: Android boundaries and Phases 7â9 closure
+# Blood migration: Android boundaries and Phases 7–9 closure
 
 **Scope:** complete the safe engineering work for Android UI/lifecycle, legacy retirement, and optimization/closure without claiming unsupported platform replacement or deleting working code prematurely.
 
-## Phase 7 â Android UI and lifecycle boundary
+## Phase 7 — Android UI and lifecycle boundary
 
 ### Decision
 
@@ -32,7 +32,7 @@ This is an explicit compatibility decision, not an unfinished attempt to transla
 
 **Phase 7 status:** architecture decision and safe boundary definition complete; full UI replacement is intentionally not approved. Release acceptance remains open.
 
-## Phase 8 â legacy code retirement
+## Phase 8 — legacy code retirement
 
 ### Retirement rule
 
@@ -61,7 +61,7 @@ Legacy Kotlin, Java, C++ or Rust may be removed only when all of the following a
 
 **Phase 8 status:** retirement criteria and automated guard complete; legacy deletion is correctly deferred because the production migration and all-ABI runtime parity gates are not met. This is not a release-ready legacy-removal claim.
 
-## Phase 9 â optimization, cleanup and closure
+## Phase 9 — optimization, cleanup and closure
 
 ### Measurement protocol
 
@@ -103,9 +103,9 @@ Do not use compiler throughput, source-line count or microbenchmarks alone to ju
 
 **Phase 9 status:** optimization protocol, compatibility guard and closure criteria complete; benchmark and release acceptance evidence remains outstanding. No performance improvement is claimed before measurement.
 
-## Overall Phase 7â9 result
+## Overall Phase 7–9 result
 
-The architecture and retirement work that can be completed safely without a proven all-ABI Blood runtime is now specified and guarded. The remaining unchecked items are evidence gates, not tasks that can be honestly completed by writing placeholder code. Phases 7â9 must not be marked fully release-complete until those tests and measurements exist.
+The architecture and retirement work that can be completed safely without a proven all-ABI Blood runtime is now specified and guarded. The remaining unchecked items are evidence gates, not tasks that can be honestly completed by writing placeholder code. Phases 7–9 must not be marked fully release-complete until those tests and measurements exist.
 
 ## Non-negotiable invariants
 

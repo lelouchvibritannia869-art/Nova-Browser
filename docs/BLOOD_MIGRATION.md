@@ -1,4 +1,4 @@
-# Nova Browser â Blood migration programme
+# Nova Browser — Blood migration programme
 
 **Status:** Phases 1–2 are merged. The Phase 3/4 ARM64 runtime integration and selected production policy adoption are in PR #281 and under final validation. Phase 7–9 architecture, retirement guards and optimization closure criteria are documented in [BLOOD_PHASE7_9_CLOSURE.md](BLOOD_PHASE7_9_CLOSURE.md). Selected deterministic policy callers use Blood-first dispatch with Kotlin fallback; this is not a full application migration.
 **Target compiler:** Blood 0.0.27 (pinned in blood/workspace.blood).
@@ -25,7 +25,7 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 
 ## Phase plan and exit gates
 
-### Phase 1 â compiler and policy spike (this PR)
+### Phase 1 — compiler and policy spike (this PR)
 
 - Pin Blood 0.0.27 and add an isolated, capability-free Blood package.
 - Add a small Guest Tor fail-closed policy primitive and executable tests.
@@ -34,7 +34,7 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 
 **Exit:** the Blood compiler checksum verifies, blood check passes, and the Blood tests pass on CI. This proves the host compiler/test path only, not Android support.
 
-### Phase 2 â Android ABI feasibility
+### Phase 2 — Android ABI feasibility
 
 - Build minimal Blood shared/static outputs for arm64-v8a, armeabi-v7a, and x86_64 using documented and reproducible toolchain support.
 - Prove JNI calls, callback/thread attachment, exception propagation, cancellation and memory ownership in a minimal Android instrumentation host.
@@ -43,7 +43,7 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 
 **Exit:** real Android instrumentation tests pass for every shipped ABI. A Linux ARM64 compiler binary alone does not satisfy this gate.
 
-### Phase 3 â shared domain core
+### Phase 3 — shared domain core
 
 - Port pure URL, navigation, session-mode and policy logic from Rust/Kotlin into Blood.
 - Use differential tests against the current Rust/Kotlin implementation before switching call sites.
@@ -51,7 +51,7 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 
 **Exit:** parity tests, fuzz/property tests and ABI tests pass; the old implementation remains available for rollback until parity is established.
 
-### Phase 4 â services and persistence
+### Phase 4 — services and persistence
 
 - Port repositories, serialization, history/bookmarks/reading-list models, download state and non-secret data services.
 - Preserve database schema compatibility and migration rollback.
@@ -59,7 +59,7 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 
 **Exit:** persistence compatibility, corruption/recovery tests and data-isolation tests pass.
 
-### Phase 5 â network, privacy and Tor orchestration
+### Phase 5 — network, privacy and Tor orchestration
 
 - Port policy/orchestration only after explicit capability and failure semantics are proven.
 - Keep production TLS/crypto on audited Android/OS-backed implementations; Blood 0.0.27 explicitly warns its crypto/TLS are unaudited.
@@ -67,14 +67,14 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 
 **Exit:** security review and regression suite pass. No security-critical migration based solely on compilation.
 
-### Phase 6 â AI orchestration and browser features
+### Phase 6 — AI orchestration and browser features
 
 - Port provider-neutral AI task/state logic, page summarization orchestration, tab groups, reading list, discover/RSS and other pure application services.
 - Keep provider secrets in secure platform storage and preserve explicit user consent for page-data transmission.
 
 **Exit:** feature parity and privacy tests pass across Normal, Private and Guest modes.
 
-### Phase 7 â Android UI and lifecycle
+### Phase 7 — Android UI and lifecycle
 
 - Keep Activities, intents, permissions, IME, accessibility, file picker, media, notifications and process recreation in the proven Android/Kotlin layer until Blood demonstrates equivalent framework and lifecycle semantics.
 - Keep Cefrium and GeckoView as external engine integrations behind their existing adapters.
@@ -82,7 +82,7 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 
 **Status:** Android ownership boundaries and explicit non-migration decision are documented in `docs/BLOOD_PHASE7_9_CLOSURE.md`. Full UI replacement is not approved because equivalent lifecycle/accessibility support and device acceptance have not been demonstrated.
 
-### Phase 8 â remove legacy application code
+### Phase 8 — remove legacy application code
 
 - Remove Kotlin/Java/C++/Rust only after all production call sites are migrated, parity is proven, rollback works and every supported ABI has runtime coverage.
 - Keep Gradle, Android manifest, platform APIs, NDK glue and vendor engine adapters wherever technically required.
@@ -91,7 +91,7 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 
 **Status:** Retirement criteria and an automated boundary guard are added. Legacy code deletion is deliberately deferred: production callers remain unchanged and all-ABI runtime parity is not established.
 
-### Phase 9 â optimization, cleanup and migration closure
+### Phase 9 — optimization, cleanup and migration closure
 
 - Benchmark migrated modules against retained references using identical browser workloads.
 - Measure cold-start, p50/p95 latency, allocations, JNI overhead, native memory, APK size and low-memory behaviour.
@@ -130,7 +130,7 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 - Physical-device acceptance has not been performed or claimed.
 
 
-## Phase 7â9 closure artefacts
+## Phase 7–9 closure artefacts
 
 - `docs/BLOOD_PHASE7_9_CLOSURE.md` records Android platform ownership, legacy retirement criteria, optimization protocol and the remaining evidence gates.
 - `scripts/verify-blood-migration-boundaries.sh` allowlists only audited fallback-wrapped policy callers, requires runtime-optional Blood loading, and prevents unvalidated ABI packaging.
