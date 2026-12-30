@@ -1,4 +1,5 @@
 Package {
     name: "nova-policy"
     caps: []
+    ffi: Ffi { symbols: ["nova_guest_tor_may_navigate"] }
 }
