@@ -1,0 +1,17 @@
+namespace nova.find_in_page
+
+test "changed query starts a new search" {
+    assert should_start_new_search("beta", "alpha", false, false) == true
+}
+
+test "unchanged query continues the existing search" {
+    assert should_start_new_search("alpha", "alpha", false, false) == false
+}
+
+test "explicit new search always restarts" {
+    assert should_start_new_search("alpha", "alpha", true, false) == true
+}
+
+test "page invalidation always restarts" {
+    assert should_start_new_search("alpha", "alpha", false, true) == true
+}

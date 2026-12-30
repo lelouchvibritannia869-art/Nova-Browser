@@ -1,0 +1,7 @@
+namespace nova.data_saver
+
+/// Mirrors DataSaverPolicy.shouldBlock for Nova's resource-type names.
+pub fn should_block(resource_type_name: str) -> bool {
+    let normalized = resource_type_name.upper()
+    normalized == "IMAGE" || normalized == "MEDIA" || normalized == "PREFETCH"
+}

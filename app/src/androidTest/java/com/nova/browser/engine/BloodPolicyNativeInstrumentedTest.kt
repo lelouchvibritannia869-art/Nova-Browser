@@ -11,10 +11,41 @@ import org.junit.runner.RunWith
 class BloodPolicyNativeInstrumentedTest {
     @Test
     fun guestTorGateFailsClosedUntilControlIsReady() {
-        // Blood 0.0.27 currently documents only the Android ARM64 target.
         assumeTrue(Build.SUPPORTED_ABIS.contains("arm64-v8a"))
-
         assertEquals(0, BloodPolicyNative.nativeGuestTorMayNavigate(0))
         assertEquals(1, BloodPolicyNative.nativeGuestTorMayNavigate(1))
+    }
+
+    @Test
+    fun memoryBudgetPolicyPreservesFiveGigabyteAndMemoryClassBoundaries() {
+        assumeTrue(Build.SUPPORTED_ABIS.contains("arm64-v8a"))
+        assertEquals(1, BloodPolicyNative.nativeMaxLiveEngines(5120L, 512, false, false))
+        assertEquals(2, BloodPolicyNative.nativeMaxLiveEngines(5121L, 257, false, false))
+        assertEquals(1, BloodPolicyNative.nativeMaxLiveEngines(8192L, 256, false, false))
+        assertEquals(1, BloodPolicyNative.nativeMaxLiveEngines(8192L, 512, false, true))
+    }
+
+    @Test
+    fun engineEvictionRetainsActiveAndPrivateTabs() {
+        assumeTrue(Build.SUPPORTED_ABIS.contains("arm64-v8a"))
+        assertEquals(1, BloodPolicyNative.nativeCanEvict(true, false))
+        assertEquals(0, BloodPolicyNative.nativeCanEvict(true, true))
+        assertEquals(0, BloodPolicyNative.nativeCanEvict(false, false))
+    }
+
+    @Test
+    fun pictureInPictureRemainsNormalModeOnly() {
+        assumeTrue(Build.SUPPORTED_ABIS.contains("arm64-v8a"))
+        assertEquals(1, BloodPolicyNative.nativeCanEnterPip(true, true))
+        assertEquals(0, BloodPolicyNative.nativeCanEnterPip(true, false))
+        assertEquals(0, BloodPolicyNative.nativeCanEnterPip(false, true))
+    }
+
+    @Test
+    fun engineHandoffRequiresSafeGetChain() {
+        assumeTrue(Build.SUPPORTED_ABIS.contains("arm64-v8a"))
+        assertEquals(1, BloodPolicyNative.nativeNextHandoffSafe(true, true, true, true))
+        assertEquals(0, BloodPolicyNative.nativeNextHandoffSafe(false, true, true, true))
+        assertEquals(0, BloodPolicyNative.nativeNextHandoffSafe(true, false, true, true))
     }
 }

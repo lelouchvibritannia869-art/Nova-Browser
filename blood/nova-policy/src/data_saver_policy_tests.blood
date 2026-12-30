@@ -1,0 +1,21 @@
+namespace nova.data_saver
+
+test "image media and prefetch resources are blocked" {
+    assert should_block("IMAGE") == true
+    assert should_block("MEDIA") == true
+    assert should_block("PREFETCH") == true
+}
+
+test "resource type matching is case insensitive" {
+    assert should_block("image") == true
+    assert should_block("Media") == true
+    assert should_block("PreFetch") == true
+}
+
+test "document script style font and API resources are preserved" {
+    assert should_block("DOCUMENT") == false
+    assert should_block("SCRIPT") == false
+    assert should_block("STYLE") == false
+    assert should_block("FONT") == false
+    assert should_block("XHR") == false
+}
