@@ -51,6 +51,10 @@ if ! grep -q 'dlopen("libnova_policy.so"' app/src/main/cpp/nova_jni.cpp; then
   echo "ERROR: Blood runtime loader is missing from nova_jni." >&2
   exit 1
 fi
+if ! grep -Fq -- '-keep class com.nova.browser.engine.BloodPolicyNative { *; }' app/proguard-rules.pro; then
+  echo "ERROR: R8 must preserve BloodPolicyNative JNI class and method names." >&2
+  exit 1
+fi
 
 for abi in armeabi-v7a x86_64 x86; do
   candidate="app/src/main/jniLibs/$abi/libnova_policy.so"
