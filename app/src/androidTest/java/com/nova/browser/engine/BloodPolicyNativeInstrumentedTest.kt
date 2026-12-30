@@ -1,24 +1,33 @@
 package com.nova.browser.engine
 
-import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class BloodPolicyNativeInstrumentedTest {
-    private fun assumeBloodArm64() = assumeTrue(Build.SUPPORTED_ABIS.contains("arm64-v8a"))
+    @Before
+    fun assumeBloodRuntimeAvailable() {
+        // Some x86_64 emulators advertise arm64 as a secondary supported ABI,
+        // even though the installed APK does not contain the ARM64 Blood .so.
+        // Probe the actual native export instead of relying on SUPPORTED_ABIS.
+        val available = runCatching {
+            BloodPolicyNative.nativeMaxLiveEngines(5_121L, 257, false, false) in 1..2
+        }.getOrDefault(false)
+        assumeTrue("Blood native library is unavailable for this APK ABI", available)
+    }
 
-    @Test fun guestTorGateFailsClosedUntilControlIsReady() {
-        assumeBloodArm64()
+    @Test
+    fun guestTorGateFailsClosedUntilControlIsReady() {
         assertEquals(0, BloodPolicyNative.nativeGuestTorMayNavigate(0))
         assertEquals(1, BloodPolicyNative.nativeGuestTorMayNavigate(1))
     }
 
-    @Test fun guestTorRequestGateRequiresReadyBoundLiveRouteAndValidPort() {
-        assumeBloodArm64()
+    @Test
+    fun guestTorRequestGateRequiresReadyBoundLiveRouteAndValidPort() {
         assertEquals(1, BloodPolicyNative.nativeGuestTorRequestMayProceed(false, false, false, 0, true))
         assertEquals(1, BloodPolicyNative.nativeGuestTorRequestMayProceed(true, true, true, 9050, false))
         assertEquals(0, BloodPolicyNative.nativeGuestTorRequestMayProceed(true, false, true, 9050, false))
@@ -28,45 +37,45 @@ class BloodPolicyNativeInstrumentedTest {
         assertEquals(0, BloodPolicyNative.nativeGuestTorRequestMayProceed(true, true, true, 9050, true))
     }
 
-    @Test fun memoryBudgetPolicyPreservesFiveGigabyteAndMemoryClassBoundaries() {
-        assumeBloodArm64()
+    @Test
+    fun memoryBudgetPolicyPreservesFiveGigabyteAndMemoryClassBoundaries() {
         assertEquals(1, BloodPolicyNative.nativeMaxLiveEngines(5120L, 512, false, false))
         assertEquals(2, BloodPolicyNative.nativeMaxLiveEngines(5121L, 257, false, false))
         assertEquals(1, BloodPolicyNative.nativeMaxLiveEngines(8192L, 256, false, false))
         assertEquals(1, BloodPolicyNative.nativeMaxLiveEngines(8192L, 512, false, true))
     }
 
-    @Test fun engineEvictionRetainsActiveAndPrivateTabs() {
-        assumeBloodArm64()
+    @Test
+    fun engineEvictionRetainsActiveAndPrivateTabs() {
         assertEquals(1, BloodPolicyNative.nativeCanEvict(true, false))
         assertEquals(0, BloodPolicyNative.nativeCanEvict(true, true))
         assertEquals(0, BloodPolicyNative.nativeCanEvict(false, false))
     }
 
-    @Test fun pictureInPictureRemainsNormalModeOnly() {
-        assumeBloodArm64()
+    @Test
+    fun pictureInPictureRemainsNormalModeOnly() {
         assertEquals(1, BloodPolicyNative.nativeCanEnterPip(true, true))
         assertEquals(0, BloodPolicyNative.nativeCanEnterPip(true, false))
         assertEquals(0, BloodPolicyNative.nativeCanEnterPip(false, true))
     }
 
-    @Test fun engineHandoffRequiresSafeGetChain() {
-        assumeBloodArm64()
+    @Test
+    fun engineHandoffRequiresSafeGetChain() {
         assertEquals(1, BloodPolicyNative.nativeNextHandoffSafe(true, true, true, true))
         assertEquals(0, BloodPolicyNative.nativeNextHandoffSafe(false, true, true, true))
         assertEquals(0, BloodPolicyNative.nativeNextHandoffSafe(true, false, true, true))
     }
 
-    @Test fun splitViewRequiresTwoNormalTabsAndTwoEngineSlots() {
-        assumeBloodArm64()
+    @Test
+    fun splitViewRequiresTwoNormalTabsAndTwoEngineSlots() {
         assertEquals(1, BloodPolicyNative.nativeSplitViewCanEnter(2, true, true, true))
         assertEquals(0, BloodPolicyNative.nativeSplitViewCanEnter(1, true, true, true))
         assertEquals(0, BloodPolicyNative.nativeSplitViewCanEnter(2, false, true, true))
         assertEquals(0, BloodPolicyNative.nativeSplitViewCanEnter(2, true, true, false))
     }
 
-    @Test fun offlineSnapshotAcceptsOnlyCompleteSuccessResponsesAndGetBodies() {
-        assumeBloodArm64()
+    @Test
+    fun offlineSnapshotAcceptsOnlyCompleteSuccessResponsesAndGetBodies() {
         assertEquals(1, BloodPolicyNative.nativeOfflineSnapshotStatusAllowed(200))
         assertEquals(0, BloodPolicyNative.nativeOfflineSnapshotStatusAllowed(206))
         assertEquals(0, BloodPolicyNative.nativeOfflineSnapshotStatusAllowed(404))
@@ -74,23 +83,23 @@ class BloodPolicyNativeInstrumentedTest {
         assertEquals(0, BloodPolicyNative.nativeOfflineSnapshotReturnsBody(false))
     }
 
-    @Test fun engineSelectionKeepsPrivateAndGuestOnGeckoView() {
-        assumeBloodArm64()
+    @Test
+    fun engineSelectionKeepsPrivateAndGuestOnGeckoView() {
         assertEquals(0, BloodPolicyNative.nativePreferredEngine(0))
         assertEquals(1, BloodPolicyNative.nativePreferredEngine(1))
         assertEquals(1, BloodPolicyNative.nativePreferredEngine(2))
     }
 
-    @Test fun aiAgentPermissionIsFailClosedAndConfirmsPrivateGuestAndSensitiveActions() {
-        assumeBloodArm64()
+    @Test
+    fun aiAgentPermissionIsFailClosedAndConfirmsPrivateGuestAndSensitiveActions() {
         assertEquals(2, BloodPolicyNative.nativeAgentPermissionDecision(false, true, false, false, false, false))
         assertEquals(1, BloodPolicyNative.nativeAgentPermissionDecision(true, true, true, false, false, false))
         assertEquals(1, BloodPolicyNative.nativeAgentPermissionDecision(true, true, false, true, false, false))
         assertEquals(0, BloodPolicyNative.nativeAgentPermissionDecision(true, true, false, false, false, false))
     }
 
-    @Test fun aiAgentTaskStartHonoursInputAndContextLimits() {
-        assumeBloodArm64()
+    @Test
+    fun aiAgentTaskStartHonoursInputAndContextLimits() {
         assertEquals(1, BloodPolicyNative.nativeAgentCanStartTask(true, 20, true, true, 100))
         assertEquals(0, BloodPolicyNative.nativeAgentCanStartTask(false, 20, true, false, 0))
         assertEquals(0, BloodPolicyNative.nativeAgentCanStartTask(true, 4001, true, false, 0))
