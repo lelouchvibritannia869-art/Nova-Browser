@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "blood/**"
+      - "scripts/build-blood-android-arm64.sh"
       - "app/src/main/cpp/**"
       - "app/src/main/java/com/nova/browser/engine/BloodPolicyNative.kt"
       - "app/src/androidTest/java/com/nova/browser/engine/BloodPolicyNativeInstrumentedTest.kt"
@@ -61,35 +62,8 @@ jobs:
           echo "$(dirname "$compiler")" >> "$GITHUB_PATH"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
-      - name: Test and build Blood Android ARM64 library
-        working-directory: blood
-        run: |
-          set -euo pipefail
-          blood check
-          blood test
-          blood build nova-policy --release --target android-arm64 --emit cdylib --emit-header "$RUNNER_TEMP/nova_policy.h" -o "$RUNNER_TEMP/libnova_policy.so"
-          mkdir -p ../app/src/main/jniLibs/arm64-v8a
-          cp "$RUNNER_TEMP/libnova_policy.so" ../app/src/main/jniLibs/arm64-v8a/libnova_policy.so
-          test -s ../app/src/main/jniLibs/arm64-v8a/libnova_policy.so
-          nm="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
-          "$nm" -D --defined-only ../app/src/main/jniLibs/arm64-v8a/libnova_policy.so > "$RUNNER_TEMP/blood-exports.txt"
-          for symbol in \
-            nova_guest_tor_may_navigate \
-            nova_guest_tor_request_may_proceed \
-            nova_memory_budget_max_live_engines \
-            nova_engine_can_evict \
-            nova_pip_can_enter \
-            nova_handoff_next_is_safe \
-            nova_split_view_can_enter \
-            nova_offline_snapshot_is_successful_resource_status \
-            nova_offline_snapshot_should_return_response_body \
-            nova_engine_selection_preferred_engine \
-            nova_ai_agent_permission_decision \
-            nova_ai_agent_can_start_task \
-            nova_data_saver_should_block \
-            nova_find_in_page_should_start_new_search; do
-            grep -q "$symbol" "$RUNNER_TEMP/blood-exports.txt"
-          done
+      - name: Test and stage Blood Android ARM64 library
+        run: bash scripts/build-blood-android-arm64.sh
 
       - uses: gradle/actions/setup-gradle@v6
         with:

@@ -1,5 +1,6 @@
 package com.nova.browser.engine
 
+import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
@@ -10,14 +11,18 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class BloodPolicyNativeInstrumentedTest {
     @Before
-    fun assumeBloodRuntimeAvailable() {
-        // Some x86_64 emulators advertise arm64 as a secondary supported ABI,
-        // even though the installed APK does not contain the ARM64 Blood .so.
-        // Probe the actual native export instead of relying on SUPPORTED_ABIS.
-        val available = runCatching {
-            BloodPolicyNative.nativeMaxLiveEngines(5_121L, 257, false, false) in 1..2
-        }.getOrDefault(false)
-        assumeTrue("Blood native library is unavailable for this APK ABI", available)
+    fun requireBloodWhenArm64IsPrimaryAbi() {
+        // Non-ARM64 emulators intentionally exercise the Kotlin fallback. On an
+        // ARM64 APK, missing Blood or a missing export must fail this test.
+        assumeTrue(
+            "Blood is packaged only for arm64-v8a",
+            Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a"
+        )
+        assertEquals(
+            "ARM64 APK must load the Blood policy library",
+            1,
+            BloodPolicyNative.nativeDataSaverShouldBlock(1)
+        )
     }
 
     @Test
