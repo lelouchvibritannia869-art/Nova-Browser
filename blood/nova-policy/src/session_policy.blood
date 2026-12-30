@@ -1,0 +1,7 @@
+namespace nova.session
+
+/// Guest Tor browsing is allowed only after the control channel is ready.
+/// This is a pure policy primitive; it does not establish or verify a Tor circuit.
+pub fn guest_tor_may_navigate(control_ready: bool) -> bool {
+    control_ready
+}

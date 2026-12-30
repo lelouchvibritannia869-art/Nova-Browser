@@ -1,0 +1,47 @@
+name: Blood core prototype
+
+on:
+  push:
+    paths:
+      - "blood/**"
+      - ".github/workflows/blood-core.yml"
+  pull_request:
+    paths:
+      - "blood/**"
+      - ".github/workflows/blood-core.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-core-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  blood-core:
+    name: Blood policy checks (Linux x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Download pinned Blood compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/blood-0.0.27-linux-x86_64.tar.gz"
+          curl --fail --location --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.27/blood-0.0.27-linux-x86_64.tar.gz --output "$archive"
+          echo "cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/blood"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/blood"
+          compiler="$(find "$RUNNER_TEMP/blood" -type f -name blood -perm -u+x -print -quit)"
+          test -n "$compiler"
+          echo "$(dirname "$compiler")" >> "$GITHUB_PATH"
+          "$compiler" --version
+      - name: Check Blood workspace
+        working-directory: blood
+        run: blood check
+      - name: Run Blood tests
+        working-directory: blood
+        run: blood test
