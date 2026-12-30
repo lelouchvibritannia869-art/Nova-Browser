@@ -75,6 +75,7 @@ jobs:
           "$nm" -D --defined-only ../app/src/main/jniLibs/arm64-v8a/libnova_policy.so > "$RUNNER_TEMP/blood-exports.txt"
           for symbol in \
             nova_guest_tor_may_navigate \
+            nova_guest_tor_request_may_proceed \
             nova_memory_budget_max_live_engines \
             nova_engine_can_evict \
             nova_pip_can_enter \

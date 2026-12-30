@@ -7,6 +7,7 @@ extern "C" void nova_string_free(char *value);
 
 #ifdef NOVA_HAS_BLOOD_POLICY
 extern "C" int32_t nova_guest_tor_may_navigate(int32_t control_ready);
+extern "C" int32_t nova_guest_tor_request_may_proceed(int32_t guest, int32_t tor_ready, int32_t tor_bound, int32_t socks_port, int32_t tor_lost);
 extern "C" int32_t nova_memory_budget_max_live_engines(int64_t total_ram_mb, int32_t memory_class_mb, int32_t is_low_ram_device, int32_t memory_pressure);
 extern "C" int32_t nova_engine_can_evict(int32_t is_normal_mode, int32_t is_active);
 extern "C" int32_t nova_pip_can_enter(int32_t is_normal_mode, int32_t media_playing);
@@ -19,6 +20,7 @@ extern "C" int32_t nova_ai_agent_permission_decision(int32_t is_active_tab, int3
 extern "C" int32_t nova_ai_agent_can_start_task(int32_t instruction_is_non_blank, int32_t instruction_length, int32_t context_is_valid, int32_t page_context_present, int32_t page_context_length);
 #else
 extern "C" int32_t nova_guest_tor_may_navigate(int32_t control_ready) __attribute__((weak));
+extern "C" int32_t nova_guest_tor_request_may_proceed(int32_t guest, int32_t tor_ready, int32_t tor_bound, int32_t socks_port, int32_t tor_lost) __attribute__((weak));
 extern "C" int32_t nova_memory_budget_max_live_engines(int64_t total_ram_mb, int32_t memory_class_mb, int32_t is_low_ram_device, int32_t memory_pressure) __attribute__((weak));
 extern "C" int32_t nova_engine_can_evict(int32_t is_normal_mode, int32_t is_active) __attribute__((weak));
 extern "C" int32_t nova_pip_can_enter(int32_t is_normal_mode, int32_t media_playing) __attribute__((weak));
@@ -51,6 +53,18 @@ Java_com_nova_browser_engine_BloodPolicyNative_nativeGuestTorMayNavigate(JNIEnv 
     if (nova_guest_tor_may_navigate == nullptr) return -1;
 #endif
     return static_cast<jint>(nova_guest_tor_may_navigate(static_cast<int32_t>(control_ready != 0)));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_nova_browser_engine_BloodPolicyNative_nativeGuestTorRequestMayProceed(
+    JNIEnv *, jclass, jboolean guest, jboolean tor_ready, jboolean tor_bound, jint socks_port, jboolean tor_lost) {
+#ifndef NOVA_HAS_BLOOD_POLICY
+    if (nova_guest_tor_request_may_proceed == nullptr) return -1;
+#endif
+    return static_cast<jint>(nova_guest_tor_request_may_proceed(
+        static_cast<int32_t>(guest != JNI_FALSE), static_cast<int32_t>(tor_ready != JNI_FALSE),
+        static_cast<int32_t>(tor_bound != JNI_FALSE), static_cast<int32_t>(socks_port),
+        static_cast<int32_t>(tor_lost != JNI_FALSE)));
 }
 
 extern "C" JNIEXPORT jint JNICALL

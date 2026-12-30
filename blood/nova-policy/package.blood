@@ -4,6 +4,8 @@ Package {
     ffi: Ffi {
         symbols: [
             "nova_guest_tor_may_navigate",
+            "nova_guest_tor_request_may_proceed",
+            "nova_guest_tor_request_may_proceed",
             "nova_memory_budget_max_live_engines",
             "nova_engine_can_evict",
             "nova_pip_can_enter",

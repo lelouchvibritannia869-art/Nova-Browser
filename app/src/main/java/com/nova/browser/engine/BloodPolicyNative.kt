@@ -14,6 +14,11 @@ internal object BloodPolicyNative {
     @JvmStatic external fun nativeGuestTorMayNavigate(controlReady: Int): Int
 
     @JvmStatic
+    external fun nativeGuestTorRequestMayProceed(
+        guest: Boolean, torReady: Boolean, torBound: Boolean, socksPort: Int, torLost: Boolean
+    ): Int
+
+    @JvmStatic
     external fun nativeMaxLiveEngines(
         totalRamMb: Long,
         memoryClassMb: Int,

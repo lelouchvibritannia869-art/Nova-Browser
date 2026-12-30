@@ -17,6 +17,17 @@ class BloodPolicyNativeInstrumentedTest {
         assertEquals(1, BloodPolicyNative.nativeGuestTorMayNavigate(1))
     }
 
+    @Test fun guestTorRequestGateRequiresReadyBoundLiveRouteAndValidPort() {
+        assumeBloodArm64()
+        assertEquals(1, BloodPolicyNative.nativeGuestTorRequestMayProceed(false, false, false, 0, true))
+        assertEquals(1, BloodPolicyNative.nativeGuestTorRequestMayProceed(true, true, true, 9050, false))
+        assertEquals(0, BloodPolicyNative.nativeGuestTorRequestMayProceed(true, false, true, 9050, false))
+        assertEquals(0, BloodPolicyNative.nativeGuestTorRequestMayProceed(true, true, false, 9050, false))
+        assertEquals(0, BloodPolicyNative.nativeGuestTorRequestMayProceed(true, true, true, 0, false))
+        assertEquals(0, BloodPolicyNative.nativeGuestTorRequestMayProceed(true, true, true, 65536, false))
+        assertEquals(0, BloodPolicyNative.nativeGuestTorRequestMayProceed(true, true, true, 9050, true))
+    }
+
     @Test fun memoryBudgetPolicyPreservesFiveGigabyteAndMemoryClassBoundaries() {
         assumeBloodArm64()
         assertEquals(1, BloodPolicyNative.nativeMaxLiveEngines(5120L, 512, false, false))
