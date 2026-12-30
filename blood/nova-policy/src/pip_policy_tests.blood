@@ -1,0 +1,17 @@
+namespace nova.pip
+
+test "playing media in a Normal tab may enter PiP" {
+    assert can_enter(true, true) == true
+}
+
+test "Normal tab without playing media cannot enter PiP" {
+    assert can_enter(true, false) == false
+}
+
+test "Private tab cannot enter PiP even while media plays" {
+    assert can_enter(false, true) == false
+}
+
+test "Guest tab cannot enter PiP" {
+    assert can_enter(false, false) == false
+}

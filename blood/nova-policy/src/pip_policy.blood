@@ -1,0 +1,7 @@
+namespace nova.pip
+
+/// Mirrors PictureInPicturePolicy.canEnter.
+/// PiP is allowed only for media-playing Normal tabs.
+pub fn can_enter(is_normal_mode: bool, media_playing: bool) -> bool {
+    is_normal_mode && media_playing
+}
