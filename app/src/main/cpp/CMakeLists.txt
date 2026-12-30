@@ -4,7 +4,6 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(RUST_TARGET_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../../target")
-set(RUST_ARCHIVE "${RUST_TARGET_DIR}/${ANDROID_LLVM_TRIPLE}/release/libnova_core.a")
 if(ANDROID_ABI STREQUAL "arm64-v8a")
     set(ANDROID_LLVM_TRIPLE "aarch64-linux-android")
 elseif(ANDROID_ABI STREQUAL "armeabi-v7a")
@@ -21,5 +20,16 @@ endif()
 
 add_library(nova_core STATIC IMPORTED)
 set_target_properties(nova_core PROPERTIES IMPORTED_LOCATION "${RUST_ARCHIVE}")
+
+# Blood currently emits an Android ARM64 cdylib, not a staticlib. Keep the
+# integration optional so existing non-Blood local builds and unsupported ABIs
+# retain their current JNI behaviour until the generated library is supplied.
+set(BLOOD_POLICY_LIBRARY "${CMAKE_CURRENT_LIST_DIR}/../jniLibs/arm64-v8a/libnova_policy.so")
 add_library(nova_jni SHARED nova_jni.cpp)
+if(ANDROID_ABI STREQUAL "arm64-v8a" AND EXISTS "${BLOOD_POLICY_LIBRARY}")
+    add_library(nova_blood_policy SHARED IMPORTED)
+    set_target_properties(nova_blood_policy PROPERTIES IMPORTED_LOCATION "${BLOOD_POLICY_LIBRARY}")
+    target_link_libraries(nova_jni PRIVATE nova_blood_policy)
+    target_compile_definitions(nova_jni PRIVATE NOVA_HAS_BLOOD_POLICY=1)
+endif()
 target_link_libraries(nova_jni PRIVATE nova_core log)

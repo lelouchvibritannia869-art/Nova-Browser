@@ -1,8 +1,13 @@
 #include <jni.h>
+#include <cstdint>
 #include <string>
 
 extern "C" char *nova_resolve_navigation(const char *input);
 extern "C" void nova_string_free(char *value);
+
+// The Blood symbol is weak so non-ARM64 and ordinary local builds remain
+// loadable until the generated ARM64 Blood library is supplied by the build.
+extern "C" int32_t nova_guest_tor_may_navigate(int32_t control_ready) __attribute__((weak));
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_nova_browser_engine_NovaCore_nativeResolveNavigation(
@@ -16,4 +21,12 @@ Java_com_nova_browser_engine_NovaCore_nativeResolveNavigation(
     jstring result = env->NewStringUTF(resolved);
     nova_string_free(resolved);
     return result;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_nova_browser_engine_BloodPolicyNative_nativeGuestTorMayNavigate(
+    JNIEnv *, jclass, jint control_ready) {
+    if (nova_guest_tor_may_navigate == nullptr) return -1;
+    return static_cast<jint>(
+        nova_guest_tor_may_navigate(static_cast<int32_t>(control_ready != 0)));
 }
