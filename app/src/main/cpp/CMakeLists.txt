@@ -23,7 +23,7 @@ set_target_properties(nova_core PROPERTIES IMPORTED_LOCATION "${RUST_ARCHIVE}")
 
 # Blood 0.0.27 currently has a proven Android target only for ARM64.
 # Keep the import optional so other packaged ABIs retain the existing JNI path.
-set(BLOOD_POLICY_LIBRARY "${CMAKE_CURRENT_LIST_DIR}/../jniLibs/arm64-v8a/libnova_policy.so")
+set(BLOOD_POLICY_LIBRARY "${CMAKE_CURRENT_LIST_DIR}/../../../../jniLibs/arm64-v8a/libnova_policy.so")
 add_library(nova_jni SHARED nova_jni.cpp)
 if(ANDROID_ABI STREQUAL "arm64-v8a" AND EXISTS "${BLOOD_POLICY_LIBRARY}")
     add_library(nova_blood_policy SHARED IMPORTED)
@@ -31,4 +31,4 @@ if(ANDROID_ABI STREQUAL "arm64-v8a" AND EXISTS "${BLOOD_POLICY_LIBRARY}")
     target_link_libraries(nova_jni PRIVATE nova_blood_policy)
     target_compile_definitions(nova_jni PRIVATE NOVA_HAS_BLOOD_POLICY=1)
 endif()
-target_link_libraries(nova_jni PRIVATE nova_core log)
+target_link_libraries(nova_jni PRIVATE nova_core log dl)
