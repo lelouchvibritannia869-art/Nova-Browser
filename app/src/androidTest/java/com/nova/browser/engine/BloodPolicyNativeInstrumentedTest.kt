@@ -11,10 +11,18 @@ import org.junit.runner.RunWith
 class BloodPolicyNativeInstrumentedTest {
     @Test
     fun guestTorGateFailsClosedUntilControlIsReady() {
-        // Blood 0.0.27 currently documents only the Android ARM64 target.
-        assumeTrue(Build.SUPPORTED_ABIS.contains("arm64-v8a"))
+        val arm64Runtime = Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a"
+        val notReadyDecision = BloodPolicyNative.nativeGuestTorMayNavigate(0)
 
-        assertEquals(0, BloodPolicyNative.nativeGuestTorMayNavigate(0))
+        // Blood 0.0.27 is currently packaged only for Android ARM64. Other
+        // emulator/device ABIs must use the Kotlin fallback and skip this
+        // native-library-specific assertion. On ARM64, a missing library or
+        // missing export is a real packaging/integration failure.
+        if (!arm64Runtime) {
+            assumeTrue("Blood policy native library is not expected on this ABI", notReadyDecision != -1)
+        }
+
+        assertEquals(0, notReadyDecision)
         assertEquals(1, BloodPolicyNative.nativeGuestTorMayNavigate(1))
     }
 }
