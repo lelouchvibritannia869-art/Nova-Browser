@@ -1,21 +1,44 @@
-# Blood Android integration spike
+# Blood Android integration
 
-**Status:** Phase 3 JNI/APK packaging and primitive-policy ABI validation.
-**Production navigation:** unchanged; the prototypes are not yet a source of production policy decisions.
+**Status:** Staged production adoption of portable policy logic. Blood is an optional Android ARM64 policy runtime; Kotlin remains the compatibility and recovery implementation.
 
-## Integration boundary
+## Runtime boundary
 
-- Blood exports the pure Guest Tor readiness predicate and selected primitive browser policies from the ARM64 cdylib.
-- Nova's existing C++ JNI library links the Blood cdylib only when the generated ARM64 library is present.
-- When the library is linked, C++ uses strong symbol references so the linker cannot discard the dependency under `--as-needed`; when absent, weak optional references keep non-Blood and unsupported-ABI builds loadable.
-- Kotlin test adapters call narrow JNI methods for Guest Tor readiness, memory-budget decisions, Normal-tab engine eviction, PiP eligibility, and safe handoff decisions.
-- Blood-native tests and ARM64 instrumentation assertions cover these pure policy primitives. The Kotlin implementations remain the production reference; no runtime caller is switched in this phase.
-- GeckoView and Cefrium remain external engine integrations. No engine source is rewritten.
+- Nova's existing Rust core remains built for every currently packaged Android ABI.
+- Blood 0.0.27 is cross-compiled for Android ARM64 and packaged as `libnova_policy.so` only in `arm64-v8a`.
+- `nova_jni` does **not** link against the Blood library. It resolves Blood exports with `dlopen("libnova_policy.so", RTLD_NOW | RTLD_LOCAL)` and `dlsym` on demand. A missing or unloadable Blood library therefore does not prevent Nova's existing JNI library from loading.
+- JNI methods return `-1` when the optional library or export is unavailable. Kotlin dispatch treats missing, invalid, linkage-failed, or runtime-failed results as unavailable and executes the retained Kotlin implementation.
+- Other shipped ABIs continue to use the existing Kotlin/Rust paths. No ABI is removed or claimed as Blood-supported without a native build and runtime test.
 
-## Build
+## Production policy call sites
 
-The workflow builds the Rust core for all currently packaged Android ABIs, compiles the Blood policy library for android-arm64, places it in app/src/main/jniLibs/arm64-v8a, then builds the existing debug APKs. It verifies the APK contains libnova_policy.so.
+Blood-first dispatch is wired for deterministic policy decisions:
 
-## Limits
+- Guest Tor request readiness and fail-closed routing gate.
+- Normal/Private/Guest engine preference.
+- Live-engine memory budget and inactive Normal-tab eviction.
+- Picture-in-Picture eligibility and safe engine handoff.
+- Split View eligibility.
+- AI browser-agent permission decisions and task-start input/context bounds.
+- Data Saver resource classes (images, media, and prefetches).
+- Offline snapshot response-status and GET-body rules.
+- Isolated GeckoView Find-in-Page restart decisions.
 
-APK packaging and JNI compilation are not a physical-device runtime test. The instrumentation tests require an ARM64 Android emulator/device to execute; other ABIs skip Blood-specific tests and continue using the existing native implementation. The C++ JNI adapter, Kotlin test adapter, Gradle, manifest and CMake remain platform glue. Production call sites are not switched until differential tests and all shipped ABI/runtime gates pass.
+The original Kotlin implementations remain as fallback and platform-level guardrails. AI permission dispatch is conservative: Blood may strengthen a decision but cannot relax the Kotlin decision. Guest Tor remains fail-closed. Private and Guest remain GeckoView-only with isolated profiles and storage.
+
+## Build and validation
+
+The Blood workflows run `blood check`, `blood test`, compile the ARM64 cdylib, and assert the complete exported-symbol set. The APK packaging workflow builds the existing Rust core for arm64-v8a, armeabi-v7a, and x86_64, packages the Blood library only for ARM64, builds the APKs, and verifies the packaged library.
+
+Host policy tests, cross-compilation, exported-symbol checks, APK packaging, and instrumentation tests are distinct gates. A successful cross-build or APK packaging check is not proof of physical-device runtime behavior or support for another ABI. Physical-device, chipset-specific, lifecycle/process-death, and performance acceptance remain separate release gates.
+
+## Deliberately retained outside Blood
+
+- Android framework/UI, lifecycle, permissions, IME, accessibility, media, notifications, and process recreation remain Kotlin/AndroidX.
+- Cefrium and GeckoView upstream/vendor internals remain unchanged.
+- Existing Rust URL resolution and Kotlin search URL encoding remain in their current layers until a compatible, parity-tested cross-ABI interface is established.
+- TLS, cryptographic primitives, password-manager storage and encryption, vault credentials, credential key management, and authentication cryptography are excluded. The existing password manager is not part of this migration.
+
+## Retirement criteria
+
+Do not delete a Kotlin/Rust fallback merely because the Blood implementation compiles. Retire an individual fallback only after differential parity tests, supported-ABI coverage, runtime availability/recovery tests, regression tests, and measured performance evidence pass for every shipped configuration. Until then, Blood remains an optional implementation with the existing code as the compatibility path.
