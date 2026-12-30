@@ -1,0 +1,18 @@
+namespace nova.engine_handoff
+
+/// Mirrors the decision logic in SafeEngineHandoffPolicy.nextIsSafe.
+/// The platform adapter must supply method_is_get using case-insensitive HTTP method comparison.
+pub fn next_is_safe(
+    previous_was_get: bool,
+    method_is_get: bool,
+    is_main_frame: bool,
+    is_redirect: bool
+) -> bool {
+    if !is_main_frame {
+        previous_was_get
+    } else if is_redirect {
+        previous_was_get && method_is_get
+    } else {
+        method_is_get
+    }
+}

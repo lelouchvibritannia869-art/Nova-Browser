@@ -1,0 +1,23 @@
+namespace nova.engine_handoff
+
+test "top-level GET can be handed off" {
+    assert next_is_safe(false, true, true, false) == true
+}
+
+test "top-level non-GET cannot be handed off" {
+    assert next_is_safe(false, false, true, false) == false
+}
+
+test "redirect remains safe only when the prior and next requests are GET" {
+    assert next_is_safe(true, true, true, true) == true
+    assert next_is_safe(true, false, true, true) == false
+}
+
+test "redirect cannot upgrade a previous non-GET request" {
+    assert next_is_safe(false, true, true, true) == false
+}
+
+test "subframe navigation inherits the previous handoff eligibility" {
+    assert next_is_safe(true, false, false, false) == true
+    assert next_is_safe(false, true, false, false) == false
+}
