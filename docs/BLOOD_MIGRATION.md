@@ -1,6 +1,6 @@
 # Nova Browser — Blood migration programme
 
-**Status:** Phase 1 prototype; no production Android code has been migrated.
+**Status:** Phase 1 foundation merged; Phase 2 ARM64 feasibility and Phase 3 Android JNI/APK integration are under review. Several pure policy ports are in separate validation PRs. No production navigation or application call site has been switched to Blood.
 **Target compiler:** Blood 0.0.27 (pinned in blood/workspace.blood).
 **Target strategy:** attempt a Blood-first rewrite of Nova-owned code, while preserving working product behaviour and retaining platform/third-party adapters wherever the toolchain cannot replace them.
 
@@ -90,6 +90,16 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 
 **Exit:** clean release build, full CI, ABI matrix, privacy/security regression, performance and physical-device acceptance all pass.
 
+### Phase 9 — optimization, cleanup and migration closure
+
+- Benchmark migrated Blood modules against the retained Kotlin/Rust reference implementations using representative browser workloads; compiler throughput alone is not application performance evidence.
+- Measure cold-start cost, steady-state latency, allocations, native memory, APK size and 4 GB device pressure before selecting Blood for production call sites.
+- Remove duplicated legacy policy only after differential tests, every supported ABI, rollback and release acceptance pass.
+- Keep Gradle, Android manifests, NDK glue, platform APIs and external Cefrium/GeckoView integrations where required; do not treat these compatibility boundaries as failed migration.
+- Record any module that cannot safely move to Blood as a documented platform/security exception rather than shipping an untested rewrite.
+
+**Exit:** every production module is either migrated with parity evidence or explicitly retained behind a justified platform/security boundary; all shipped ABIs and platforms remain supported; release, privacy, performance and device acceptance evidence is complete.
+
 ## Current known blockers
 
 1. Blood 0.0.27 is pre-alpha and does not promise compatibility before 1.0.
@@ -105,3 +115,13 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 - No deletion of the old implementation until the new one passes CI and Android instrumentation.
 - PR descriptions must distinguish host tests, Android emulator tests and physical-device tests.
 - A green host compiler job is not a release-readiness claim.
+
+
+## Verified work in progress (2026-12-30)
+
+- Phase 1 foundation is merged in PR #265.
+- Phase 2 Android ARM64 ABI feasibility is in PR #272. Its Blood compiler/tests and ARM64 cross-build checks have passed; the full Android release build is still part of the PR gate.
+- Phase 3 JNI/APK integration is in PR #278, stacked on the clean Phase 2 branch. It includes the SDK setup correction and strong-symbol linker fix; CI is still running.
+- Pure policy ports awaiting their own full PR gates: find-in-page (#273), memory budget (#274), engine eviction (#275), PiP (#276), safe engine handoff (#277), Data Saver (#279), and navigation input/search encoding (#280).
+- These ports are reference implementations with Blood-native tests. Production Kotlin callers remain unchanged until parity and platform integration are independently demonstrated.
+- PR #270 contains module-boundary rules and this expanded migration plan. No phase is marked complete solely because a PR exists or a compiler job passes.
