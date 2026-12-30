@@ -1,6 +1,6 @@
 # Nova Browser — Blood migration programme
 
-**Status:** Phase 1 foundation merged; Phase 2 ARM64 feasibility and Phase 3 Android JNI/APK integration are under review. Several pure policy ports are in separate validation PRs. No production navigation or application call site has been switched to Blood.
+**Status:** Phase 1 merged; Phase 2 ARM64 cross-compilation and APK packaging merged; Phase 3 JNI/APK integration and Phase 4–6 policy batches remain under validation. Phase 7–9 architecture, retirement guards and optimization closure criteria are documented in [BLOOD_PHASE7_9_CLOSURE.md](BLOOD_PHASE7_9_CLOSURE.md). No production Kotlin caller has been switched to Blood.
 **Target compiler:** Blood 0.0.27 (pinned in blood/workspace.blood).
 **Target strategy:** attempt a Blood-first rewrite of Nova-owned code, while preserving working product behaviour and retaining platform/third-party adapters wherever the toolchain cannot replace them.
 
@@ -76,29 +76,29 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 
 ### Phase 7 — Android UI and lifecycle
 
-- Evaluate Blood native Android UI against Nova's actual requirements: Activities, intents, IME, accessibility, file picker, media, notifications, WebView/engine embedding and process recreation.
-- Port UI only where Blood supports equivalent lifecycle and accessibility semantics.
-- Preserve GeckoView and Cefrium as third-party/platform engine integrations unless their vendors provide a supported Blood binding.
+- Keep Activities, intents, permissions, IME, accessibility, file picker, media, notifications and process recreation in the proven Android/Kotlin layer until Blood demonstrates equivalent framework and lifecycle semantics.
+- Keep Cefrium and GeckoView as external engine integrations behind their existing adapters.
+- Port only presentation-independent policy to Blood after differential parity; do not translate Android framework calls into untested wrappers.
 
-**Exit:** Android instrumentation and manual accessibility/lifecycle tests pass; no black-screen or missing-control regressions.
+**Status:** Android ownership boundaries and explicit non-migration decision are documented in `docs/BLOOD_PHASE7_9_CLOSURE.md`. Full UI replacement is not approved because equivalent lifecycle/accessibility support and device acceptance have not been demonstrated.
 
 ### Phase 8 — remove legacy application code
 
-- Remove Kotlin/Java/C++/Rust only after all production call sites are migrated and parity is demonstrated.
-- Gradle, Android manifest and platform packaging may still be required as platform build metadata; “Blood everywhere” cannot mean deleting mandatory Android toolchain files.
-- Keep third-party engine code and platform-required adapters outside the rewrite scope where legally/technically required.
+- Remove Kotlin/Java/C++/Rust only after all production call sites are migrated, parity is proven, rollback works and every supported ABI has runtime coverage.
+- Keep Gradle, Android manifest, platform APIs, NDK glue and vendor engine adapters wherever technically required.
+- Retain existing implementations as compatibility paths for unsupported Blood ABIs.
+- Keep password-manager, vault credential handling, autofill, encryption and credential database code entirely outside the migration.
 
-**Exit:** clean release build, full CI, ABI matrix, privacy/security regression, performance and physical-device acceptance all pass.
+**Status:** Retirement criteria and an automated boundary guard are added. Legacy code deletion is deliberately deferred: production callers remain unchanged and all-ABI runtime parity is not established.
 
 ### Phase 9 — optimization, cleanup and migration closure
 
-- Benchmark migrated Blood modules against the retained Kotlin/Rust reference implementations using representative browser workloads; compiler throughput alone is not application performance evidence.
-- Measure cold-start cost, steady-state latency, allocations, native memory, APK size and 4 GB device pressure before selecting Blood for production call sites.
-- Remove duplicated legacy policy only after differential tests, every supported ABI, rollback and release acceptance pass.
-- Keep Gradle, Android manifests, NDK glue, platform APIs and external Cefrium/GeckoView integrations where required; do not treat these compatibility boundaries as failed migration.
-- Record any module that cannot safely move to Blood as a documented platform/security exception rather than shipping an untested rewrite.
+- Benchmark migrated modules against retained references using identical browser workloads.
+- Measure cold-start, p50/p95 latency, allocations, JNI overhead, native memory, APK size and low-memory behaviour.
+- Remove duplicated legacy policy only after differential tests, ABI coverage, rollback and release acceptance pass.
+- Document platform/security exceptions rather than shipping untested rewrites.
 
-**Exit:** every production module is either migrated with parity evidence or explicitly retained behind a justified platform/security boundary; all shipped ABIs and platforms remain supported; release, privacy, performance and device acceptance evidence is complete.
+**Status:** Measurement protocol and closure checklist are documented. Benchmark and release evidence remains outstanding; no performance improvement or physical-device acceptance is claimed.
 
 ## Current known blockers
 
@@ -128,3 +128,10 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 - Production Kotlin callers remain unchanged pending differential parity and Android runtime validation. Existing implementations remain the compatibility path on unsupported ABIs.
 - The password manager, vault credential handling, autofill, encryption, database schema and related logic are outside this migration and must remain untouched.
 - Physical-device acceptance has not been performed or claimed.
+
+
+## Phase 7–9 closure artefacts
+
+- `docs/BLOOD_PHASE7_9_CLOSURE.md` records Android platform ownership, legacy retirement criteria, optimization protocol and the remaining evidence gates.
+- `scripts/verify-blood-migration-boundaries.sh` prevents experimental Blood JNI production call sites and unvalidated ABI packaging.
+- `.github/workflows/blood-migration-boundaries.yml` runs that guard in CI.
