@@ -1,6 +1,6 @@
 # Nova Browser — Blood migration programme
 
-**Status:** Phase 1 merged; Phase 2 ARM64 cross-compilation and APK packaging merged; Phase 3 JNI/APK integration and Phase 4–6 policy batches remain under validation. Phase 7–9 architecture, retirement guards and optimization closure criteria are documented in [BLOOD_PHASE7_9_CLOSURE.md](BLOOD_PHASE7_9_CLOSURE.md). No production Kotlin caller has been switched to Blood.
+**Status:** Phases 1–2 are merged. The Phase 3/4 ARM64 runtime integration and selected production policy adoption are in PR #281 and under final validation. Phase 7–9 architecture, retirement guards and optimization closure criteria are documented in [BLOOD_PHASE7_9_CLOSURE.md](BLOOD_PHASE7_9_CLOSURE.md). Selected deterministic policy callers use Blood-first dispatch with Kotlin fallback; this is not a full application migration.
 **Target compiler:** Blood 0.0.27 (pinned in blood/workspace.blood).
 **Target strategy:** attempt a Blood-first rewrite of Nova-owned code, while preserving working product behaviour and retaining platform/third-party adapters wherever the toolchain cannot replace them.
 
@@ -121,11 +121,11 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 
 - Phase 1 foundation is merged in PR #265.
 - Phase 2 ARM64 cross-compilation and APK packaging checks passed in PR #272, which is merged. This is CI build/packaging evidence, not physical-device runtime validation or proof of Blood support for other Android ABIs.
-- Phase 3 JNI/APK integration is in PR #278, now based on main after PR #272 merged. CI is rerunning against the updated base.
+- PR #281 now targets main and consolidates the Phase 3 optional JNI/APK integration with the Phase 4 policy adoption. PR #278 is the earlier packaging slice and is superseded by the consolidated PR.
 - PR #281 consolidates portable policy ports for find-in-page, navigation input/search encoding, memory budget, engine eviction, PiP, safe engine handoff and Data Saver. It now also contains pure Blood policy ports and tests for Split View admission, offline snapshot response eligibility and engine selection.
 - The new Phase 5 additions are policy-only. They do not replace TLS, crypto, Tor control, relay authentication or the production network stack.
 - PR #270 contains the module-boundary rules and this roadmap. Its CI is rerunning after synchronization with main.
-- Production Kotlin callers remain unchanged pending differential parity and Android runtime validation. Existing implementations remain the compatibility path on unsupported ABIs.
+- Selected production Kotlin policy callers use Blood-first dispatch with retained Kotlin fallback. URL resolution and search URL encoding remain in the existing Rust/Kotlin layers. Existing implementations remain the compatibility path on unsupported ABIs.
 - The password manager, vault credential handling, autofill, encryption, database schema and related logic are outside this migration and must remain untouched.
 - Physical-device acceptance has not been performed or claimed.
 
@@ -133,5 +133,5 @@ Accordingly, the programme must prove compiler, ABI, Android packaging, lifecycl
 ## Phase 7–9 closure artefacts
 
 - `docs/BLOOD_PHASE7_9_CLOSURE.md` records Android platform ownership, legacy retirement criteria, optimization protocol and the remaining evidence gates.
-- `scripts/verify-blood-migration-boundaries.sh` prevents experimental Blood JNI production call sites and unvalidated ABI packaging.
+- `scripts/verify-blood-migration-boundaries.sh` allowlists only audited fallback-wrapped policy callers, requires runtime-optional Blood loading, and prevents unvalidated ABI packaging.
 - `.github/workflows/blood-migration-boundaries.yml` runs that guard in CI.

@@ -21,9 +21,8 @@ endif()
 add_library(nova_core STATIC IMPORTED)
 set_target_properties(nova_core PROPERTIES IMPORTED_LOCATION "${RUST_ARCHIVE}")
 
-# Blood is an optional runtime-loaded library. Do not link it into nova_jni:
-# a missing or unloadable Blood library must never prevent the browser JNI
-# library from loading on any ABI. The Blood cdylib is packaged separately
-# under jniLibs/arm64-v8a by the Blood APK workflow.
+# Blood is optional and loaded by dlopen at runtime. It must not be a link-time
+# dependency of nova_jni, so a missing/incompatible library cannot break JNI on
+# any existing Android ABI. The ARM64 Blood cdylib is packaged separately.
 add_library(nova_jni SHARED nova_jni.cpp)
 target_link_libraries(nova_jni PRIVATE nova_core log dl)

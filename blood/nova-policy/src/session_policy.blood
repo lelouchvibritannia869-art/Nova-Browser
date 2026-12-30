@@ -11,3 +11,29 @@ pub fn guest_tor_may_navigate(control_ready: bool) -> bool {
 pub fn guest_tor_may_navigate_c(control_ready: i32) -> i32 {
     if control_ready == 0 { 0 } else { 1 }
 }
+
+/// Mirrors GuestTorRequestGate.shouldBlock: non-Guest traffic is unaffected;
+/// Guest traffic proceeds only with a live, bound Tor route and valid SOCKS port.
+pub fn guest_tor_request_may_proceed(
+    guest: bool,
+    tor_ready: bool,
+    tor_bound: bool,
+    socks_port: i32,
+    tor_lost: bool
+) -> bool {
+    !guest || (!tor_lost && tor_ready && tor_bound && socks_port >= 1 && socks_port <= 65_535)
+}
+
+/// Stable C ABI adapter. Returns exactly 0 or 1.
+@export("nova_guest_tor_request_may_proceed")
+pub fn guest_tor_request_may_proceed_c(
+    guest: i32,
+    tor_ready: i32,
+    tor_bound: i32,
+    socks_port: i32,
+    tor_lost: i32
+) -> i32 {
+    if guest_tor_request_may_proceed(
+        guest != 0, tor_ready != 0, tor_bound != 0, socks_port, tor_lost != 0
+    ) { 1 } else { 0 }
+}

@@ -4,10 +4,14 @@ on:
   push:
     paths:
       - "blood/**"
+      - "scripts/build-blood-android-arm64.sh"
+      - "docs/BLOOD_*.md"
       - ".github/workflows/blood-android-arm64.yml"
   pull_request:
     paths:
       - "blood/**"
+      - "scripts/build-blood-android-arm64.sh"
+      - "docs/BLOOD_*.md"
       - ".github/workflows/blood-android-arm64.yml"
   workflow_dispatch:
 
@@ -55,18 +59,5 @@ jobs:
           echo "$(dirname "$compiler")" >> "$GITHUB_PATH"
           "$compiler" --version
 
-      - name: Check Blood source and tests
-        working-directory: blood
-        run: |
-          blood check
-          blood test
-
-      - name: Cross-compile Blood policy library for Android ARM64
-        working-directory: blood
-        run: |
-          set -euo pipefail
-          blood build nova-policy --release --target android-arm64 --emit cdylib --emit-header "$RUNNER_TEMP/nova_policy.h" -o "$RUNNER_TEMP/libnova_policy.so"
-          test -s "$RUNNER_TEMP/libnova_policy.so"
-          test -s "$RUNNER_TEMP/nova_policy.h"
-          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "$RUNNER_TEMP/libnova_policy.so" | grep -q "AArch64"
-          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only "$RUNNER_TEMP/libnova_policy.so" | grep -q "nova_guest_tor_may_navigate"
+      - name: Build and verify Blood Android ARM64 policy library
+        run: bash scripts/build-blood-android-arm64.sh

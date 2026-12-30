@@ -1,0 +1,23 @@
+namespace nova.engine_eviction
+
+test "inactive normal tab may be evicted" {
+    assert can_evict(true, false) == true
+}
+
+test "active normal tab must remain resident" {
+    assert can_evict(true, true) == false
+}
+
+test "inactive private tab must retain isolated storage" {
+    assert can_evict(false, false) == false
+}
+
+test "active private tab must remain resident" {
+    assert can_evict(false, true) == false
+}
+
+test "C ABI wrapper preserves eviction decisions" {
+    assert can_evict_c(1, 0) == 1
+    assert can_evict_c(1, 1) == 0
+    assert can_evict_c(0, 0) == 0
+}

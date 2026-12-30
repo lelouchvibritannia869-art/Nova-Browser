@@ -1,0 +1,17 @@
+namespace nova.find_in_page
+
+/// Mirrors FindInPageQueryPolicy.shouldStartNewSearch in the Kotlin reference.
+pub fn should_start_new_search(
+    query: str,
+    last_submitted_query: str,
+    is_new_search: bool,
+    needs_restart: bool
+) -> bool {
+    is_new_search || needs_restart || query != last_submitted_query
+}
+
+/// Stable primitive ABI for Android; string comparison remains in the caller.
+@export("nova_find_in_page_should_start_new_search")
+pub fn should_start_new_search_c(query_changed: i32, is_new_search: i32, needs_restart: i32) -> i32 {
+    if query_changed != 0 || is_new_search != 0 || needs_restart != 0 { 1 } else { 0 }
+}

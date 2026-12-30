@@ -51,13 +51,13 @@ Legacy Kotlin, Java, C++ or Rust may be removed only when all of the following a
 - Keep Kotlin Android shell, AndroidX and Gradle integration.
 - Keep C/C++ JNI bridge and Rust compatibility implementation where required by the current ABI matrix.
 - Keep GeckoView and Cefrium vendor integrations and their Kotlin adapters.
-- Keep all current implementations as the rollback/reference path while Blood remains a validation backend.
+- Keep all current implementations as rollback/reference paths while Blood remains an optional policy backend.
 - Do not remove code merely because a Blood policy equivalent compiles.
 - Do not alter the password manager, vault credential handling, autofill, credential storage, encryption or database schema as part of this programme.
 
 ### Automated guard
 
-`scripts/verify-blood-migration-boundaries.sh` rejects production Kotlin/Java call sites to the experimental Blood policy JNI adapter and rejects packaging the Blood policy library into ABIs other than `arm64-v8a`. This prevents a prototype from silently becoming the production path or dropping compatibility on other ABIs.
+`scripts/verify-blood-migration-boundaries.sh` allows only an explicit set of production policy adapters that use `BloodPolicyRuntime` fallback dispatch, verifies Blood is runtime-loaded rather than linked into `nova_jni`, and rejects packaging the Blood library into ABIs other than `arm64-v8a`.
 
 **Phase 8 status:** retirement criteria and automated guard complete; legacy deletion is correctly deferred because the production migration and all-ABI runtime parity gates are not met. This is not a release-ready legacy-removal claim.
 
@@ -93,7 +93,7 @@ Do not use compiler throughput, source-line count or microbenchmarks alone to ju
 - [x] Compiler version and host-test boundary pinned/documented.
 - [x] ARM64 Blood build and APK packaging path represented in CI.
 - [x] Existing Rust build remains responsible for other currently supported Android ABIs.
-- [x] Production caller switch is guarded by an automated check.
+- [x] Approved production policy caller allowlist and fallback requirement are guarded by an automated check.
 - [x] Platform and security exceptions are explicit.
 - [ ] Full differential parity for every migrated module.
 - [ ] Emulator/runtime instrumentation for every shipped ABI.

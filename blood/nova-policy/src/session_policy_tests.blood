@@ -12,3 +12,22 @@ test "C ABI adapter preserves fail-closed behaviour" {
     assert guest_tor_may_navigate_c(0) == 0
     assert guest_tor_may_navigate_c(1) == 1
 }
+
+test "non-Guest requests are unaffected by Guest Tor state" {
+    assert guest_tor_request_may_proceed(false, false, false, 0, true) == true
+}
+
+test "Guest Tor request gate requires ready bound route and valid SOCKS port" {
+    assert guest_tor_request_may_proceed(true, true, true, 9050, false) == true
+    assert guest_tor_request_may_proceed(true, false, true, 9050, false) == false
+    assert guest_tor_request_may_proceed(true, true, false, 9050, false) == false
+    assert guest_tor_request_may_proceed(true, true, true, 0, false) == false
+    assert guest_tor_request_may_proceed(true, true, true, 65536, false) == false
+    assert guest_tor_request_may_proceed(true, true, true, 9050, true) == false
+}
+
+test "Guest Tor request gate C ABI returns stable zero or one" {
+    assert guest_tor_request_may_proceed_c(0, 0, 0, 0, 1) == 1
+    assert guest_tor_request_may_proceed_c(1, 1, 1, 9050, 0) == 1
+    assert guest_tor_request_may_proceed_c(1, 1, 0, 9050, 0) == 0
+}

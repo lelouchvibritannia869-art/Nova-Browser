@@ -1,0 +1,13 @@
+namespace nova.navigation_input
+
+/// Mirrors BrowserNavigationInputPolicy.searchTarget.
+/// Search encoding stays in Blood's standard-library form encoder.
+pub fn search_target(resolved: str, search_template: str) -> str {
+    if resolved.starts_with("SEARCH:") {
+        let output = search_template.clone()
+        std.url.encode_form(mut output, resolved[7..])
+        output
+    } else {
+        resolved.clone()
+    }
+}

@@ -1,0 +1,13 @@
+namespace nova.engine_eviction
+
+/// Mirrors BrowserEngineEvictionPolicy.canEvict.
+/// Only inactive Normal tabs may release their engine storage.
+pub fn can_evict(is_normal_mode: bool, is_active: bool) -> bool {
+    !is_active && is_normal_mode
+}
+
+/// Stable primitive C ABI wrapper for Android JNI.
+@export("nova_engine_can_evict")
+pub fn can_evict_c(is_normal_mode: i32, is_active: i32) -> i32 {
+    if can_evict(is_normal_mode != 0, is_active != 0) { 1 } else { 0 }
+}

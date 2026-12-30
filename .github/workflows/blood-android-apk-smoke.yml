@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "blood/**"
+      - "scripts/build-blood-android-arm64.sh"
+      - "docs/BLOOD_*.md"
       - "app/src/main/cpp/**"
       - "app/src/main/java/com/nova/browser/engine/BloodPolicyNative.kt"
       - "app/src/androidTest/java/com/nova/browser/engine/BloodPolicyNativeInstrumentedTest.kt"
@@ -61,16 +63,8 @@ jobs:
           echo "$(dirname "$compiler")" >> "$GITHUB_PATH"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
-      - name: Test and build Blood Android ARM64 library
-        working-directory: blood
-        run: |
-          set -euo pipefail
-          blood check
-          blood test
-          blood build nova-policy --release --target android-arm64 --emit cdylib --emit-header "$RUNNER_TEMP/nova_policy.h" -o "$RUNNER_TEMP/libnova_policy.so"
-          mkdir -p ../app/src/main/jniLibs/arm64-v8a
-          cp "$RUNNER_TEMP/libnova_policy.so" ../app/src/main/jniLibs/arm64-v8a/libnova_policy.so
-          test -s ../app/src/main/jniLibs/arm64-v8a/libnova_policy.so
+      - name: Test and stage Blood Android ARM64 library
+        run: bash scripts/build-blood-android-arm64.sh
 
       - uses: gradle/actions/setup-gradle@v6
         with:

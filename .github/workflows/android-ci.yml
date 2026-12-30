@@ -45,6 +45,21 @@ jobs:
         run: cargo install cargo-ndk --locked
       - name: Build shared Rust core for Android ABIs
         run: cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 build --release -p nova-core
+      - name: Download pinned Blood compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/blood-0.0.27-linux-x86_64.tar.gz"
+          curl --fail --location --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.27/blood-0.0.27-linux-x86_64.tar.gz --output "$archive"
+          echo "cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/blood"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/blood"
+          compiler="$(find "$RUNNER_TEMP/blood" -type f -name blood -perm -u+x -print -quit)"
+          test -n "$compiler"
+          echo "$(dirname "$compiler")" >> "$GITHUB_PATH"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Test and stage Blood ARM64 library for debug and release APKs
+        run: bash scripts/build-blood-android-arm64.sh
       - name: Validate Gradle Wrapper
         uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
@@ -69,6 +84,18 @@ jobs:
         run: ./gradlew --no-daemon :app:assembleDebug
       - name: Build optimized release APKs
         run: ./gradlew --no-daemon :app:assembleRelease
+      - name: Verify Blood is packaged in ARM64 release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t arm64_release_apks < <(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*arm64-v8a*.apk' -print | sort)
+          if (( ${#arm64_release_apks[@]} == 0 )); then
+            echo '::error::No ARM64 release APK was produced.'
+            exit 1
+          fi
+          for apk in "${arm64_release_apks[@]}"; do
+            unzip -l "$apk" | grep -q 'lib/arm64-v8a/libnova_policy.so'
+          done
       - name: Check SonarQube configuration
         id: sonar-config
         shell: bash

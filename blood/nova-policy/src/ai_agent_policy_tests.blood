@@ -1,0 +1,41 @@
+namespace nova.ai_agent
+
+test "Agent denies inactive tabs and engine identity mismatches" {
+    assert permission_decision(false, true, false, false, false, false) == 2
+    assert permission_decision(true, false, false, false, false, false) == 2
+}
+
+test "Private and Guest agent actions always require confirmation" {
+    assert permission_decision(true, true, true, false, false, false) == 1
+}
+
+test "Sensitive actions, strict mode and replan observations require confirmation" {
+    assert permission_decision(true, true, false, true, false, false) == 1
+    assert permission_decision(true, true, false, false, true, false) == 1
+    assert permission_decision(true, true, false, false, false, true) == 1
+}
+
+test "Routine Normal-mode action may proceed without confirmation" {
+    assert permission_decision(true, true, false, false, false, false) == 0
+}
+
+test "Agent permission C ABI preserves decision values" {
+    assert permission_decision_c(0, 1, 0, 0, 0, 0) == 2
+    assert permission_decision_c(1, 1, 1, 0, 0, 0) == 1
+    assert permission_decision_c(1, 1, 0, 0, 0, 0) == 0
+}
+
+test "Agent task start enforces instruction, context and page limits" {
+    assert can_start_task(true, 1, true, false, 0) == true
+    assert can_start_task(true, 4000, true, true, 12000) == true
+    assert can_start_task(false, 1, true, false, 0) == false
+    assert can_start_task(true, 0, true, false, 0) == false
+    assert can_start_task(true, 4001, true, false, 0) == false
+    assert can_start_task(true, 1, false, false, 0) == false
+    assert can_start_task(true, 1, true, true, 12001) == false
+}
+
+test "Agent task start C ABI returns stable zero or one" {
+    assert can_start_task_c(1, 20, 1, 1, 100) == 1
+    assert can_start_task_c(1, 4001, 1, 0, 0) == 0
+}
