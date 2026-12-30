@@ -9,43 +9,81 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class BloodPolicyNativeInstrumentedTest {
-    @Test
-    fun guestTorGateFailsClosedUntilControlIsReady() {
-        assumeTrue(Build.SUPPORTED_ABIS.contains("arm64-v8a"))
+    private fun assumeBloodArm64() = assumeTrue(Build.SUPPORTED_ABIS.contains("arm64-v8a"))
+
+    @Test fun guestTorGateFailsClosedUntilControlIsReady() {
+        assumeBloodArm64()
         assertEquals(0, BloodPolicyNative.nativeGuestTorMayNavigate(0))
         assertEquals(1, BloodPolicyNative.nativeGuestTorMayNavigate(1))
     }
 
-    @Test
-    fun memoryBudgetPolicyPreservesFiveGigabyteAndMemoryClassBoundaries() {
-        assumeTrue(Build.SUPPORTED_ABIS.contains("arm64-v8a"))
+    @Test fun memoryBudgetPolicyPreservesFiveGigabyteAndMemoryClassBoundaries() {
+        assumeBloodArm64()
         assertEquals(1, BloodPolicyNative.nativeMaxLiveEngines(5120L, 512, false, false))
         assertEquals(2, BloodPolicyNative.nativeMaxLiveEngines(5121L, 257, false, false))
         assertEquals(1, BloodPolicyNative.nativeMaxLiveEngines(8192L, 256, false, false))
         assertEquals(1, BloodPolicyNative.nativeMaxLiveEngines(8192L, 512, false, true))
     }
 
-    @Test
-    fun engineEvictionRetainsActiveAndPrivateTabs() {
-        assumeTrue(Build.SUPPORTED_ABIS.contains("arm64-v8a"))
+    @Test fun engineEvictionRetainsActiveAndPrivateTabs() {
+        assumeBloodArm64()
         assertEquals(1, BloodPolicyNative.nativeCanEvict(true, false))
         assertEquals(0, BloodPolicyNative.nativeCanEvict(true, true))
         assertEquals(0, BloodPolicyNative.nativeCanEvict(false, false))
     }
 
-    @Test
-    fun pictureInPictureRemainsNormalModeOnly() {
-        assumeTrue(Build.SUPPORTED_ABIS.contains("arm64-v8a"))
+    @Test fun pictureInPictureRemainsNormalModeOnly() {
+        assumeBloodArm64()
         assertEquals(1, BloodPolicyNative.nativeCanEnterPip(true, true))
         assertEquals(0, BloodPolicyNative.nativeCanEnterPip(true, false))
         assertEquals(0, BloodPolicyNative.nativeCanEnterPip(false, true))
     }
 
-    @Test
-    fun engineHandoffRequiresSafeGetChain() {
-        assumeTrue(Build.SUPPORTED_ABIS.contains("arm64-v8a"))
+    @Test fun engineHandoffRequiresSafeGetChain() {
+        assumeBloodArm64()
         assertEquals(1, BloodPolicyNative.nativeNextHandoffSafe(true, true, true, true))
         assertEquals(0, BloodPolicyNative.nativeNextHandoffSafe(false, true, true, true))
         assertEquals(0, BloodPolicyNative.nativeNextHandoffSafe(true, false, true, true))
+    }
+
+    @Test fun splitViewRequiresTwoNormalTabsAndTwoEngineSlots() {
+        assumeBloodArm64()
+        assertEquals(1, BloodPolicyNative.nativeSplitViewCanEnter(2, true, true, true))
+        assertEquals(0, BloodPolicyNative.nativeSplitViewCanEnter(1, true, true, true))
+        assertEquals(0, BloodPolicyNative.nativeSplitViewCanEnter(2, false, true, true))
+        assertEquals(0, BloodPolicyNative.nativeSplitViewCanEnter(2, true, true, false))
+    }
+
+    @Test fun offlineSnapshotAcceptsOnlyCompleteSuccessResponsesAndGetBodies() {
+        assumeBloodArm64()
+        assertEquals(1, BloodPolicyNative.nativeOfflineSnapshotStatusAllowed(200))
+        assertEquals(0, BloodPolicyNative.nativeOfflineSnapshotStatusAllowed(206))
+        assertEquals(0, BloodPolicyNative.nativeOfflineSnapshotStatusAllowed(404))
+        assertEquals(1, BloodPolicyNative.nativeOfflineSnapshotReturnsBody(true))
+        assertEquals(0, BloodPolicyNative.nativeOfflineSnapshotReturnsBody(false))
+    }
+
+    @Test fun engineSelectionKeepsPrivateAndGuestOnGeckoView() {
+        assumeBloodArm64()
+        assertEquals(0, BloodPolicyNative.nativePreferredEngine(0))
+        assertEquals(1, BloodPolicyNative.nativePreferredEngine(1))
+        assertEquals(1, BloodPolicyNative.nativePreferredEngine(2))
+    }
+
+    @Test fun aiAgentPermissionIsFailClosedAndConfirmsPrivateGuestAndSensitiveActions() {
+        assumeBloodArm64()
+        assertEquals(2, BloodPolicyNative.nativeAgentPermissionDecision(false, true, false, false, false, false))
+        assertEquals(1, BloodPolicyNative.nativeAgentPermissionDecision(true, true, true, false, false, false))
+        assertEquals(1, BloodPolicyNative.nativeAgentPermissionDecision(true, true, false, true, false, false))
+        assertEquals(0, BloodPolicyNative.nativeAgentPermissionDecision(true, true, false, false, false, false))
+    }
+
+    @Test fun aiAgentTaskStartHonoursInputAndContextLimits() {
+        assumeBloodArm64()
+        assertEquals(1, BloodPolicyNative.nativeAgentCanStartTask(true, 20, true, true, 100))
+        assertEquals(0, BloodPolicyNative.nativeAgentCanStartTask(false, 20, true, false, 0))
+        assertEquals(0, BloodPolicyNative.nativeAgentCanStartTask(true, 4001, true, false, 0))
+        assertEquals(0, BloodPolicyNative.nativeAgentCanStartTask(true, 20, false, false, 0))
+        assertEquals(0, BloodPolicyNative.nativeAgentCanStartTask(true, 20, true, true, 12001))
     }
 }

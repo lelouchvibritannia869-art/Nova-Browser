@@ -78,7 +78,13 @@ jobs:
             nova_memory_budget_max_live_engines \
             nova_engine_can_evict \
             nova_pip_can_enter \
-            nova_handoff_next_is_safe; do
+            nova_handoff_next_is_safe \
+            nova_split_view_can_enter \
+            nova_offline_snapshot_is_successful_resource_status \
+            nova_offline_snapshot_should_return_response_body \
+            nova_engine_selection_preferred_engine \
+            nova_ai_agent_permission_decision \
+            nova_ai_agent_can_start_task; do
             grep -q "$symbol" "$RUNNER_TEMP/blood-exports.txt"
           done
 

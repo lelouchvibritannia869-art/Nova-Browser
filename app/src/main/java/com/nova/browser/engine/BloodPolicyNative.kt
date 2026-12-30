@@ -11,8 +11,7 @@ internal object BloodPolicyNative {
         System.loadLibrary("nova_jni")
     }
 
-    @JvmStatic
-    external fun nativeGuestTorMayNavigate(controlReady: Int): Int
+    @JvmStatic external fun nativeGuestTorMayNavigate(controlReady: Int): Int
 
     @JvmStatic
     external fun nativeMaxLiveEngines(
@@ -22,11 +21,8 @@ internal object BloodPolicyNative {
         memoryPressure: Boolean
     ): Int
 
-    @JvmStatic
-    external fun nativeCanEvict(isNormalMode: Boolean, isActive: Boolean): Int
-
-    @JvmStatic
-    external fun nativeCanEnterPip(isNormalMode: Boolean, mediaPlaying: Boolean): Int
+    @JvmStatic external fun nativeCanEvict(isNormalMode: Boolean, isActive: Boolean): Int
+    @JvmStatic external fun nativeCanEnterPip(isNormalMode: Boolean, mediaPlaying: Boolean): Int
 
     @JvmStatic
     external fun nativeNextHandoffSafe(
@@ -34,5 +30,36 @@ internal object BloodPolicyNative {
         methodIsGet: Boolean,
         isMainFrame: Boolean,
         isRedirect: Boolean
+    ): Int
+
+    @JvmStatic
+    external fun nativeSplitViewCanEnter(
+        liveEngineLimit: Int,
+        primaryIsNormal: Boolean,
+        secondaryIsNormal: Boolean,
+        tabsAreDistinct: Boolean
+    ): Int
+
+    @JvmStatic external fun nativeOfflineSnapshotStatusAllowed(statusCode: Int): Int
+    @JvmStatic external fun nativeOfflineSnapshotReturnsBody(isGet: Boolean): Int
+    @JvmStatic external fun nativePreferredEngine(mode: Int): Int
+
+    @JvmStatic
+    external fun nativeAgentPermissionDecision(
+        isActiveTab: Boolean,
+        isSameEngine: Boolean,
+        isPrivateOrGuest: Boolean,
+        requiresConfirmation: Boolean,
+        confirmEveryAction: Boolean,
+        isReplanObservation: Boolean
+    ): Int
+
+    @JvmStatic
+    external fun nativeAgentCanStartTask(
+        instructionIsNonBlank: Boolean,
+        instructionLength: Int,
+        contextIsValid: Boolean,
+        pageContextPresent: Boolean,
+        pageContextLength: Int
     ): Int
 }
