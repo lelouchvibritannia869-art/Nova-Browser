@@ -1,0 +1,49 @@
+namespace nova.navigation_classification
+
+/// Mirrors the Rust core's search-operator detection.
+pub fn is_search_operator_query(value: str) -> bool {
+    let lower = value.lower()
+    lower.starts_with("site:")
+        || lower.starts_with("filetype:")
+        || lower.starts_with("inurl:")
+        || lower.starts_with("intitle:")
+        || lower.starts_with("allintitle:")
+        || lower.starts_with("intext:")
+        || lower.starts_with("allintext:")
+        || lower.starts_with("before:")
+        || lower.starts_with("after:")
+}
+
+/// Mirrors the Rust core's host:port pre-classifier without parsing or normalizing the URL.
+pub fn looks_like_host_port(value: str) -> bool {
+    let bytes: [u8] = value
+    let n: u64 = bytes.len
+    let colon: u64 = 0u64
+    while colon < n && bytes[colon] != ':' {
+        colon += 1u64
+    }
+    if colon == 0u64 || colon >= n {
+        return false
+    }
+
+    let host = value[0u64..colon]
+    if !(host.contains(".") || host.lower() == "localhost") {
+        return false
+    }
+
+    let port_start: u64 = colon + 1u64
+    let port_end: u64 = port_start
+    while port_end < n && bytes[port_end] != '/' && bytes[port_end] != '?' && bytes[port_end] != '#' {
+        port_end += 1u64
+    }
+    if port_end == port_start {
+        return false
+    }
+
+    for i in port_start..port_end {
+        if bytes[i] < '0' || bytes[i] > '9' {
+            return false
+        }
+    }
+    true
+}

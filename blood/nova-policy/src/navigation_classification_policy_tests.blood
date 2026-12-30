@@ -1,0 +1,34 @@
+namespace nova.navigation_classification
+
+test "all supported search operators are recognized case insensitively" {
+    assert is_search_operator_query("site:example.com") == true
+    assert is_search_operator_query("FILETYPE:pdf") == true
+    assert is_search_operator_query("inurl:login") == true
+    assert is_search_operator_query("intitle:nova") == true
+    assert is_search_operator_query("allintitle:nova browser") == true
+    assert is_search_operator_query("intext:privacy") == true
+    assert is_search_operator_query("allintext:privacy browser") == true
+    assert is_search_operator_query("before:2026") == true
+    assert is_search_operator_query("after:2025") == true
+}
+
+test "ordinary terms are not search operators" {
+    assert is_search_operator_query("nova browser") == false
+    assert is_search_operator_query("https://example.com") == false
+    assert is_search_operator_query("site") == false
+}
+
+test "domain and localhost with numeric ports are recognized" {
+    assert looks_like_host_port("example.com:8443") == true
+    assert looks_like_host_port("example.com:8443/path") == true
+    assert looks_like_host_port("localhost:8080") == true
+    assert looks_like_host_port("LOCALHOST:8080/path") == true
+}
+
+test "invalid or incomplete host ports are not recognized" {
+    assert looks_like_host_port("example.com") == false
+    assert looks_like_host_port("example.com:") == false
+    assert looks_like_host_port("example.com:abc") == false
+    assert looks_like_host_port("example:8443") == false
+    assert looks_like_host_port("localhost:8x80") == false
+}
