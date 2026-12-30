@@ -4,10 +4,14 @@ on:
   push:
     paths:
       - "blood/**"
+      - "scripts/build-blood-android-arm64.sh"
+      - "docs/BLOOD_*.md"
       - ".github/workflows/blood-core.yml"
   pull_request:
     paths:
       - "blood/**"
+      - "scripts/build-blood-android-arm64.sh"
+      - "docs/BLOOD_*.md"
       - ".github/workflows/blood-core.yml"
   workflow_dispatch:
 

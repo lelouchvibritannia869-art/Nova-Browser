@@ -5,6 +5,7 @@ on:
     paths:
       - "blood/**"
       - "scripts/build-blood-android-arm64.sh"
+      - "docs/BLOOD_*.md"
       - "app/src/main/cpp/**"
       - "app/src/main/java/com/nova/browser/engine/BloodPolicyNative.kt"
       - "app/src/androidTest/java/com/nova/browser/engine/BloodPolicyNativeInstrumentedTest.kt"

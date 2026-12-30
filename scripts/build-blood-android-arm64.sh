@@ -16,6 +16,8 @@ blood build nova-policy --release --target android-arm64 --emit cdylib --emit-he
 mkdir -p "$(dirname "$OUTPUT")"
 install -m 0644 "$TEMP_DIR/libnova_policy.so" "$OUTPUT"
 test -s "$OUTPUT"
+test -s "$TEMP_DIR/nova_policy.h"
+"$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "$OUTPUT" | grep -q "AArch64"
 
 nm="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
 "$nm" -D --defined-only "$OUTPUT" > "$TEMP_DIR/blood-exports.txt"
