@@ -1,0 +1,28 @@
+namespace nova.split_view
+
+/// Mirrors the portable gate in SplitViewPolicy.canEnter.
+/// Integer mode/engine state remains in the Kotlin adapter.
+pub fn can_enter(
+    live_engine_limit: i32,
+    primary_is_normal: bool,
+    secondary_is_normal: bool,
+    tabs_are_distinct: bool
+) -> bool {
+    live_engine_limit >= 2 && primary_is_normal && secondary_is_normal && tabs_are_distinct
+}
+
+/// Stable primitive C ABI wrapper for Android JNI.
+@export("nova_split_view_can_enter")
+pub fn can_enter_c(
+    live_engine_limit: i32,
+    primary_is_normal: i32,
+    secondary_is_normal: i32,
+    tabs_are_distinct: i32
+) -> i32 {
+    if can_enter(
+        live_engine_limit,
+        primary_is_normal != 0,
+        secondary_is_normal != 0,
+        tabs_are_distinct != 0
+    ) { 1 } else { 0 }
+}

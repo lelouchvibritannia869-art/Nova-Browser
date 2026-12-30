@@ -1,0 +1,15 @@
+namespace nova.split_view
+
+test "Split View requires two live engine slots and two Normal tabs" {
+    assert can_enter(2, true, true, true) == true
+    assert can_enter(1, true, true, true) == false
+    assert can_enter(2, false, true, true) == false
+    assert can_enter(2, true, false, true) == false
+    assert can_enter(2, true, true, false) == false
+}
+
+test "Split View C ABI adapter returns stable zero or one" {
+    assert can_enter_c(2, 1, 1, 1) == 1
+    assert can_enter_c(1, 1, 1, 1) == 0
+    assert can_enter_c(2, 0, 1, 1) == 0
+}
