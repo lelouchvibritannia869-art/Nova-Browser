@@ -1,8 +1,8 @@
-# Blood migration: Android boundaries and Phases 7–9 closure
+# Blood migration: Android boundaries and Phases 7â9 closure
 
 **Scope:** complete the safe engineering work for Android UI/lifecycle, legacy retirement, and optimization/closure without claiming unsupported platform replacement or deleting working code prematurely.
 
-## Phase 7 — Android UI and lifecycle boundary
+## Phase 7 â Android UI and lifecycle boundary
 
 ### Decision
 
@@ -32,7 +32,7 @@ This is an explicit compatibility decision, not an unfinished attempt to transla
 
 **Phase 7 status:** architecture decision and safe boundary definition complete; full UI replacement is intentionally not approved. Release acceptance remains open.
 
-## Phase 8 — legacy code retirement
+## Phase 8 â legacy code retirement
 
 ### Retirement rule
 
@@ -51,17 +51,17 @@ Legacy Kotlin, Java, C++ or Rust may be removed only when all of the following a
 - Keep Kotlin Android shell, AndroidX and Gradle integration.
 - Keep C/C++ JNI bridge and Rust compatibility implementation where required by the current ABI matrix.
 - Keep GeckoView and Cefrium vendor integrations and their Kotlin adapters.
-- Keep all current implementations as the rollback/reference path while Blood remains a validation backend.
+- Keep all current implementations as rollback/reference paths while Blood remains an optional policy backend.
 - Do not remove code merely because a Blood policy equivalent compiles.
 - Do not alter the password manager, vault credential handling, autofill, credential storage, encryption or database schema as part of this programme.
 
 ### Automated guard
 
-`scripts/verify-blood-migration-boundaries.sh` rejects production Kotlin/Java call sites to the experimental Blood policy JNI adapter and rejects packaging the Blood policy library into ABIs other than `arm64-v8a`. This prevents a prototype from silently becoming the production path or dropping compatibility on other ABIs.
+`scripts/verify-blood-migration-boundaries.sh` allows only an explicit set of production policy adapters that use `BloodPolicyRuntime` fallback dispatch, verifies Blood is runtime-loaded rather than linked into `nova_jni`, and rejects packaging the Blood library into ABIs other than `arm64-v8a`.
 
 **Phase 8 status:** retirement criteria and automated guard complete; legacy deletion is correctly deferred because the production migration and all-ABI runtime parity gates are not met. This is not a release-ready legacy-removal claim.
 
-## Phase 9 — optimization, cleanup and closure
+## Phase 9 â optimization, cleanup and closure
 
 ### Measurement protocol
 
@@ -93,7 +93,7 @@ Do not use compiler throughput, source-line count or microbenchmarks alone to ju
 - [x] Compiler version and host-test boundary pinned/documented.
 - [x] ARM64 Blood build and APK packaging path represented in CI.
 - [x] Existing Rust build remains responsible for other currently supported Android ABIs.
-- [x] Production caller switch is guarded by an automated check.
+- [x] Approved production policy caller allowlist and fallback requirement are guarded by an automated check.
 - [x] Platform and security exceptions are explicit.
 - [ ] Full differential parity for every migrated module.
 - [ ] Emulator/runtime instrumentation for every shipped ABI.
@@ -103,9 +103,9 @@ Do not use compiler throughput, source-line count or microbenchmarks alone to ju
 
 **Phase 9 status:** optimization protocol, compatibility guard and closure criteria complete; benchmark and release acceptance evidence remains outstanding. No performance improvement is claimed before measurement.
 
-## Overall Phase 7–9 result
+## Overall Phase 7â9 result
 
-The architecture and retirement work that can be completed safely without a proven all-ABI Blood runtime is now specified and guarded. The remaining unchecked items are evidence gates, not tasks that can be honestly completed by writing placeholder code. Phases 7–9 must not be marked fully release-complete until those tests and measurements exist.
+The architecture and retirement work that can be completed safely without a proven all-ABI Blood runtime is now specified and guarded. The remaining unchecked items are evidence gates, not tasks that can be honestly completed by writing placeholder code. Phases 7â9 must not be marked fully release-complete until those tests and measurements exist.
 
 ## Non-negotiable invariants
 

@@ -39,4 +39,4 @@ Migrate one bounded module per pull request. Keep the old implementation availab
 
 ## Current status
 
-The current Blood work is a compiler-pinned policy prototype and Android ARM64 native-library packaging spike. It does not establish a completed production navigation migration or general Kotlin/Rust replacement. Production callers remain on their existing implementations until parity, ABI coverage, and integration checks are demonstrated.
+The current Blood work is a compiler-pinned policy runtime and Android ARM64 native-library packaging integration. Selected deterministic policy callers now use Blood-first dispatch with retained Kotlin fallbacks. This does not establish a completed navigation migration or general Kotlin/Rust replacement; Rust URL resolution and Kotlin search URL encoding remain in their existing layers. ARM64 CI/runtime evidence and all-ABI compatibility gates remain distinct.
