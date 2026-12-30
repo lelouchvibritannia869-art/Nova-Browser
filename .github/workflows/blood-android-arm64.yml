@@ -1,0 +1,72 @@
+name: Blood Android ARM64 cross-build
+
+on:
+  push:
+    paths:
+      - "blood/**"
+      - ".github/workflows/blood-android-arm64.yml"
+  pull_request:
+    paths:
+      - "blood/**"
+      - ".github/workflows/blood-android-arm64.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-android-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-arm64:
+    name: Blood Android ARM64 ABI build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Android SDK and NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ndk;27.2.12479018
+
+      - name: Configure NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ndk="$ANDROID_HOME/ndk/27.2.12479018"
+          test -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang"
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          echo "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
+
+      - name: Download pinned Blood compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/blood-0.0.27-linux-x86_64.tar.gz"
+          curl --fail --location --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.27/blood-0.0.27-linux-x86_64.tar.gz --output "$archive"
+          echo "cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/blood"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/blood"
+          compiler="$(find "$RUNNER_TEMP/blood" -type f -name blood -perm -u+x -print -quit)"
+          test -n "$compiler"
+          echo "$(dirname "$compiler")" >> "$GITHUB_PATH"
+          "$compiler" --version
+
+      - name: Check Blood source and tests
+        working-directory: blood
+        run: |
+          blood check
+          blood test
+
+      - name: Cross-compile Blood policy library for Android ARM64
+        working-directory: blood
+        run: |
+          set -euo pipefail
+          blood build nova-policy --release --target android-arm64 --emit cdylib --emit-header "$RUNNER_TEMP/nova_policy.h" -o "$RUNNER_TEMP/libnova_policy.so"
+          test -s "$RUNNER_TEMP/libnova_policy.so"
+          test -s "$RUNNER_TEMP/nova_policy.h"
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "$RUNNER_TEMP/libnova_policy.so" | grep -q "AArch64"
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only "$RUNNER_TEMP/libnova_policy.so" | grep -q "nova_guest_tor_may_navigate"

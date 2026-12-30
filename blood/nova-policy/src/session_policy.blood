@@ -5,3 +5,9 @@ namespace nova.session
 pub fn guest_tor_may_navigate(control_ready: bool) -> bool {
     control_ready
 }
+
+/// Stable C ABI adapter for Android integration. Returns exactly 0 or 1.
+@export("nova_guest_tor_may_navigate")
+pub fn guest_tor_may_navigate_c(control_ready: i32) -> i32 {
+    if control_ready == 0 { 0 } else { 1 }
+}
