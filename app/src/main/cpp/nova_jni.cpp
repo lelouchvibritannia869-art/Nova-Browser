@@ -7,7 +7,20 @@ extern "C" char *nova_resolve_navigation(const char *input);
 extern "C" void nova_string_free(char *value);
 
 static void *blood_policy_library() {
-    static void *library = dlopen("libnova_policy.so", RTLD_NOW | RTLD_LOCAL);
+    // Resolve the optional library beside libnova_jni.so. Android linker
+    // namespaces may reject a bare soname even when the APK contains it.
+    static void *library = []() -> void * {
+        Dl_info info{};
+        if (dladdr(reinterpret_cast<void *>(&blood_policy_library), &info) == 0 ||
+            info.dli_fname == nullptr) {
+            return nullptr;
+        }
+        std::string path(info.dli_fname);
+        const auto separator = path.find_last_of('/');
+        if (separator == std::string::npos) return nullptr;
+        path.replace(separator + 1, std::string::npos, "libnova_policy.so");
+        return dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    }();
     return library;
 }
 
