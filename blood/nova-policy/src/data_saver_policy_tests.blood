@@ -19,3 +19,11 @@ test "document script style font and API resources are preserved" {
     assert should_block("FONT") == false
     assert should_block("XHR") == false
 }
+
+test "Data Saver C ABI blocks only the three supported resource classes" {
+    assert should_block_c(1) == 1
+    assert should_block_c(2) == 1
+    assert should_block_c(3) == 1
+    assert should_block_c(0) == 0
+    assert should_block_c(4) == 0
+}

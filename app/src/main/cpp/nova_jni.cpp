@@ -6,9 +6,16 @@
 extern "C" char *nova_resolve_navigation(const char *input);
 extern "C" void nova_string_free(char *value);
 
+static void *blood_policy_library() {
+    static void *library = dlopen("libnova_policy.so", RTLD_NOW | RTLD_LOCAL);
+    return library;
+}
+
 template <typename Function>
 static Function resolve_blood_policy(const char *symbol) {
-    return reinterpret_cast<Function>(dlsym(RTLD_DEFAULT, symbol));
+    void *library = blood_policy_library();
+    if (library == nullptr) return nullptr;
+    return reinterpret_cast<Function>(dlsym(library, symbol));
 }
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -135,4 +142,22 @@ Java_com_nova_browser_engine_BloodPolicyNative_nativeAgentCanStartTask(
     return static_cast<jint>(fn(static_cast<int32_t>(instruction_is_non_blank != JNI_FALSE), static_cast<int32_t>(instruction_length),
         static_cast<int32_t>(context_is_valid != JNI_FALSE), static_cast<int32_t>(page_context_present != JNI_FALSE),
         static_cast<int32_t>(page_context_length)));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_nova_browser_engine_BloodPolicyNative_nativeDataSaverShouldBlock(JNIEnv *, jclass, jint resource_type_code) {
+    using Fn = int32_t (*)(int32_t);
+    const auto fn = resolve_blood_policy<Fn>("nova_data_saver_should_block");
+    if (fn == nullptr) return -1;
+    return static_cast<jint>(fn(static_cast<int32_t>(resource_type_code)));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_nova_browser_engine_BloodPolicyNative_nativeFindInPageShouldStartNewSearch(
+    JNIEnv *, jclass, jboolean query_changed, jboolean is_new_search, jboolean needs_restart) {
+    using Fn = int32_t (*)(int32_t, int32_t, int32_t);
+    const auto fn = resolve_blood_policy<Fn>("nova_find_in_page_should_start_new_search");
+    if (fn == nullptr) return -1;
+    return static_cast<jint>(fn(static_cast<int32_t>(query_changed != JNI_FALSE),
+        static_cast<int32_t>(is_new_search != JNI_FALSE), static_cast<int32_t>(needs_restart != JNI_FALSE)));
 }

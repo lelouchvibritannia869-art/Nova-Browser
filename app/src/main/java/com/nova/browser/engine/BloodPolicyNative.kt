@@ -4,7 +4,7 @@ package com.nova.browser.engine
  * Narrow JNI adapter for Blood policy prototypes.
  *
  * Returns -1 when this APK does not contain the Blood Android ARM64 library.
- * These methods are validation hooks; production Kotlin policy callers are not switched yet.
+ * Optional Blood calls return -1 when the library or exported symbol is unavailable.
  */
 internal object BloodPolicyNative {
     init {
@@ -44,6 +44,9 @@ internal object BloodPolicyNative {
         secondaryIsNormal: Boolean,
         tabsAreDistinct: Boolean
     ): Int
+
+    @JvmStatic external fun nativeDataSaverShouldBlock(resourceTypeCode: Int): Int
+    @JvmStatic external fun nativeFindInPageShouldStartNewSearch(queryChanged: Boolean, isNewSearch: Boolean, needsRestart: Boolean): Int
 
     @JvmStatic external fun nativeOfflineSnapshotStatusAllowed(statusCode: Int): Int
     @JvmStatic external fun nativeOfflineSnapshotReturnsBody(isGet: Boolean): Int
