@@ -1,0 +1,68 @@
+namespace nova.ai_agent
+
+/// Decision values: 0 = ALLOW, 1 = REQUIRE_CONFIRMATION, 2 = DENY.
+/// Mirrors BrowserAgentPermissionPolicy.decide without transporting UI objects.
+pub fn permission_decision(
+    is_active_tab: bool,
+    is_same_engine: bool,
+    is_private_or_guest: bool,
+    requires_confirmation: bool,
+    confirm_every_action: bool,
+    is_replan_observation: bool
+) -> i32 {
+    if !is_active_tab || !is_same_engine {
+        2
+    } else if is_private_or_guest || requires_confirmation || confirm_every_action || is_replan_observation {
+        1
+    } else {
+        0
+    }
+}
+
+@export("nova_ai_agent_permission_decision")
+pub fn permission_decision_c(
+    is_active_tab: i32,
+    is_same_engine: i32,
+    is_private_or_guest: i32,
+    requires_confirmation: i32,
+    confirm_every_action: i32,
+    is_replan_observation: i32
+) -> i32 {
+    permission_decision(
+        is_active_tab != 0,
+        is_same_engine != 0,
+        is_private_or_guest != 0,
+        requires_confirmation != 0,
+        confirm_every_action != 0,
+        is_replan_observation != 0
+    )
+}
+
+/// Mirrors the boundary checks in BrowserAgentTaskStartPolicy.validate.
+pub fn can_start_task(
+    instruction_is_non_blank: bool,
+    instruction_length: i32,
+    context_is_valid: bool,
+    page_context_present: bool,
+    page_context_length: i32
+) -> bool {
+    instruction_is_non_blank && instruction_length >= 1 && instruction_length <= 4000 &&
+        context_is_valid && (!page_context_present || (page_context_length >= 0 && page_context_length <= 12000))
+}
+
+@export("nova_ai_agent_can_start_task")
+pub fn can_start_task_c(
+    instruction_is_non_blank: i32,
+    instruction_length: i32,
+    context_is_valid: i32,
+    page_context_present: i32,
+    page_context_length: i32
+) -> i32 {
+    if can_start_task(
+        instruction_is_non_blank != 0,
+        instruction_length,
+        context_is_valid != 0,
+        page_context_present != 0,
+        page_context_length
+    ) { 1 } else { 0 }
+}
