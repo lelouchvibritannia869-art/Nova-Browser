@@ -2,8 +2,8 @@ namespace nova.find_in_page
 
 /// Mirrors FindInPageQueryPolicy.shouldStartNewSearch in the Kotlin reference.
 pub fn should_start_new_search(
-    query: String,
-    last_submitted_query: String,
+    query: str,
+    last_submitted_query: str,
     is_new_search: bool,
     needs_restart: bool
 ) -> bool {
