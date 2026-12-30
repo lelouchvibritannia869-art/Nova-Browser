@@ -1,0 +1,16 @@
+namespace nova.memory_budget
+
+/// Mirrors MemoryBudgetPolicy.maxLiveEngines from the Kotlin reference.
+/// The caller supplies the effective memory-pressure state explicitly.
+pub fn max_live_engines(
+    total_ram_mb: i64,
+    memory_class_mb: i32,
+    is_low_ram_device: bool,
+    memory_pressure: bool
+) -> i32 {
+    if is_low_ram_device || memory_pressure || total_ram_mb <= 5120 || memory_class_mb <= 256 {
+        1
+    } else {
+        2
+    }
+}

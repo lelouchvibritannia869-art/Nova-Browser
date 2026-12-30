@@ -1,0 +1,21 @@
+namespace nova.memory_budget
+
+test "low RAM device is capped at one engine" {
+    assert max_live_engines(8192, 512, true, false) == 1
+}
+
+test "memory pressure is capped at one engine" {
+    assert max_live_engines(8192, 512, false, true) == 1
+}
+
+test "five gigabyte boundary is capped at one engine" {
+    assert max_live_engines(5120, 512, false, false) == 1
+}
+
+test "above five gigabytes and above memory class boundary allows two engines" {
+    assert max_live_engines(5121, 257, false, false) == 2
+}
+
+test "low memory class boundary is capped at one engine" {
+    assert max_live_engines(8192, 256, false, false) == 1
+}
