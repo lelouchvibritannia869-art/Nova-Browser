@@ -5,9 +5,13 @@
 extern "C" char *nova_resolve_navigation(const char *input);
 extern "C" void nova_string_free(char *value);
 
-// The Blood symbol is weak so non-ARM64 and ordinary local builds remain
-// loadable until the generated ARM64 Blood library is supplied by the build.
+#ifdef NOVA_HAS_BLOOD_POLICY
+// Strong reference when CMake has linked the generated Blood ARM64 cdylib.
+extern "C" int32_t nova_guest_tor_may_navigate(int32_t control_ready);
+#else
+// Weak reference keeps non-Blood and unsupported-ABI builds loadable.
 extern "C" int32_t nova_guest_tor_may_navigate(int32_t control_ready) __attribute__((weak));
+#endif
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_nova_browser_engine_NovaCore_nativeResolveNavigation(
@@ -26,7 +30,9 @@ Java_com_nova_browser_engine_NovaCore_nativeResolveNavigation(
 extern "C" JNIEXPORT jint JNICALL
 Java_com_nova_browser_engine_BloodPolicyNative_nativeGuestTorMayNavigate(
     JNIEnv *, jclass, jint control_ready) {
+#ifndef NOVA_HAS_BLOOD_POLICY
     if (nova_guest_tor_may_navigate == nullptr) return -1;
+#endif
     return static_cast<jint>(
         nova_guest_tor_may_navigate(static_cast<int32_t>(control_ready != 0)));
 }
