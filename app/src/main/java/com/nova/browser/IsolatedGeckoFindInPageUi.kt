@@ -94,7 +94,7 @@ internal class IsolatedGeckoFindInPageUi(
                             updateCount(when {
                                 result == null -> "Search unavailable"
                                 result.total < 0 -> if (result.current == 0) "No matches" else
-                                    "Match ${result.current} Â· total unavailable"
+                                    "Match ${result.current} Ã· total unavailable"
                                 result.total == 0 -> "No matches"
                                 else -> "${result.current.coerceAtLeast(1)} of ${result.total}"
                             })
@@ -117,7 +117,7 @@ internal class IsolatedGeckoFindInPageUi(
             lastSubmittedQuery = ""
             searchNeedsRestart = query.text.isNotBlank()
             activeSession.finder.clear()
-            updateCount("Page changed Â· search again")
+            updateCount("Page changed Ã· search again")
         }
         registerPageInvalidation(pageInvalidation)
 
