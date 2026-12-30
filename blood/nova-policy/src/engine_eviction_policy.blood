@@ -1,0 +1,7 @@
+namespace nova.engine_eviction
+
+/// Mirrors BrowserEngineEvictionPolicy.canEvict.
+/// Only inactive Normal tabs may release their engine storage.
+pub fn can_evict(is_normal_mode: bool, is_active: bool) -> bool {
+    !is_active && is_normal_mode
+}
