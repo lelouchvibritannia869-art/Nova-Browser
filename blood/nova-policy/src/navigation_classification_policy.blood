@@ -18,7 +18,8 @@ pub fn is_search_operator_query(value: str) -> bool {
 pub fn looks_like_host_port(value: str) -> bool {
     let bytes: [u8] = value
     let n: u64 = bytes.len
-    let mut colon: u64 = 0u64
+    // Blood locals are mutable by default; `let mut` is rejected by Blood 0.0.27.
+    let colon: u64 = 0u64
     while colon < n && bytes[colon] != ':' {
         colon += 1u64
     }
@@ -32,7 +33,7 @@ pub fn looks_like_host_port(value: str) -> bool {
     }
 
     let port_start: u64 = colon + 1u64
-    let mut port_end: u64 = port_start
+    let port_end: u64 = port_start
     while port_end < n && bytes[port_end] != '/' && bytes[port_end] != '?' && bytes[port_end] != '#' {
         port_end += 1u64
     }
