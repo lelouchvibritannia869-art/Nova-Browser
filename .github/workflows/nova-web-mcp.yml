@@ -1,0 +1,36 @@
+name: Nova Web MCP
+
+on:
+  pull_request:
+    paths:
+      - "tools/nova-web-mcp/**"
+      - ".github/workflows/nova-web-mcp.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tools/nova-web-mcp/**"
+      - ".github/workflows/nova-web-mcp.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  python-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: tools/nova-web-mcp/pyproject.toml
+      - name: Install package and test dependencies
+        working-directory: tools/nova-web-mcp
+        run: python -m pip install -e ".[test]"
+      - name: Compile Python sources
+        working-directory: tools/nova-web-mcp
+        run: python -m compileall -q src tests
+      - name: Run unit tests
+        working-directory: tools/nova-web-mcp
+        run: python -m pytest -q
