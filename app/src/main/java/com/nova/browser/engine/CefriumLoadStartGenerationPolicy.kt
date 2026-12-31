@@ -28,8 +28,10 @@ internal object CefriumLoadStartGenerationPolicy {
         val bloodAction = BloodPolicyRuntime.intOrNull {
             BloodPolicyNative.nativeCefriumLoadStartAction(startKind, hasSeenDocumentUrl)
         }?.takeIf { it in 0..3 }
-        // Reject an unexpected native enum and preserve the proven Kotlin policy.
-        val action = bloodAction?.takeIf { it == fallbackAction } ?: fallbackAction
+        // A valid Blood result is authoritative. The Kotlin implementation is
+        // retained for unsupported ABIs, missing symbols, linkage failures, and
+        // invalid enum values; parity is covered by the native instrumentation tests.
+        val action = bloodAction ?: fallbackAction
         return when (action) {
             0 -> null
             1 -> {
