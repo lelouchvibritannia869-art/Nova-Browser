@@ -44,4 +44,4 @@ Host policy tests, cross-compilation, exported-symbol checks, APK packaging, and
 Do not delete a Kotlin/Rust fallback merely because the Blood implementation compiles. Retire an individual fallback only after differential parity tests, supported-ABI coverage, runtime availability/recovery tests, regression tests, and measured performance evidence pass for every shipped configuration. Until then, Blood remains an optional implementation with the existing code as the compatibility path.
 
 
-The Cefrium load-start callback classifier is exposed as `nova_cefrium_load_start_action`. It returns a small decision code; the Kotlin caller validates the code against its reference decision and falls back to Kotlin on an unavailable or invalid native result. Generation counters remain owned by Kotlin.
+The Cefrium load-start callback classifier is exposed as `nova_cefrium_load_start_action`. It returns a small decision code. The Kotlin caller accepts only codes `0..3`, treats an accepted code as authoritative, and falls back to Kotlin when the native result is unavailable or out of range. Generation counters remain owned by Kotlin.
