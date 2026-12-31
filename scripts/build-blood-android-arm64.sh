@@ -35,7 +35,8 @@ for symbol in \
   nova_ai_agent_permission_decision \
   nova_ai_agent_can_start_task \
   nova_data_saver_should_block \
-  nova_find_in_page_should_start_new_search; do
+  nova_find_in_page_should_start_new_search \
+  nova_cefrium_load_start_action; do
   grep -q "$symbol" "$TEMP_DIR/blood-exports.txt"
 done
 

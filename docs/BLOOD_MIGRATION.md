@@ -1,8 +1,31 @@
 # Nova Browser — Blood migration programme
 
-**Status:** Phases 1–2 are merged. The Phase 3/4 ARM64 runtime integration and selected production policy adoption are in PR #281 and under final validation. Phase 7–9 architecture, retirement guards and optimization closure criteria are documented in [BLOOD_PHASE7_9_CLOSURE.md](BLOOD_PHASE7_9_CLOSURE.md). Selected deterministic policy callers use Blood-first dispatch with Kotlin fallback; this is not a full application migration.
+**Status:** Phases 1–4 foundations and selected policy integrations are merged (PRs #265, #272, #278 and #281). The Phase 5 policy-coverage follow-up is in progress. Blood is packaged only for Android ARM64; every other supported ABI retains the existing Rust/Kotlin path. Selected deterministic callers use Blood-first dispatch with validated Kotlin fallback; this is not a full application migration. Phase 7–9 architecture, retirement guards and optimization closure criteria are documented in [BLOOD_PHASE7_9_CLOSURE.md](BLOOD_PHASE7_9_CLOSURE.md).
 **Target compiler:** Blood 0.0.27 (pinned in blood/workspace.blood).
 **Target strategy:** attempt a Blood-first rewrite of Nova-owned code, while preserving working product behaviour and retaining platform/third-party adapters wherever the toolchain cannot replace them.
+
+
+## 2026-12-31 migration audit
+
+### Blood-first production policies
+
+- Guest Tor readiness/request gate, engine selection, memory budget, engine eviction, PiP, safe handoff, split-view eligibility, data-saver decisions, offline-snapshot response rules, find-in-page restart decisions, AI permission/task-start decisions, and Cefrium load-start classification.
+- Each Android call is optional and validated; unsupported ABIs, missing exports, link failures, or invalid native results retain the Kotlin reference path.
+- Blood's current Android native artifact is ARM64-only. Existing Rust/Kotlin support for other ABIs is retained; no ABI was removed.
+
+### Deliberately retained outside Blood
+
+- Password-manager, vault, autofill credential handling, SHA-256 fingerprints, TLS, Tor cryptography, and other cryptographic/security primitives remain untouched.
+- URI/IDN/IP parsing, non-public destination checks, browser firewall matching, Tor lifecycle and binding state, Gecko profile filesystem/UUID allocation, Cefrium concurrent resource accounting, and Gecko session identity checks remain in Kotlin because they depend on platform APIs, concurrency, identity or security-sensitive parsing.
+- Tab restoration and sync merge retain Kotlin collection/object semantics; sync merge also uses SHA-256 and remains excluded.
+- Search URL construction and navigation classification retain Kotlin production paths because their string/URL transformations are not yet represented by a validated Android C ABI. Existing Blood string-policy modules are host-tested prototypes, not claimed production integrations.
+- UI text formatting, Android Sharesheet payloads, Android lifecycle/UI, Cefrium/GeckoView vendor integrations and provider network transport remain platform adapters.
+
+### Closure evidence and remaining gates
+
+- PRs #278 and #281 are merged after Android unit tests, API 34 instrumentation, API 29 compatibility checks, ABI-split debug/release builds, Blood ARM64 packaging, Blood policy tests, boundary guard, CodeQL and Appium passed on their exact heads.
+- Physical-device runtime, chipset-specific performance, low-memory soak and release benchmarks remain unverified. No performance improvement or device acceptance is claimed.
+- Legacy Kotlin/Rust code must not be deleted until every supported ABI has parity coverage and the physical-device/release gates are satisfied.
 
 ## Why this is staged
 

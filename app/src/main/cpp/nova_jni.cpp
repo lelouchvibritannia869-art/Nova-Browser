@@ -174,3 +174,12 @@ Java_com_nova_browser_engine_BloodPolicyNative_nativeFindInPageShouldStartNewSea
     return static_cast<jint>(fn(static_cast<int32_t>(query_changed != JNI_FALSE),
         static_cast<int32_t>(is_new_search != JNI_FALSE), static_cast<int32_t>(needs_restart != JNI_FALSE)));
 }
+extern "C" JNIEXPORT jint JNICALL
+Java_com_nova_browser_engine_BloodPolicyNative_nativeCefriumLoadStartAction(
+    JNIEnv *, jclass, jint start_kind, jboolean has_seen_document_url) {
+    using Fn = int32_t (*)(int32_t, int32_t);
+    const auto fn = resolve_blood_policy<Fn>("nova_cefrium_load_start_action");
+    if (fn == nullptr) return -1;
+    return static_cast<jint>(fn(static_cast<int32_t>(start_kind),
+        static_cast<int32_t>(has_seen_document_url != JNI_FALSE)));
+}

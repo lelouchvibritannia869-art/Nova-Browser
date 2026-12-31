@@ -128,4 +128,16 @@ class BloodPolicyNativeInstrumentedTest {
         assertEquals(1, BloodPolicyNative.nativeFindInPageShouldStartNewSearch(false, false, true))
         assertEquals(0, BloodPolicyNative.nativeFindInPageShouldStartNewSearch(false, false, false))
     }
+
+
+    @Test
+    fun cefriumLoadStartClassificationMatchesKotlinReferenceCases() {
+        assertEquals(1, BloodPolicyNative.nativeCefriumLoadStartAction(0, false))
+        assertEquals(1, BloodPolicyNative.nativeCefriumLoadStartAction(0, true))
+        assertEquals(0, BloodPolicyNative.nativeCefriumLoadStartAction(1, false))
+        assertEquals(0, BloodPolicyNative.nativeCefriumLoadStartAction(1, true))
+        assertEquals(2, BloodPolicyNative.nativeCefriumLoadStartAction(2, false))
+        assertEquals(3, BloodPolicyNative.nativeCefriumLoadStartAction(2, true))
+        assertEquals(0, BloodPolicyNative.nativeCefriumLoadStartAction(99, true))
+    }
 }
