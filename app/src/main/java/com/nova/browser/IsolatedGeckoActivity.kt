@@ -673,7 +673,12 @@ class IsolatedGeckoActivity : ComponentActivity() {
             resolved == "about:home" || resolved == "nova://home" -> homeUrl()
             else -> resolved
         }
-        if (BrowserNetworkRoutingPolicy.blocksNonPublicDestination(route, target)) {
+        val isGeneratedHome = IsolatedGeckoHomeNavigationPolicy.isGeneratedHome(
+            savedHomePage = saved.homePage,
+            target = target,
+            generatedHome = generatedHome
+        )
+        if (!isGeneratedHome && BrowserNetworkRoutingPolicy.blocksNonPublicDestination(route, target)) {
             Toast.makeText(this, "Local-device addresses are blocked in this mode.", Toast.LENGTH_LONG).show()
             return
         }

@@ -156,7 +156,10 @@ internal fun MainActivity.selectTab(id: String): Boolean {
         engines.values.forEach { if (it !== engine && it.view !== engines[splitSecondaryTabId]?.view) it.setActive(false) }
         engine.setActive(true)
         browser = engine
-        if (existing == null) engines[id] = engine
+        if (existing == null) {
+            engines[id] = engine
+            observeEngineState(id, engine)
+        }
         renderBrowserPanes()
     } catch (error: Throwable) {
         val failedSecondaryId = splitSecondaryTabId
@@ -206,5 +209,6 @@ internal fun MainActivity.restoreTabEngine(id: String): Boolean {
         ))
         browser = restored
         engines[id] = restored
+        observeEngineState(id, restored)
     }.isSuccess
 }

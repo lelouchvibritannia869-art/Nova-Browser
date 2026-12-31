@@ -19,6 +19,26 @@ internal class CefriumOfflineCaptureState(initialUrl: String, val title: String)
     @Volatile var lazyResourcesTriggered: Boolean = false
 
     private val ownerLock = Any()
+    private val captureLock = Any()
+
+    /** Reserve payload bytes before allocating or buffering a response chunk. */
+    fun reserveBytes(size: Long): Boolean = synchronized(captureLock) {
+        if (overflow || size <= 0L) return@synchronized false
+        val current = bufferedBytes.get()
+        if (size > MAX_CAPTURE_BYTES - current) {
+            markOverflowLocked()
+            return@synchronized false
+        }
+        bufferedBytes.set(current + size)
+        true
+    }
+
+    private fun markOverflowLocked() {
+        overflow = true
+        buffers.clear()
+        resources.clear()
+        bufferedBytes.set(0L)
+    }
 
     fun registerOwner(url: String, owner: String): Boolean = synchronized(ownerLock) {
         val normalizedUrl = url.substringBefore('#')
@@ -28,7 +48,7 @@ internal class CefriumOfflineCaptureState(initialUrl: String, val title: String)
             return@synchronized true
         }
         if (owners.size >= MAX_RESOURCE_OWNERS) {
-            overflow = true
+            synchronized(captureLock) { markOverflowLocked() }
             failedResources.incrementAndGet()
             return@synchronized false
         }
@@ -38,5 +58,6 @@ internal class CefriumOfflineCaptureState(initialUrl: String, val title: String)
 
     companion object {
         const val MAX_RESOURCE_OWNERS = 2_048
+        const val MAX_CAPTURE_BYTES = 16L * 1024L * 1024L
     }
 }

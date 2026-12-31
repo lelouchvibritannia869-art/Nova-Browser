@@ -48,8 +48,22 @@ class GeckoBrowserEngine(
     private var session = GeckoSession(sessionSettings)
     override val view = GeckoView(context)
     override val type = EngineType.GECKO
+    private val stateHub = BrowserEngineStateHub(type)
+    override val stateSnapshot: BrowserEngineState get() = stateHub.snapshot
+    override fun observe(observer: BrowserEngineObserver): AutoCloseable = stateHub.observe(observer)
     override val supportsStopLoading: Boolean get() = true
     override val supportsDesktopMode: Boolean get() = true
+    override val capabilities: BrowserEngineCapabilities get() = BrowserEngineCapabilities(
+        stopLoading = supportsStopLoading,
+        desktopMode = supportsDesktopMode,
+        findInPage = true,
+        pageText = true,
+        pageActions = true,
+        downloads = true,
+        sitePermissions = false,
+        stateObservation = true,
+        structuredErrors = true
+    )
 
     private val pageReaderOwnerId = UUID.randomUUID().toString()
     private val documentGenerationCounter = AtomicLong(0L)
@@ -87,6 +101,10 @@ class GeckoBrowserEngine(
                     session.loadUri(pending)
                 } else if (!ready && pending != null) {
                     pendingFirewallLoad = null
+                    stateHub.navigationFailed(pending, BrowserEngineError(
+                        BrowserEngineErrorKind.POLICY, pending,
+                        "Gecko firewall bridge failed to initialise", retryable = false
+                    ))
                     onPageError?.invoke(pending)
                 }
             }
@@ -125,6 +143,12 @@ class GeckoBrowserEngine(
             }
         })
         target.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onTitleChange(session: GeckoSession, title: String?) {
+                if (closed || title.isNullOrBlank()) return
+                stateHub.titleChanged(title)
+                onTitleChanged?.invoke(title)
+            }
+
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
                 val handler = onExternalResponse
                 if (handler != null) handler(response) else response.body?.close()
@@ -140,7 +164,10 @@ class GeckoBrowserEngine(
             }
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
-                if (success) lastUrl?.takeIf { it.isNotBlank() }?.let { onPageFinished?.invoke(it) }
+                if (success) lastUrl?.takeIf { it.isNotBlank() }?.let {
+                    stateHub.navigationFinished(it)
+                    onPageFinished?.invoke(it)
+                }
             }
 
             override fun onSessionStateChange(
@@ -149,8 +176,11 @@ class GeckoBrowserEngine(
             ) {
                 val index = sessionState.currentIndex
                 if (index !in 0 until sessionState.size) return
+                stateHub.historyChanged(index > 0, index < sessionState.size - 1)
                 val url = sessionState[index].uri
-                if (url.isNotBlank()) publishCurrentUrl(url)
+                // Session-state changes also occur after navigation state updates. They are not
+                // document-start events; publishing them as starts duplicates AI/history events.
+                if (url.isNotBlank() && url != "about:blank") lastUrl = url
             }
         }
         target.navigationDelegate = object : GeckoSession.NavigationDelegate {
@@ -178,45 +208,20 @@ class GeckoBrowserEngine(
                 uri: String?,
                 error: WebRequestError
             ): GeckoResult<String>? {
+                stateHub.navigationFailed(uri, BrowserEngineError(
+                    BrowserEngineErrorKind.NETWORK, uri, error.toString(), retryable = true
+                ))
                 onPageError?.invoke(uri)
                 val errorHtml = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page unavailable</title><style>body{font:16px system-ui;max-width:38rem;margin:12vh auto;padding:0 1.5rem;color:#202124;background:#fff}h1{font-size:1.5rem}p{line-height:1.5;color:#5f6368}</style></head><body><h1>This page could not be loaded</h1><p>Check your connection or return to Nova and try the address again.</p></body></html>"""
                 return GeckoResult.fromValue("data:text/html;charset=utf-8,${Uri.encode(errorHtml)}")
             }
 
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
-                // Tabs are owned by the app shell. Replace the visible session until a
-                // dedicated target=_blank tab flow is available.
-                val nextSession = GeckoSession(sessionSettings)
-                configureSession(nextSession)
-                return runCatching {
-                    nextSession.open(runtime)
-                    GeckoPageReaderBridge.registerSession(nextSession, pageReaderOwnerId)
-                    GeckoFirewallBridge.registerSession(runtime, nextSession, appContext, privateBrowsing = privateMode)
-                    try {
-                        view.releaseSession()
-                        view.setSession(nextSession)
-                    } catch (error: Throwable) {
-                        runCatching { view.releaseSession() }
-                        runCatching { view.setSession(session) }
-                        GeckoPageReaderBridge.unregisterSession(nextSession)
-                        GeckoFirewallBridge.unregisterSession(nextSession)
-                        runCatching { nextSession.close() }
-                        throw error
-                    }
-                    GeckoPageReaderBridge.cancelRequestsForOwner(pageReaderOwnerId)
-                    GeckoPageReaderBridge.unregisterSession(session)
-                    GeckoFirewallBridge.unregisterSession(session)
-                    this@GeckoBrowserEngine.session = nextSession
-                    lastUrl = uri
-                    runCatching { session.close() }
-                    GeckoResult.fromValue(nextSession)
-                }.getOrElse { error ->
-                    GeckoPageReaderBridge.unregisterSession(nextSession)
-                    GeckoFirewallBridge.unregisterSession(nextSession)
-                    runCatching { nextSession.close() }
-                    onPageError?.invoke(uri)
-                    null
-                }
+                // GeckoView requires a newly-created, unopened session here. BrowserEngine
+                // currently has no tab-owner callback that can attach such a session to a
+                // distinct BrowserTab, so decline the popup instead of returning an already
+                // opened session and corrupting the current view's lifecycle.
+                return null
             }
         }
         applyDesktopMode(target)
@@ -235,6 +240,7 @@ class GeckoBrowserEngine(
         if (url.isBlank() || url == "about:blank") return
         lastUrl = url
         documentGenerationCounter.incrementAndGet()
+        stateHub.navigationStarted(url)
         onPageStarted?.invoke(url)
     }
 
@@ -244,7 +250,12 @@ class GeckoBrowserEngine(
             if (target === session) view.setSession(target)
             lastUrl?.let { target.loadUri(it) }
             onCrashRecovered?.invoke()
-        }.onFailure { onPageError?.invoke(lastUrl) }
+        }.onFailure {
+            stateHub.navigationFailed(lastUrl, BrowserEngineError(
+                BrowserEngineErrorKind.PROCESS, lastUrl, it.message ?: "GeckoView session recovery failed", retryable = true
+            ))
+            onPageError?.invoke(lastUrl)
+        }
     }
 
     override fun loadUrl(url: String) {
@@ -253,6 +264,9 @@ class GeckoBrowserEngine(
             pendingFirewallLoad = null
             session.loadUri(url)
         } else if (firewallBridgeFailed) {
+            stateHub.navigationFailed(url, BrowserEngineError(
+                BrowserEngineErrorKind.POLICY, url, "Gecko firewall bridge is unavailable", retryable = false
+            ))
             onPageError?.invoke(url)
         } else {
             pendingFirewallLoad = url
@@ -372,6 +386,7 @@ class GeckoBrowserEngine(
             session.close()
         } finally {
             closed = true
+            stateHub.close()
         }
     }
 }

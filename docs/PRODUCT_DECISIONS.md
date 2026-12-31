@@ -46,7 +46,7 @@ Closing Private or Guest requests cleanup of its ephemeral Gecko context. GeckoV
 ## Deliberately unavailable or incomplete
 
 - No split-view browser is present on the audited `main` source.
-- There is no unified site-permission manager or complete permission-revocation surface across engines.
+- There is no unified site-permission manager or complete permission-revocation surface across engines. Popup/new-window requests from the Normal GeckoView engine are currently declined safely; they are not yet integrated with BrowserTabManager.
 - Arbitrary user wallpaper is not supported; the start page exposes built-in appearance choices.
 - GeckoView offline capture and reverse engine handoff are not implemented.
 - Android-wide VPN routing, complete per-site privacy parity, complete ad blocking and Tor Browser equivalence are not product claims.

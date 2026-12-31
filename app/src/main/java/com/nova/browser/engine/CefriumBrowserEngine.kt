@@ -34,7 +34,7 @@ private const val MAX_AI_PAGE_OBSERVATION_CHARS = 12_000
 
 class CefriumBrowserEngine(
     activity: Activity,
-    val networkRoute: BrowserNetworkRoute = BrowserNetworkRoute.DIRECT
+    override val networkRoute: BrowserNetworkRoute = BrowserNetworkRoute.DIRECT
 ) : BrowserEngine {
     private val browser: CefriumBrowser
     private lateinit var networkRouteController: CefriumNetworkRouteController
@@ -43,7 +43,21 @@ class CefriumBrowserEngine(
     private val firewallRuleRepository = FirewallRuleRepository(browserContext)
     override val view: View get() = browser.surfaceContainer
     override val type: EngineType = EngineType.CEFRIUM
+    private val stateHub = BrowserEngineStateHub(type)
+    override val stateSnapshot: BrowserEngineState get() = stateHub.snapshot
+    override fun observe(observer: BrowserEngineObserver): AutoCloseable = stateHub.observe(observer)
     override val supportsDesktopMode: Boolean get() = true
+    override val capabilities: BrowserEngineCapabilities get() = BrowserEngineCapabilities(
+        stopLoading = supportsStopLoading,
+        desktopMode = supportsDesktopMode,
+        findInPage = true,
+        pageText = true,
+        pageActions = true,
+        downloads = true,
+        sitePermissions = false,
+        stateObservation = true,
+        structuredErrors = true
+    )
     override val documentGeneration: Long get() = documentGenerationCounter.get()
     override var onPageStarted: ((String) -> Unit)? = null
     override var onPageFinished: ((String) -> Unit)? = null
@@ -125,7 +139,15 @@ class CefriumBrowserEngine(
         }
         val browserProfile = browser.getProfile()
         networkRouteController = CefriumNetworkRouteController(browser, browserProfile, networkRoute) { error, mainFrame ->
-            if (mainFrame) handler.post { if (!isShuttingDown) onProxyFailure?.invoke(error) }
+            if (mainFrame) handler.post {
+                if (!isShuttingDown) {
+                    stateHub.navigationFailed(browser.url, BrowserEngineError(
+                        BrowserEngineErrorKind.NETWORK, browser.url,
+                        "Configured proxy route failed (network error $error)", retryable = true
+                    ))
+                    onProxyFailure?.invoke(error)
+                }
+            }
         }
         try {
             networkRouteController.configure()
@@ -185,7 +207,7 @@ class CefriumBrowserEngine(
                 val source = chunk.asReadOnlyBuffer()
                 val size = source.remaining()
                 if (size <= 0) return
-                state.bufferedBytes.addAndGet(size.toLong())
+                if (!state.reserveBytes(size.toLong())) return
                 val bytes = ByteArray(size)
                 source.get(bytes)
                 val output = state.buffers.computeIfAbsent(normalizedUrl) { ByteArrayOutputStream() }
@@ -306,6 +328,10 @@ class CefriumBrowserEngine(
                     val firewallPolicy = firewallRuleRepository.policySnapshot()
                     if (BrowserFirewallPolicy.shouldBlock(request.url, firewallPolicy.rules, firewallPolicy.available)) {
                         BrowserFirewallRuntimeState.recordCustomRuleBlock(browserContext)
+                        stateHub.navigationFailed(request.url, BrowserEngineError(
+                            BrowserEngineErrorKind.POLICY, request.url,
+                            "Navigation was blocked by Nova's firewall policy", retryable = false
+                        ))
                         onPageError?.invoke(request.url)
                         return true
                     }
@@ -335,7 +361,11 @@ class CefriumBrowserEngine(
             }
             override fun onUrlChanged(browser: CefriumBrowser, url: String) {
                 if (isShuttingDown) return
-                if (url.isNotBlank()) onPageStarted?.invoke(url)
+                if (url.isNotBlank()) {
+                    stateHub.urlChanged(url)
+                    stateHub.historyChanged(browser.canGoBack(), browser.canGoForward())
+                    onPageStarted?.invoke(url)
+                }
             }
             override fun onLoadStart(browser: CefriumBrowser, url: String) {
                 if (isShuttingDown) return
@@ -353,6 +383,8 @@ class CefriumBrowserEngine(
                     val generation = decision.generation
                     pageResourceAccounting.beginNavigation(url, generation)
                     captureState?.let { if (CefriumBrowserEnginePolicies.isHttpUrl(url)) it.targetUrl = normalizedUrl }
+                    stateHub.navigationStarted(url)
+                    stateHub.historyChanged(browser.canGoBack(), browser.canGoForward())
                     onPageStarted?.invoke(url)
                 }
             }
@@ -360,14 +392,21 @@ class CefriumBrowserEngine(
                 if (isShuttingDown) return
                 pendingNavigationTracker.remove(browser.url.orEmpty())
                 captureState?.mainFrameSucceeded = false
+                stateHub.navigationFailed(browser.url, BrowserEngineError(
+                    BrowserEngineErrorKind.NETWORK, browser.url, error.toString(), retryable = true
+                ))
                 onPageError?.invoke(browser.url)
                 scheduleCaptureFinish()
             }
             override fun onLoadingStateChanged(browser: CefriumBrowser, loading: Boolean, canGoBack: Boolean, canGoForward: Boolean) {
                 if (isShuttingDown) return
+                stateHub.historyChanged(canGoBack, canGoForward)
                 if (!loading) {
                     pendingNavigationTracker.remove(browser.url.orEmpty())
-                    browser.url.orEmpty().takeIf { it.isNotBlank() }?.let { onPageFinished?.invoke(it) }
+                    browser.url.orEmpty().takeIf { it.isNotBlank() }?.let {
+                        stateHub.navigationFinished(it)
+                        onPageFinished?.invoke(it)
+                    }
                     scheduleCaptureFinish()
                     onPageDataUsageChanged?.invoke(pageDataUsage())
                 }
@@ -375,7 +414,10 @@ class CefriumBrowserEngine(
         })
 
         browser.setOnTitleChangedListener { title ->
-            if (!isShuttingDown && !title.isNullOrBlank()) onTitleChanged?.invoke(title)
+            if (!isShuttingDown && !title.isNullOrBlank()) {
+                stateHub.titleChanged(title)
+                onTitleChanged?.invoke(title)
+            }
         }
         browser.setOnFindResultListener(object : CefriumBrowser.OnFindResultListener {
             override fun onFindResult(activeMatch: Int, totalMatches: Int) {
@@ -537,7 +579,7 @@ class CefriumBrowserEngine(
         captureState = null
         if (!state.mainFrameSucceeded || state.overflow || state.resources[state.targetUrl] == null) {
             val reason = when {
-                state.overflow -> "The page exceeded the offline capture resource-count limit (512 resources)"
+                state.overflow -> "The page exceeded the offline capture resource or memory limit (512 resources or 16 MiB)"
                 !state.mainFrameSucceeded -> "The page did not finish loading successfully"
                 else -> "The main page response was not captured; try reloading and saving again"
             }
@@ -779,10 +821,12 @@ class CefriumBrowserEngine(
             networkRouteController.beforeBrowserClose()
             if (!browser.isClosed()) browser.close()
             closed = true
+            stateHub.close()
         } catch (error: Throwable) {
             val nativeBrowserClosed = runCatching { browser.isClosed() }.getOrDefault(false)
             closed = nativeBrowserClosed
             closing = nativeBrowserClosed
+            if (nativeBrowserClosed) stateHub.close()
             if (!nativeBrowserClosed) networkRouteController.onBrowserCloseFailed()
             throw error
         }
