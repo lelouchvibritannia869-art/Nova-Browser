@@ -4,7 +4,6 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(RUST_TARGET_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../../target")
-set(RUST_ARCHIVE "${RUST_TARGET_DIR}/${ANDROID_LLVM_TRIPLE}/release/libnova_core.a")
 if(ANDROID_ABI STREQUAL "arm64-v8a")
     set(ANDROID_LLVM_TRIPLE "aarch64-linux-android")
 elseif(ANDROID_ABI STREQUAL "armeabi-v7a")
@@ -21,5 +20,9 @@ endif()
 
 add_library(nova_core STATIC IMPORTED)
 set_target_properties(nova_core PROPERTIES IMPORTED_LOCATION "${RUST_ARCHIVE}")
+
+# Blood is optional and loaded by dlopen at runtime. It must not be a link-time
+# dependency of nova_jni, so a missing/incompatible library cannot break JNI on
+# any existing Android ABI. The ARM64 Blood cdylib is packaged separately.
 add_library(nova_jni SHARED nova_jni.cpp)
-target_link_libraries(nova_jni PRIVATE nova_core log)
+target_link_libraries(nova_jni PRIVATE nova_core log dl)

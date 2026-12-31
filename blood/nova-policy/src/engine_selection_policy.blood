@@ -1,0 +1,14 @@
+namespace nova.engine_selection
+
+/// Mode values: 0 = Normal, 1 = Private, 2 = Guest.
+/// Engine values: 0 = Cefrium, 1 = GeckoView.
+/// Unknown and non-Normal modes deliberately select GeckoView, matching Kotlin.
+pub fn preferred_engine(mode: i32) -> i32 {
+    if mode == 0 { 0 } else { 1 }
+}
+
+/// Stable primitive C ABI wrapper for Android JNI.
+@export("nova_engine_selection_preferred_engine")
+pub fn preferred_engine_c(mode: i32) -> i32 {
+    preferred_engine(mode)
+}

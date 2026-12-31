@@ -9,6 +9,8 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.nova.browser.engine.BloodPolicyNative
+import com.nova.browser.engine.BloodPolicyRuntime
 import org.mozilla.geckoview.GeckoSession
 
 /**
@@ -59,12 +61,22 @@ internal class IsolatedGeckoFindInPageUi(
                 activeSession.finder.clear()
                 return
             }
-            val beginNewSearch = FindInPageQueryPolicy.shouldStartNewSearch(
+            val kotlinDecision = FindInPageQueryPolicy.shouldStartNewSearch(
                 query = text,
                 lastSubmittedQuery = lastSubmittedQuery,
                 isNewSearch = isNewSearch,
                 needsRestart = searchNeedsRestart
             )
+            val bloodDecision = BloodPolicyRuntime.intOrNull {
+                BloodPolicyNative.nativeFindInPageShouldStartNewSearch(
+                    text != lastSubmittedQuery, isNewSearch, searchNeedsRestart
+                )
+            }?.takeIf { it in 0..1 }
+            val beginNewSearch = when (bloodDecision) {
+                0 -> false
+                1 -> true
+                else -> kotlinDecision
+            }
             lastSubmittedQuery = text
             val request = ++generation
             val pageGeneration = currentPageGeneration()

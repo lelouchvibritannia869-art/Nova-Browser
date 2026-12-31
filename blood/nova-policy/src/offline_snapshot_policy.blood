@@ -1,0 +1,21 @@
+namespace nova.offline_snapshot
+
+/// Mirrors OfflineSnapshotPolicy.isSuccessfulResourceStatus.
+pub fn is_successful_resource_status(status_code: i32) -> bool {
+    status_code >= 200 && status_code <= 299 && status_code != 206
+}
+
+/// The snapshot replay body is returned only for GET requests.
+pub fn should_return_response_body(is_get: bool) -> bool {
+    is_get
+}
+
+@export("nova_offline_snapshot_is_successful_resource_status")
+pub fn is_successful_resource_status_c(status_code: i32) -> i32 {
+    if is_successful_resource_status(status_code) { 1 } else { 0 }
+}
+
+@export("nova_offline_snapshot_should_return_response_body")
+pub fn should_return_response_body_c(is_get: i32) -> i32 {
+    if should_return_response_body(is_get != 0) { 1 } else { 0 }
+}

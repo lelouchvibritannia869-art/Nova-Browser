@@ -1,0 +1,13 @@
+namespace nova.pip
+
+/// Mirrors PictureInPicturePolicy.canEnter.
+/// PiP is allowed only for media-playing Normal tabs.
+pub fn can_enter(is_normal_mode: bool, media_playing: bool) -> bool {
+    is_normal_mode && media_playing
+}
+
+/// Stable primitive C ABI wrapper for Android JNI.
+@export("nova_pip_can_enter")
+pub fn can_enter_c(is_normal_mode: i32, media_playing: i32) -> i32 {
+    if can_enter(is_normal_mode != 0, media_playing != 0) { 1 } else { 0 }
+}

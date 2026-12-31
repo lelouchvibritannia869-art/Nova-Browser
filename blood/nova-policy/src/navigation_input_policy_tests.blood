@@ -1,0 +1,21 @@
+namespace nova.navigation_input
+
+test "ordinary web targets pass through unchanged" {
+    assert search_target("https://example.com/path", "https://search.example/?q=") == "https://example.com/path"
+}
+
+test "search sentinel is removed and spaces use form encoding" {
+    assert search_target("SEARCH:nova browser", "https://search.example/?q=") == "https://search.example/?q=nova+browser"
+}
+
+test "reserved query characters are encoded" {
+    assert search_target("SEARCH:a&b+c", "https://search.example/?q=") == "https://search.example/?q=a%26b%2Bc"
+}
+
+test "UTF-8 query values are encoded as bytes" {
+    assert search_target("SEARCH:café", "https://search.example/?q=") == "https://search.example/?q=caf%C3%A9"
+}
+
+test "empty search sentinel preserves an empty query value" {
+    assert search_target("SEARCH:", "https://search.example/?q=") == "https://search.example/?q="
+}

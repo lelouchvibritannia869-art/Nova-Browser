@@ -1,5 +1,7 @@
 package com.nova.browser.ai
 
+import com.nova.browser.engine.BloodPolicyNative
+import com.nova.browser.engine.BloodPolicyRuntime
 import java.util.Collections
 import java.util.LinkedHashMap
 
@@ -20,6 +22,14 @@ internal object BrowserAgentTaskStartPolicy {
         untrustedPageContext: String?
     ): BrowserAgentStartRequest {
         val instruction = userInstruction.trim()
+        val contextIsValid = planningContext.isActiveTab && planningContext.isSameEngine &&
+            !planningContext.tabId.isNullOrBlank() && planningContext.engineIdentity != null
+        val bloodAllowed = BloodPolicyRuntime.intOrNull {
+            BloodPolicyNative.nativeAgentCanStartTask(
+                instruction.isNotEmpty(), instruction.length, contextIsValid,
+                untrustedPageContext != null, untrustedPageContext?.length ?: 0
+            )
+        }?.takeIf { it in 0..1 }
         require(instruction.isNotEmpty() && instruction.length <= MAX_INSTRUCTION_LENGTH) {
             "Enter a task between 1 and $MAX_INSTRUCTION_LENGTH characters."
         }
@@ -30,6 +40,7 @@ internal object BrowserAgentTaskStartPolicy {
         require(untrustedPageContext == null || untrustedPageContext.length <= MAX_PAGE_CONTEXT_LENGTH) {
             "Page context must not exceed $MAX_PAGE_CONTEXT_LENGTH characters."
         }
+        require(bloodAllowed != 0) { "The native policy rejected this AI task start." }
         return BrowserAgentStartRequest(instruction, untrustedPageContext)
     }
 

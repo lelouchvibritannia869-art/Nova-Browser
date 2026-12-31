@@ -1,0 +1,21 @@
+namespace nova.engine_selection
+
+test "Normal tabs prefer Cefrium" {
+    assert preferred_engine(0) == 0
+}
+
+test "Private and Guest tabs remain GeckoView-only" {
+    assert preferred_engine(1) == 1
+    assert preferred_engine(2) == 1
+}
+
+test "Unknown modes fail closed to GeckoView" {
+    assert preferred_engine(-1) == 1
+    assert preferred_engine(99) == 1
+}
+
+test "Engine selection C ABI preserves the mapping" {
+    assert preferred_engine_c(0) == 0
+    assert preferred_engine_c(1) == 1
+    assert preferred_engine_c(2) == 1
+}

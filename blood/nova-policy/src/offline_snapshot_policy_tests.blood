@@ -1,0 +1,22 @@
+namespace nova.offline_snapshot
+
+test "Offline snapshots accept complete successful responses only" {
+    assert is_successful_resource_status(200) == true
+    assert is_successful_resource_status(204) == true
+    assert is_successful_resource_status(299) == true
+    assert is_successful_resource_status(206) == false
+    assert is_successful_resource_status(404) == false
+    assert is_successful_resource_status(500) == false
+}
+
+test "Only GET requests return a replay response body" {
+    assert should_return_response_body(true) == true
+    assert should_return_response_body(false) == false
+}
+
+test "Offline snapshot C ABI adapters return stable zero or one" {
+    assert is_successful_resource_status_c(200) == 1
+    assert is_successful_resource_status_c(206) == 0
+    assert should_return_response_body_c(1) == 1
+    assert should_return_response_body_c(0) == 0
+}
